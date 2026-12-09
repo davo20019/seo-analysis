@@ -204,6 +204,56 @@ export function applyInternalLinkIssues(pages: PageReport[], redirectSources: Re
   }
 }
 
+/** Same-site canonical targets of the crawled pages that were not crawled themselves. */
+export function uncrawledCanonicalTargets(pages: PageReport[], isInScope: (url: string) => boolean): string[] {
+  const lookupPage = buildPageLookup(pages);
+  const targets = new Set<string>();
+  for (const page of pages) {
+    if (!isIndexableHtmlPage(page) || !canonicalPointsElsewhere(page)) continue;
+    const target = resolveCanonical(page);
+    if (target && isInScope(target) && !lookupPage(target)) targets.add(target);
+  }
+  return [...targets].sort((left, right) => left.localeCompare(right));
+}
+
+function resolveCanonical(page: PageReport): string | null {
+  try {
+    const url = new URL(page.checks.canonical ?? "", page.finalUrl);
+    url.hash = "";
+    return /^https?:$/.test(url.protocol) ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Flags pages whose same-site canonical returns an error. Statuses come from
+ * the crawled pages, then from `fetchedStatuses` for targets fetched separately
+ * (0 = the fetch failed).
+ */
+export function applyCanonicalTargetIssues(pages: PageReport[], fetchedStatuses: Map<string, number>): void {
+  const lookupPage = buildPageLookup(pages);
+  for (const page of pages) {
+    if (!isIndexableHtmlPage(page) || !canonicalPointsElsewhere(page)) continue;
+    const target = resolveCanonical(page);
+    if (!target) continue;
+    const crawled = lookupPage(target);
+    const status = crawled ? crawled.status : fetchedStatuses.get(target);
+    if (status === undefined || (status > 0 && status < 400)) continue;
+    pushIssue(
+      page.issues,
+      makeIssue(
+        "CANONICAL_TARGET_BROKEN",
+        "high",
+        status === 0
+          ? `The canonical URL ${target} could not be fetched.`
+          : `The canonical URL ${target} returns HTTP ${status}.`,
+        "Point the canonical at a live URL, usually the page itself."
+      )
+    );
+  }
+}
+
 export function applyHreflangCrossChecks(pages: PageReport[]): void {
   const lookupPage = buildPageLookup(pages);
 

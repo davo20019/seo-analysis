@@ -125,3 +125,23 @@ describe("redirects to pages crawled under their final URL", () => {
     });
   });
 });
+
+describe("canonical targets", () => {
+  it("flags a same-site canonical that returns an error, even when not linked", async () => {
+    await withSite({
+      "/": { body: html('<a href="/es/lampara/">Lámpara</a> <a href="/variant/">Variant</a>') },
+      "/es/lampara/": {
+        body: html('<a href="/">Inicio</a>', '<title>Lámpara de pie de roble</title><link rel="canonical" href="{origin}/es/lampara-roble/">'),
+      },
+      "/variant/": {
+        body: html('<a href="/">Home page</a>', '<title>Variant page title</title><link rel="canonical" href="{origin}/">'),
+      },
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 5, concurrency: 1, seedSitemap: false });
+      const lampara = report.pages.find((page) => page.finalUrl === `${origin}/es/lampara/`);
+      const variant = report.pages.find((page) => page.finalUrl === `${origin}/variant/`);
+      expect(lampara?.issues.find((issue) => issue.code === "CANONICAL_TARGET_BROKEN")?.message).toContain("HTTP 404");
+      expect(codes(variant)).not.toContain("CANONICAL_TARGET_BROKEN");
+    });
+  });
+});

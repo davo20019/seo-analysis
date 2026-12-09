@@ -85,7 +85,7 @@ cannot see.
 
 ## What It Checks
 
-The catalog has 213 issue codes (`seo-audit codes` lists them; `seo-audit
+The catalog has 214 issue codes (`seo-audit codes` lists them; `seo-audit
 explain <CODE>` prints why it matters, the fix, stack-specific fixes and
 sources). Each code belongs to one pillar and carries an evidence level.
 
@@ -853,7 +853,7 @@ ever want to reset.
   this version with a deprecation note. Logs output shows bot verification, AI
   crawler vs user-fetch traffic and unparsed line samples.
 - **Added:** `AGENTS.md` and an agent skill in `skills/seo-audit/`.
-- **Added:** an issue catalog of 213 codes, each with a pillar, an evidence
+- **Added:** an issue catalog of 214 codes, each with a pillar, an evidence
   level (official / emerging / practitioner), why it matters, a generic fix,
   stack-specific fixes for detected platforms and primary sources. Scores use
   the catalog's pillar and evidence weight.

@@ -17,7 +17,7 @@ import { GscEnrichmentSource } from "./enrichment/gsc.js";
 import { Ga4EnrichmentSource } from "./enrichment/ga4.js";
 import { GoogleServiceAccountAuth, type ServiceAccountSource } from "./enrichment/google-auth.js";
 import { queryCrux, checkCruxMetrics } from "./crux.js";
-import { probeFetch, type FetchOptions } from "./crawl/http.js";
+import { fetchTextWithRetry, probeFetch, type FetchOptions } from "./crawl/http.js";
 import { inspectInfrastructure, sampleSitemapSeeds } from "./crawl/infrastructure.js";
 import { analyzePage, type AnalyzeHtmlOptions } from "./crawl/page-analysis.js";
 import { getPageFacts } from "./crawl/page-facts.js";
@@ -26,6 +26,7 @@ import { sortIssues, sortPages } from "./crawl/ordering.js";
 import { checkLlmsTxtLinks, extractLlmsTxtLinks } from "./checks/agent-llms.js";
 import { parseLinkHeader, probeEdgeBlocks, probeSoft404, safeFetch } from "./checks/agent-probes.js";
 import {
+  applyCanonicalTargetIssues,
   applyDuplicateIssues,
   applyHreflangCrossChecks,
   applyInternalLinkIssues,
@@ -35,6 +36,7 @@ import {
   buildSummary,
   pickLighthouseUrls,
   type RedirectSource,
+  uncrawledCanonicalTargets,
 } from "./crawl/site-checks.js";
 import {
   DEFAULT_CONCURRENCY,
@@ -64,6 +66,9 @@ import type {
   PageReport,
   SiteReport
 } from "./types.js";
+
+/** Same-site canonical targets the crawl didn't reach that are fetched to check they are live. */
+const MAX_CANONICAL_TARGET_FETCHES = 20;
 
 export { extractHeaderMap } from "./crawl/http.js";
 export type { FetchResult } from "./crawl/http.js";
@@ -747,6 +752,17 @@ export async function analyzeSite(
     "meta description",
     "Rewrite duplicated descriptions so each page has a unique search snippet."
   );
+  // Same-site canonical targets the crawl didn't reach (bounded, a few at a time).
+  const canonicalStatuses = new Map<string, number>();
+  const canonicalTargets = uncrawledCanonicalTargets(pages, isInScope).slice(0, MAX_CANONICAL_TARGET_FETCHES);
+  for (let index = 0; index < canonicalTargets.length; index += 4) {
+    const wave = canonicalTargets.slice(index, index + 4);
+    const results = await Promise.allSettled(wave.map((url) => fetchTextWithRetry(url, fetchOptions)));
+    results.forEach((result, offset) => {
+      canonicalStatuses.set(wave[offset], result.status === "fulfilled" ? result.value.status : 0);
+    });
+  }
+  applyCanonicalTargetIssues(pages, canonicalStatuses);
   redirectSources.sort((left, right) => left.url.localeCompare(right.url));
   applyInternalLinkIssues(pages, redirectSources);
   applyHreflangCrossChecks(pages);

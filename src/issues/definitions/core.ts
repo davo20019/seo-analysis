@@ -257,6 +257,17 @@ export const CORE_DEFINITIONS: IssueDefinition[] = [
     scope: "page",
   },
   {
+    code: "CANONICAL_TARGET_BROKEN",
+    severity: "high",
+    pillar: "seo",
+    title: "Canonical points to a broken URL",
+    why: "The canonical names a same-site URL that returns an error. Google ignores a canonical it can't fetch, so the page's preferred URL is left to guesswork and its signals may be lost.",
+    fix: "Point the canonical at a live URL, usually the page itself.",
+    evidence: "official",
+    sources: [SRC.canonical],
+    scope: "page",
+  },
+  {
     code: "CANONICAL_INVALID",
     severity: "medium",
     pillar: "seo",
