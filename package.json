@@ -67,7 +67,8 @@
     "check:pack": "node scripts/check-pack.cjs"
   },
   "dependencies": {
-    "cheerio": "^1.2.0"
+    "cheerio": "^1.2.0",
+    "undici": "^7.30.5"
   },
   "peerDependencies": {
     "lighthouse": "^12.8.2",

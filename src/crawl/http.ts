@@ -1,3 +1,4 @@
+import { Agent, fetch as undiciFetch, type Dispatcher } from "undici";
 import { gunzipSync } from "node:zlib";
 
 import type { RedirectHop } from "../types.js";
@@ -188,9 +189,6 @@ export const RAW_HEADER_NAMES = new Set(["x-robots-tag", "link", "content-signal
 
 type HeaderSink = Record<string, string[]>;
 
-interface ComposableDispatcher {
-  compose: (interceptor: (dispatch: DispatchFn) => DispatchFn) => unknown;
-}
 type DispatchFn = (opts: unknown, handler: Record<string | symbol, unknown>) => unknown;
 
 function recordRaw(sink: HeaderSink, name: string, value: string): void {
@@ -200,19 +198,17 @@ function recordRaw(sink: HeaderSink, name: string, value: string): void {
 }
 
 /**
- * Node's fetch (undici) joins repeated response headers with ", ". To keep
- * X-Robots-Tag lines separate we wrap undici's global dispatcher with an
- * interceptor that copies the raw header lines. Works with undici 6
- * (`onHeaders(raw[])`) and 7 (`onResponseStart(headers)`); if the dispatcher
- * isn't available the request goes out normally and no lists are recorded.
+ * fetch joins repeated response headers with ", ". To keep X-Robots-Tag lines
+ * separate we compose an interceptor onto our own undici Agent (the `undici`
+ * package, not the copy bundled in Node, so this behaves the same on every
+ * supported Node version) that copies the raw header lines. Supports both the
+ * legacy `onHeaders(raw[])` and the newer `onResponseStart(headers)` handler APIs.
  */
-function rawHeaderDispatcher(sink: HeaderSink): unknown {
-  const agent = (globalThis as Record<symbol, unknown>)[Symbol.for("undici.globalDispatcher.1")] as
-    | ComposableDispatcher
-    | undefined;
-  if (!agent || typeof agent.compose !== "function") return undefined;
+const baseAgent = new Agent();
+
+function rawHeaderDispatcher(sink: HeaderSink): Dispatcher | undefined {
   try {
-    return agent.compose((dispatch) => (opts, handler) => {
+    return baseAgent.compose((dispatch) => (opts, handler) => {
       const wrapped = new Proxy(handler, {
         get(target, prop, receiver) {
           if (prop === "onHeaders" && typeof target.onHeaders === "function") {
@@ -240,34 +236,22 @@ function rawHeaderDispatcher(sink: HeaderSink): unknown {
   }
 }
 
-let dispatcherReady: Promise<void> | null = null;
-
-/** undici creates its global dispatcher lazily on the first fetch; a data: URL fetch does it without I/O. */
-function ensureGlobalDispatcher(): Promise<void> {
-  dispatcherReady ??= fetch("data:,").then((r) => r.arrayBuffer()).then(
-    () => undefined,
-    () => undefined
-  );
-  return dispatcherReady;
-}
-
 async function fetchOnce(
   url: string,
   options: FetchOptions,
   controller: AbortController,
   sink?: HeaderSink
 ): Promise<Response> {
-  if (sink) await ensureGlobalDispatcher();
-  const dispatcher = sink ? rawHeaderDispatcher(sink) : undefined;
-  return fetch(url, {
+  const dispatcher = (sink ? rawHeaderDispatcher(sink) : undefined) ?? baseAgent;
+  return undiciFetch(url, {
     redirect: "manual",
     headers: {
       "user-agent": options.userAgent,
       ...REQUEST_HEADERS
     },
     signal: controller.signal,
-    ...(dispatcher ? { dispatcher } : {})
-  } as RequestInit);
+    dispatcher
+  }) as unknown as Promise<Response>;
 }
 
 /** Raw lists when every joined header we track was captured consistently. */

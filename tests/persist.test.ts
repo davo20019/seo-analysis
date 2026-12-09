@@ -1,3 +1,4 @@
+import { configDir } from "../src/config-dir.js";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -80,10 +81,9 @@ describe("resolveCrawlsDir", () => {
     expect(resolveCrawlsDir()).toBe(tmp);
   });
 
-  it("defaults to ~/.config/seo-audit/crawls when env is unset", () => {
+  it("defaults to <configDir>/crawls when env is unset", () => {
     delete process.env.SEO_AUDIT_CRAWLS_DIR;
-    const result = resolveCrawlsDir();
-    expect(result.endsWith(join(".config", "seo-audit", "crawls"))).toBe(true);
+    expect(resolveCrawlsDir()).toBe(join(configDir(), "crawls"));
   });
 });
 
