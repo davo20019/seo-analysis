@@ -4,7 +4,9 @@ import {
   checkLinkCanonicalHeader,
   checkVaryAcceptEncoding,
   checkXRobotsTag,
+  checkXRobotsTagValues,
   parseLinkHeader,
+  parseXRobotsTag,
 } from "../../src/checks/header-checks.js";
 
 describe("checkXRobotsTag", () => {
@@ -29,9 +31,104 @@ describe("checkXRobotsTag", () => {
     ]);
   });
 
-  it("ignores googlebot-scoped directives by default", () => {
+  it("flags googlebot-scoped noindex as HEADER_X_ROBOTS_NOINDEX", () => {
     const issues = checkXRobotsTag({ "x-robots-tag": "googlebot: noindex" });
-    expect(issues).toEqual([]);
+    expect(issues.map((i) => i.code)).toEqual(["HEADER_X_ROBOTS_NOINDEX"]);
+    expect(issues[0].severity).toBe("high");
+  });
+
+  it("treats `none` as noindex + nofollow", () => {
+    const codes = checkXRobotsTag({ "x-robots-tag": "none" }).map((i) => i.code).sort();
+    expect(codes).toEqual(["HEADER_X_ROBOTS_NOFOLLOW", "HEADER_X_ROBOTS_NOINDEX"]);
+  });
+
+  it("is case-insensitive for UA and directives", () => {
+    const codes = checkXRobotsTag({ "x-robots-tag": "GoogleBot: NoIndex" }).map((i) => i.code);
+    expect(codes).toEqual(["HEADER_X_ROBOTS_NOINDEX"]);
+  });
+
+  it("scopes directives after a UA prefix to that UA (other bot → low info code)", () => {
+    const issues = checkXRobotsTag({ "x-robots-tag": "otherbot: noindex, nofollow" });
+    const codes = issues.map((i) => i.code);
+    expect(codes).toContain("HEADER_X_ROBOTS_NOINDEX_OTHER_BOT");
+    expect(codes).not.toContain("HEADER_X_ROBOTS_NOINDEX");
+    expect(codes).not.toContain("HEADER_X_ROBOTS_NOFOLLOW");
+    expect(issues.find((i) => i.code === "HEADER_X_ROBOTS_NOINDEX_OTHER_BOT")!.severity).toBe("low");
+    expect(issues.find((i) => i.code === "HEADER_X_ROBOTS_NOINDEX_OTHER_BOT")!.message).toContain("otherbot");
+  });
+
+  it("handles multiple header values (array) with independent scopes", () => {
+    const issues = checkXRobotsTagValues(["otherbot: noindex", "nofollow"]);
+    const codes = issues.map((i) => i.code).sort();
+    expect(codes).toEqual(["HEADER_X_ROBOTS_NOFOLLOW", "HEADER_X_ROBOTS_NOINDEX_OTHER_BOT"]);
+  });
+
+  it("does not treat max-snippet / unavailable_after as user-agent prefixes", () => {
+    const parsed = parseXRobotsTag("max-snippet: 20, unavailable_after: 2020-09-21");
+    expect(parsed).toEqual([
+      { userAgent: null, name: "max-snippet", value: "20" },
+      { userAgent: null, name: "unavailable_after", value: "2020-09-21" },
+    ]);
+  });
+
+  it("keeps commas inside an RFC 850 unavailable_after date", () => {
+    const parsed = parseXRobotsTag("unavailable_after: Friday, 25-Jun-10 15:00:00 PST, noindex");
+    expect(parsed[0]).toEqual({ userAgent: null, name: "unavailable_after", value: "Friday, 25-Jun-10 15:00:00 PST" });
+    expect(parsed[1]).toEqual({ userAgent: null, name: "noindex", value: null });
+  });
+
+  it("flags unavailable_after in the past as high", () => {
+    const issues = checkXRobotsTag({ "x-robots-tag": "unavailable_after: 2020-09-21" }, new Date("2026-01-01"));
+    expect(issues.map((i) => i.code)).toEqual(["HEADER_X_ROBOTS_UNAVAILABLE_AFTER_PAST"]);
+    expect(issues[0].severity).toBe("high");
+  });
+
+  it("notes a future unavailable_after as low", () => {
+    const issues = checkXRobotsTag({ "x-robots-tag": "unavailable_after: 2030-01-01" }, new Date("2026-01-01"));
+    expect(issues.map((i) => i.code)).toEqual(["HEADER_X_ROBOTS_UNAVAILABLE_AFTER"]);
+    expect(issues[0].severity).toBe("low");
+  });
+
+  it("flags an unparseable unavailable_after date", () => {
+    const issues = checkXRobotsTag({ "x-robots-tag": "unavailable_after: someday" });
+    expect(issues.map((i) => i.code)).toEqual(["HEADER_X_ROBOTS_UNAVAILABLE_AFTER_INVALID"]);
+  });
+
+  it("flags nosnippet as SNIPPET_RESTRICTED (medium)", () => {
+    const issues = checkXRobotsTag({ "x-robots-tag": "nosnippet" });
+    expect(issues.map((i) => i.code)).toEqual(["SNIPPET_RESTRICTED"]);
+    expect(issues[0].severity).toBe("medium");
+    expect(issues[0].message).toMatch(/AI Overviews/);
+  });
+
+  it("flags max-snippet:0 as SNIPPET_RESTRICTED and positive limits as SNIPPET_LIMITED", () => {
+    expect(checkXRobotsTag({ "x-robots-tag": "max-snippet:0" }).map((i) => i.code)).toEqual(["SNIPPET_RESTRICTED"]);
+    const limited = checkXRobotsTag({ "x-robots-tag": "max-snippet:50" });
+    expect(limited.map((i) => i.code)).toEqual(["SNIPPET_LIMITED"]);
+    expect(limited[0].severity).toBe("low");
+    expect(checkXRobotsTag({ "x-robots-tag": "max-snippet:-1" })).toEqual([]);
+  });
+
+  it("ignores snippet restrictions aimed at other bots", () => {
+    expect(checkXRobotsTag({ "x-robots-tag": "bingbot: nosnippet" })).toEqual([]);
+  });
+
+  it("flags max-image-preview:none as low", () => {
+    const issues = checkXRobotsTag({ "x-robots-tag": "max-image-preview:none" });
+    expect(issues.map((i) => i.code)).toEqual(["HEADER_X_ROBOTS_IMAGE_PREVIEW_NONE"]);
+    expect(issues[0].severity).toBe("low");
+    expect(checkXRobotsTag({ "x-robots-tag": "max-image-preview:large" })).toEqual([]);
+  });
+
+  it("reports noai / noimageai as non-standard (low)", () => {
+    const issues = checkXRobotsTag({ "x-robots-tag": "noai, noimageai" });
+    expect(issues.map((i) => i.code)).toEqual(["HEADER_X_ROBOTS_NONSTANDARD_AI"]);
+    expect(issues[0].severity).toBe("low");
+  });
+
+  it("returns nothing for `all` or index,follow", () => {
+    expect(checkXRobotsTag({ "x-robots-tag": "all" })).toEqual([]);
+    expect(checkXRobotsTag({ "x-robots-tag": "index, follow" })).toEqual([]);
   });
 
   it("returns no issues when header is absent", () => {
@@ -170,6 +267,55 @@ describe("checkResponseHeaders", () => {
       "strict-transport-security": "max-age=31536000",
     });
     expect(issues.map((i) => i.code)).toContain("HEADER_CACHE_CONTROL_AGGRESSIVE_NOCACHE");
+  });
+
+  it("flags max-age=0 as HEADER_HSTS_DISABLED (medium)", () => {
+    const issues = checkResponseHeaders("https://example.com/", {
+      "content-type": "text/html",
+      "strict-transport-security": "max-age=0",
+    });
+    const hsts = issues.filter((i) => i.code.startsWith("HEADER_HSTS"));
+    expect(hsts.map((i) => i.code)).toEqual(["HEADER_HSTS_DISABLED"]);
+    expect(hsts[0].severity).toBe("medium");
+  });
+
+  it("flags max-age under 180 days as low", () => {
+    const issues = checkResponseHeaders("https://example.com/", {
+      "content-type": "text/html",
+      "strict-transport-security": "max-age=86400; includeSubDomains",
+    });
+    const hsts = issues.filter((i) => i.code.startsWith("HEADER_HSTS"));
+    expect(hsts.map((i) => i.code)).toEqual(["HEADER_HSTS_SHORT_MAX_AGE"]);
+    expect(hsts[0].severity).toBe("low");
+  });
+
+  it("accepts exactly 180 days and quoted / case-varied max-age", () => {
+    const issues = checkResponseHeaders("https://example.com/", {
+      "content-type": "text/html",
+      "strict-transport-security": 'Max-Age="15552000"',
+    });
+    expect(issues.filter((i) => i.code.startsWith("HEADER_HSTS"))).toEqual([]);
+  });
+
+  it("flags an HSTS header without max-age as invalid", () => {
+    const issues = checkResponseHeaders("https://example.com/", {
+      "content-type": "text/html",
+      "strict-transport-security": "includeSubDomains",
+    });
+    expect(issues.map((i) => i.code)).toContain("HEADER_HSTS_INVALID");
+  });
+
+  it("flags preload without preload-list requirements", () => {
+    const issues = checkResponseHeaders("https://example.com/", {
+      "content-type": "text/html",
+      "strict-transport-security": "max-age=15552000; preload",
+    });
+    expect(issues.map((i) => i.code)).toContain("HEADER_HSTS_PRELOAD_INELIGIBLE");
+    const ok = checkResponseHeaders("https://example.com/", {
+      "content-type": "text/html",
+      "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
+    });
+    expect(ok.filter((i) => i.code.startsWith("HEADER_HSTS"))).toEqual([]);
   });
 
   it("returns empty when all headers are healthy", () => {
