@@ -1,0 +1,609 @@
+import type { InfrastructureReport, Issue } from "../types.js";
+import {
+  groupsToRules,
+  isAllowed,
+  parseRobotsTxt,
+  type RobotsGroup,
+  type RobotsRules,
+} from "../checks/robots-checks.js";
+import {
+  checkSitemapLastmod,
+  parseSitemap,
+  type ParsedSitemap,
+  type SitemapEntry,
+} from "../checks/sitemap-checks.js";
+import { fetchTextWithRetry, type FetchOptions } from "./http.js";
+import {
+  LOCALE_SEGMENT_PATTERN,
+  MAX_SITEMAP_FILES,
+  getPrimaryLangTag,
+  makeIssue,
+  matchesPathFilters,
+  normalizeUrl,
+  stripHash,
+  pushIssue,
+  shouldSkipUrl,
+  type PathFilters,
+} from "./util.js";
+
+export interface InspectInfrastructureResult {
+  crawlSeeds: string[];
+  /** Every page URL declared in the walked sitemaps (not capped by seeding). */
+  sitemapPageUrls: string[];
+  report: InfrastructureReport;
+  robotsText: string | null;
+  robotsGroups: RobotsGroup[];
+  llmsText: string | null;
+}
+
+export interface RobotsSummary {
+  blocksAllCrawlers: boolean;
+  sitemaps: string[];
+  rules: RobotsRules;
+  groups: RobotsGroup[];
+}
+
+export function summarizeRobotsTxt(text: string): RobotsSummary {
+  const parsed = parseRobotsTxt(text);
+  const hasWildcardGroup = parsed.groups.some((group) => group.userAgents.includes("*"));
+
+  return {
+    blocksAllCrawlers: hasWildcardGroup && !isAllowed(parsed.groups, "*", "/"),
+    sitemaps: parsed.sitemaps,
+    rules: groupsToRules(parsed.groups),
+    groups: parsed.groups,
+  };
+}
+
+export interface SitemapWalkResult {
+  /** Unique page URLs declared across all walked sitemaps, in discovery order. */
+  entries: SitemapEntry[];
+  /** Declared URLs that look like pages (skippable file types removed). */
+  pageUrls: string[];
+  /** Fetched responses by sitemap URL (first fetch only). */
+  fetched: Map<string, { status: number; kind: ParsedSitemap["kind"] } | null>;
+  coverageLimited: boolean;
+}
+
+const SITEMAP_FETCH_CONCURRENCY = 6;
+const MAX_SITEMAP_ENTRIES = 500_000;
+/** Sitemaps may be up to 50 MB uncompressed per the protocol. */
+const SITEMAP_MAX_BYTES = 50 * 1024 * 1024;
+
+function resolveLocation(raw: string, baseUrl: string): string | null {
+  try {
+    return stripHash(new URL(raw, baseUrl).toString());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Walks sitemap files breadth-first: nested indexes and every declared
+ * sitemap share one file budget, gzipped files are inflated, and URLs are
+ * de-duplicated so counts are consistent.
+ */
+export async function walkSitemaps(
+  sitemapUrls: string[],
+  options: FetchOptions,
+  maxFiles: number = MAX_SITEMAP_FILES,
+  maxEntries: number = MAX_SITEMAP_ENTRIES
+): Promise<SitemapWalkResult> {
+  const queue = [...new Set(sitemapUrls.map((url) => resolveLocation(url, url)).filter((url): url is string => !!url))];
+  const queued = new Set(queue);
+  const fetched: SitemapWalkResult["fetched"] = new Map();
+  const entries: SitemapEntry[] = [];
+  const seenEntries = new Set<string>();
+  const pageUrls: string[] = [];
+  let coverageLimited = false;
+  const sitemapOptions: FetchOptions = {
+    ...options,
+    maxBodyBytes: Math.max(options.maxBodyBytes ?? 0, SITEMAP_MAX_BYTES)
+  };
+
+  while (queue.length > 0) {
+    const remainingFiles = maxFiles - fetched.size;
+
+    if (remainingFiles <= 0) {
+      coverageLimited = true;
+      break;
+    }
+
+    const wave = queue.splice(0, Math.min(SITEMAP_FETCH_CONCURRENCY, remainingFiles));
+    const results = await Promise.allSettled(
+      wave.map((url) => fetchTextWithRetry(url, sitemapOptions, { gunzip: true }))
+    );
+
+    results.forEach((result, index) => {
+      const sitemapUrl = wave[index];
+
+      if (result.status !== "fulfilled") {
+        fetched.set(sitemapUrl, null);
+        return;
+      }
+
+      const response = result.value;
+
+      if (response.status < 200 || response.status >= 300) {
+        fetched.set(sitemapUrl, { status: response.status, kind: "unknown" });
+        return;
+      }
+
+      const parsed = parseSitemap(response.text);
+      fetched.set(sitemapUrl, { status: response.status, kind: parsed.kind });
+
+      for (const child of parsed.sitemaps) {
+        const location = resolveLocation(child, response.finalUrl);
+
+        if (location && !queued.has(location)) {
+          queued.add(location);
+          queue.push(location);
+        }
+      }
+
+      for (const entry of parsed.entries) {
+        const location = resolveLocation(entry.url, response.finalUrl);
+
+        if (!location || seenEntries.has(location)) {
+          continue;
+        }
+
+        if (entries.length >= maxEntries) {
+          coverageLimited = true;
+          break;
+        }
+
+        seenEntries.add(location);
+        entries.push({ url: location, lastmod: entry.lastmod });
+
+        if (shouldSkipUrl(new URL(location))) {
+          continue;
+        }
+
+        pageUrls.push(location);
+      }
+    });
+  }
+
+  return { entries, pageUrls, fetched, coverageLimited };
+}
+
+export function compareUrls(left: string, right: string): number {
+  return left.localeCompare(right);
+}
+
+export function getSitemapBucketKey(url: string): string {
+  const segments = new URL(url).pathname
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => segment.toLowerCase());
+
+  if (segments.length === 0) {
+    return "/";
+  }
+
+  const bucketSegments: string[] = [];
+  let index = 0;
+
+  if (LOCALE_SEGMENT_PATTERN.test(segments[0] ?? "")) {
+    bucketSegments.push(getPrimaryLangTag(segments[0]) ?? segments[0]);
+    index = 1;
+  }
+
+  bucketSegments.push(segments[index] ?? "(root)");
+  return bucketSegments.join("/");
+}
+
+export function pickRepresentativeUrls(urls: string[], count: number): string[] {
+  const sortedUrls = [...urls].sort(compareUrls);
+
+  if (count >= sortedUrls.length) {
+    return sortedUrls;
+  }
+
+  const selected: string[] = [];
+  const usedIndexes = new Set<number>();
+
+  for (let slot = 0; slot < count; slot += 1) {
+    let index = Math.min(
+      sortedUrls.length - 1,
+      Math.floor(((slot + 0.5) * sortedUrls.length) / count)
+    );
+
+    if (usedIndexes.has(index)) {
+      for (let offset = 1; offset < sortedUrls.length; offset += 1) {
+        const forward = index + offset;
+
+        if (forward < sortedUrls.length && !usedIndexes.has(forward)) {
+          index = forward;
+          break;
+        }
+
+        const backward = index - offset;
+
+        if (backward >= 0 && !usedIndexes.has(backward)) {
+          index = backward;
+          break;
+        }
+      }
+    }
+
+    if (usedIndexes.has(index)) {
+      continue;
+    }
+
+    usedIndexes.add(index);
+    selected.push(sortedUrls[index]);
+  }
+
+  return selected;
+}
+
+export function sampleSitemapSeeds(
+  seedUrls: string[],
+  sampleSize: number,
+  filters: PathFilters,
+  excludedUrls: Set<string>
+): string[] {
+  if (sampleSize < 1) {
+    return [];
+  }
+
+  const seenKeys = new Set<string>();
+  const candidateUrls = seedUrls
+    .map(stripHash)
+    .filter((url) => {
+      const key = normalizeUrl(url);
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
+      return true;
+    })
+    .filter((url) => !excludedUrls.has(normalizeUrl(url)))
+    .filter((url) => matchesPathFilters(url, filters));
+
+  if (candidateUrls.length <= sampleSize) {
+    return candidateUrls.sort(compareUrls);
+  }
+
+  const buckets = new Map<string, string[]>();
+
+  for (const url of candidateUrls) {
+    const bucketKey = getSitemapBucketKey(url);
+    const bucketUrls = buckets.get(bucketKey);
+
+    if (bucketUrls) {
+      bucketUrls.push(url);
+      continue;
+    }
+
+    buckets.set(bucketKey, [url]);
+  }
+
+  const bucketEntries = [...buckets.entries()]
+    .map(([key, urls]) => ({
+      key,
+      urls: urls.sort(compareUrls)
+    }))
+    .sort((left, right) => {
+      if (right.urls.length !== left.urls.length) {
+        return right.urls.length - left.urls.length;
+      }
+
+      return left.key.localeCompare(right.key);
+    });
+  const bucketEntriesByKey = new Map(bucketEntries.map((entry) => [entry.key, entry]));
+
+  const quotas = new Map<string, number>();
+
+  if (sampleSize < bucketEntries.length) {
+    for (const entry of bucketEntries.slice(0, sampleSize)) {
+      quotas.set(entry.key, 1);
+    }
+  } else {
+    let remaining = sampleSize;
+
+    for (const entry of bucketEntries) {
+      quotas.set(entry.key, 1);
+      remaining -= 1;
+    }
+
+    const totalExtraCapacity = bucketEntries.reduce(
+      (total, entry) => total + Math.max(0, entry.urls.length - 1),
+      0
+    );
+
+    if (remaining > 0 && totalExtraCapacity > 0) {
+      const rankedBuckets = bucketEntries
+        .map((entry) => {
+          const capacity = Math.max(0, entry.urls.length - 1);
+
+          if (capacity === 0) {
+            return null;
+          }
+
+          const exactShare = (remaining * capacity) / totalExtraCapacity;
+          const baseShare = Math.min(capacity, Math.floor(exactShare));
+
+          quotas.set(entry.key, (quotas.get(entry.key) ?? 0) + baseShare);
+
+          return {
+            key: entry.key,
+            remainder: exactShare - baseShare,
+            size: entry.urls.length
+          };
+        })
+        .filter((entry): entry is { key: string; remainder: number; size: number } => entry !== null)
+        .sort((left, right) => {
+          if (right.remainder !== left.remainder) {
+            return right.remainder - left.remainder;
+          }
+
+          if (right.size !== left.size) {
+            return right.size - left.size;
+          }
+
+          return left.key.localeCompare(right.key);
+        });
+
+      let allocated = 0;
+
+      for (const entry of bucketEntries) {
+        allocated += Math.max(0, (quotas.get(entry.key) ?? 0) - 1);
+      }
+
+      let leftovers = remaining - allocated;
+
+      while (leftovers > 0) {
+        let progressed = false;
+
+        for (const rankedEntry of rankedBuckets) {
+          const bucket = bucketEntriesByKey.get(rankedEntry.key);
+
+          if (!bucket) {
+            continue;
+          }
+
+          const currentQuota = quotas.get(rankedEntry.key) ?? 0;
+
+          if (currentQuota >= bucket.urls.length) {
+            continue;
+          }
+
+          quotas.set(rankedEntry.key, currentQuota + 1);
+          leftovers -= 1;
+          progressed = true;
+
+          if (leftovers === 0) {
+            break;
+          }
+        }
+
+        if (!progressed) {
+          break;
+        }
+      }
+    }
+  }
+
+  const selectedUrls: string[] = [];
+
+  for (const entry of bucketEntries) {
+    const quota = quotas.get(entry.key) ?? 0;
+
+    if (quota < 1) {
+      continue;
+    }
+
+    selectedUrls.push(...pickRepresentativeUrls(entry.urls, quota));
+  }
+
+  return selectedUrls.slice(0, sampleSize);
+}
+
+export async function inspectInfrastructure(
+  startUrl: string,
+  options: FetchOptions,
+  collectSitemapUrls: boolean,
+  maxSeedUrls: number
+): Promise<InspectInfrastructureResult> {
+  const origin = new URL(startUrl).origin;
+  const robotsUrl = new URL("/robots.txt", origin).toString();
+  const sitemapUrl = new URL("/sitemap.xml", origin).toString();
+  const llmsTxtUrl = new URL("/llms.txt", origin).toString();
+  const issues: Issue[] = [];
+
+  const robotsTxt = {
+    url: robotsUrl,
+    present: false,
+    status: null as number | null,
+    sitemaps: [] as string[],
+    blocksAllCrawlers: false,
+    rules: {} as RobotsRules,
+  };
+
+  const sitemap = {
+    url: sitemapUrl,
+    present: false,
+    status: null as number | null,
+    urlCount: 0,
+    knownUrls: 0,
+    coverageLimited: false,
+    isIndex: false
+  };
+
+  const llmsTxt = {
+    url: llmsTxtUrl,
+    present: false,
+    status: null as number | null,
+    isEmpty: false
+  };
+
+  let robotsText: string | null = null;
+  let robotsGroups: RobotsGroup[] = [];
+  let llmsText: string | null = null;
+
+  const [robotsResult, llmsTxtResult] = await Promise.allSettled([
+    fetchTextWithRetry(robotsUrl, options),
+    fetchTextWithRetry(llmsTxtUrl, options)
+  ]);
+
+  if (robotsResult.status === "fulfilled") {
+    robotsTxt.status = robotsResult.value.status;
+
+    if (robotsResult.value.status >= 200 && robotsResult.value.status < 300) {
+      robotsTxt.present = true;
+      robotsText = robotsResult.value.text;
+      const parsed = summarizeRobotsTxt(robotsResult.value.text);
+      robotsGroups = parsed.groups;
+      robotsTxt.sitemaps = parsed.sitemaps;
+      robotsTxt.blocksAllCrawlers = parsed.blocksAllCrawlers;
+      robotsTxt.rules = parsed.rules;
+
+      if (parsed.blocksAllCrawlers) {
+        pushIssue(
+          issues,
+          makeIssue(
+            "ROBOTS_BLOCKS_ALL",
+            "high",
+            "robots.txt blocks all crawlers with `Disallow: /` for `User-agent: *`.",
+            "Confirm whether the site should actually be blocked from search engines."
+          )
+        );
+      }
+
+      if (parsed.sitemaps.length === 0) {
+        pushIssue(
+          issues,
+          makeIssue(
+            "ROBOTS_NO_SITEMAP",
+            "low",
+            "robots.txt does not list a sitemap.",
+            "Add at least one `Sitemap:` directive so crawlers can discover important URLs faster."
+          )
+        );
+      }
+    } else {
+      pushIssue(
+        issues,
+        makeIssue(
+          "ROBOTS_MISSING",
+          "medium",
+          "robots.txt is missing or returns a non-success status.",
+          "Publish a valid robots.txt file, even if it only allows all crawling and lists the sitemap."
+        )
+      );
+    }
+  } else {
+    pushIssue(
+      issues,
+      makeIssue(
+        "ROBOTS_UNREACHABLE",
+        "medium",
+        "robots.txt could not be fetched.",
+        "Verify that the site is reachable and serving infrastructure files consistently."
+      )
+    );
+  }
+
+  // One walk over /sitemap.xml and every sitemap declared in robots.txt.
+  // The /sitemap.xml fetch is shared with the walk (first in the queue).
+  const walk = await walkSitemaps([sitemapUrl, ...robotsTxt.sitemaps], options);
+  const rootSitemap = walk.fetched.get(sitemapUrl);
+
+  if (rootSitemap) {
+    sitemap.status = rootSitemap.status;
+
+    if (rootSitemap.status >= 200 && rootSitemap.status < 300) {
+      sitemap.present = true;
+      sitemap.isIndex = rootSitemap.kind === "sitemapindex";
+    } else if (robotsTxt.sitemaps.length === 0) {
+      pushIssue(
+        issues,
+        makeIssue(
+          "SITEMAP_MISSING",
+          "medium",
+          "sitemap.xml is missing or returns a non-success status.",
+          "Publish a sitemap.xml file or ensure the sitemap declared in robots.txt is accessible."
+        )
+      );
+    }
+  } else if (robotsTxt.sitemaps.length === 0) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "SITEMAP_UNREACHABLE",
+        "medium",
+        "sitemap.xml could not be fetched.",
+        "Verify that the site exposes a sitemap and that the file is publicly reachable."
+      )
+    );
+  }
+
+  sitemap.urlCount = walk.entries.length;
+  sitemap.coverageLimited = walk.coverageLimited;
+
+  for (const issue of checkSitemapLastmod(walk.entries)) {
+    pushIssue(issues, issue);
+  }
+
+  if (llmsTxtResult.status === "fulfilled") {
+    llmsTxt.status = llmsTxtResult.value.status;
+
+    if (llmsTxtResult.value.status >= 200 && llmsTxtResult.value.status < 300) {
+      llmsTxt.present = true;
+      llmsText = llmsTxtResult.value.text;
+      llmsTxt.isEmpty = llmsTxtResult.value.text.trim().length === 0;
+
+      if (llmsTxt.isEmpty) {
+        pushIssue(
+          issues,
+          makeIssue(
+            "LLMSTXT_EMPTY",
+            "low",
+            "llms.txt is present but empty.",
+            "Add guidance that helps AI systems understand your canonical docs, product areas, or key content."
+          )
+        );
+      }
+    } else {
+      pushIssue(
+        issues,
+        makeIssue(
+          "LLMSTXT_MISSING",
+          "low",
+          "llms.txt is missing or returns a non-success status.",
+          "Publish llms.txt if you want to provide AI crawlers with a concise map of important content."
+        )
+      );
+    }
+  } else {
+    pushIssue(
+      issues,
+      makeIssue(
+        "LLMSTXT_UNREACHABLE",
+        "low",
+        "llms.txt could not be fetched.",
+        "Verify that the file is publicly reachable if you want to support AI crawler guidance."
+      )
+    );
+  }
+
+  // knownUrls counts every declared page URL (urlCount minus non-page files);
+  // crawl seeds are a capped prefix of them.
+  sitemap.knownUrls = walk.pageUrls.length;
+  const crawlSeeds = collectSitemapUrls ? walk.pageUrls.slice(0, maxSeedUrls) : [];
+
+  return {
+    crawlSeeds,
+    sitemapPageUrls: walk.pageUrls,
+    report: {
+      robotsTxt,
+      sitemap,
+      llmsTxt,
+      issues
+    },
+    robotsText,
+    robotsGroups,
+    llmsText
+  };
+}

@@ -521,4 +521,10 @@ export interface AnalyzeOptions {
   linkGraph?: boolean;
   extract?: Record<string, string | ExtractionRule>;
   onProgress?: (event: AnalyzeProgressEvent) => void;
+  /** Safety cap on crawled pages for unbounded modes (--full-sitemap). Default 10000. */
+  hardMaxPages?: number;
+  /** Maximum HTML body bytes read per page. Default 10 MB. */
+  maxBodyBytes?: number;
+  /** Keep `checks.bodyText` in the returned report. Default false. */
+  includeBodyText?: boolean;
 }

@@ -20,6 +20,8 @@ export function buildLinkGraphReport(pages: PageReport[]): LinkGraphReport {
   // URL → index for O(1) edge resolution.
   const indexByUrl = new Map<string, number>();
   for (let i = 0; i < N; i += 1) indexByUrl.set(pages[i].finalUrl, i);
+  // Links to a redirecting URL resolve to the page it was crawled as.
+  for (let i = 0; i < N; i += 1) if (!indexByUrl.has(pages[i].url)) indexByUrl.set(pages[i].url, i);
 
   // Outgoing edges (after dropping external + self-loops).
   const outgoing: number[][] = pages.map(() => []);
