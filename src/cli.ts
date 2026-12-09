@@ -1,34 +1,56 @@
-import { parseArgs } from "./cli/options.js";
-import { runAudit } from "./commands/audit.js";
-import { runDiff } from "./commands/diff.js";
-import { runLogsSubcommand } from "./commands/logs.js";
+import { EXIT_OK, EXIT_RUNTIME, EXIT_USAGE, UsageError } from "./cli/args.js";
+import { HELP_TEXT } from "./cli/help.js";
+import { parseCommandLine, type Command } from "./cli/options.js";
+import { readPackageVersion } from "./cli/version.js";
 
-async function main(): Promise<void> {
-  try {
-    if (process.argv[2] === "logs") {
-      await runLogsSubcommand(process.argv.slice(3));
-      return;
-    }
-
-    const options = parseArgs(process.argv.slice(2));
-
-    if (options.gscSetup) {
+async function dispatch(command: Command): Promise<number> {
+  switch (command.kind) {
+    case "help":
+      process.stdout.write(`${HELP_TEXT}\n`);
+      return EXIT_OK;
+    case "version":
+      process.stdout.write(`${readPackageVersion()}\n`);
+      return EXIT_OK;
+    case "gsc-setup": {
+      if (!process.stdin.isTTY || !process.stdout.isTTY) {
+        throw new UsageError(
+          "--gsc-setup is an interactive wizard and needs a terminal (stdin and stdout must be a TTY).",
+        );
+      }
       const { runGscSetup } = await import("./gsc-setup.js");
-      await runGscSetup(options.urls[0]);
-      return;
+      await runGscSetup(command.url);
+      return EXIT_OK;
     }
-
-    if (options.diffMode) {
-      await runDiff(options);
-      return;
+    case "diff": {
+      const { runDiff } = await import("./commands/diff.js");
+      return runDiff(command.options);
     }
-
-    await runAudit(options);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown CLI error";
-    console.error(`Error: ${message}`);
-    process.exitCode = 1;
+    case "logs": {
+      const { runLogs } = await import("./commands/logs.js");
+      return runLogs(command.options);
+    }
+    case "audit": {
+      const { runAudit } = await import("./commands/audit.js");
+      return runAudit(command.options);
+    }
   }
 }
 
-await main();
+async function main(argv: string[]): Promise<number> {
+  const debug = argv.includes("--debug");
+  try {
+    return await dispatch(parseCommandLine(argv));
+  } catch (error) {
+    if (error instanceof UsageError) {
+      process.stderr.write(`Error: ${error.message} See --help.\n`);
+      if (debug && error.stack) process.stderr.write(`${error.stack}\n`);
+      return EXIT_USAGE;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`Error: ${message}\n`);
+    if (debug && error instanceof Error && error.stack) process.stderr.write(`${error.stack}\n`);
+    return EXIT_RUNTIME;
+  }
+}
+
+process.exitCode = await main(process.argv.slice(2));

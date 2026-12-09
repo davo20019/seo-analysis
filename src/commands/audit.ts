@@ -1,7 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 
 import { analyzeSite } from "../analyzer.js";
-import type { CliOptions } from "../cli/options.js";
+import { EXIT_FAILURE, EXIT_OK, UsageError } from "../cli/args.js";
+import type { AuditOptions } from "../cli/options.js";
 import { createCliProgressReporter } from "../cli/progress.js";
 import { evaluateFailOn } from "../diff.js";
 import { scanDirectory } from "../directory-scanner.js";
@@ -71,29 +72,28 @@ async function maybeWriteOutput(outputPath: string | null, contents: string): Pr
   await writeFile(outputPath, contents, "utf8");
 }
 
-export async function runAudit(options: CliOptions): Promise<void> {
+export async function runAudit(options: AuditOptions): Promise<number> {
   const keywords = await loadKeywords(options.keywords, options.keywordFile);
   const reports: SiteReport[] = [];
 
   let extractRules: Record<string, ExtractionRule> | undefined;
-  if (options.extract !== null && options.extractFile !== null) {
-    console.error("Use --extract or --extract-file, not both.");
-    process.exit(1);
-  }
   if (options.extractFile !== null) {
+    let contents: string;
     try {
-      const contents = await readFile(options.extractFile, "utf8");
+      contents = await readFile(options.extractFile, "utf8");
+    } catch (err) {
+      throw new Error(`Failed to read --extract-file: ${(err as Error).message}`);
+    }
+    try {
       extractRules = parseExtractionRules(contents);
     } catch (err) {
-      console.error(`Failed to load --extract-file: ${(err as Error).message}`);
-      process.exit(1);
+      throw new UsageError(`Failed to parse --extract-file: ${(err as Error).message}`);
     }
   } else if (options.extract !== null) {
     try {
       extractRules = parseExtractionRules(options.extract);
     } catch (err) {
-      console.error(`Failed to parse --extract: ${(err as Error).message}`);
-      process.exit(1);
+      throw new UsageError(`Failed to parse --extract: ${(err as Error).message}`);
     }
   }
 
@@ -206,7 +206,7 @@ export async function runAudit(options: CliOptions): Promise<void> {
     }
   }
 
-  const output = options.json
+  const output = options.format === "json"
     ? JSON.stringify(reports, null, 2)
     : reports.map(formatTextReport).join("\n\n");
 
@@ -232,4 +232,5 @@ export async function runAudit(options: CliOptions): Promise<void> {
   }
 
   console.log(output);
+  return EXIT_OK;
 }
