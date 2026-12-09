@@ -48,6 +48,12 @@ export interface PageChecks {
   };
   schemaTypes: string[];
   bodyText: string | null;
+  /** Words in the main content (main / [role=main] / article, minus nav, header, footer). */
+  mainWordCount?: number;
+  /** Parsed robots meta tags and X-Robots-Tag header lines. */
+  robotsDirectives?: RobotsDirectiveGroup[];
+  /** Decoded HTML size in bytes (as read; capped by maxBodyBytes). */
+  htmlBytes?: number;
 }
 
 export interface KeywordLocationCounts {
@@ -668,4 +674,55 @@ export interface AnalyzeOptions {
   maxBodyBytes?: number;
   /** Keep `checks.bodyText` in the returned report. Default false. */
   includeBodyText?: boolean;
+  /**
+   * Run P2 / experimental checks (render-blocking head scripts, autocomplete,
+   * WebMCP declarations, security-header baseline, discovery conformance).
+   * Default false.
+   */
+  experimental?: boolean;
+  /**
+   * Run extra origin probes (soft-404 baseline, well-known agent endpoints).
+   * At most 25 extra requests per origin. Default true; `--no-probes` sets false.
+   */
+  probes?: boolean;
+}
+
+/** Directives from one robots meta tag name or one X-Robots-Tag user-agent scope. */
+export interface RobotsDirectiveGroup {
+  /** "*" for `<meta name="robots">` and unscoped X-Robots-Tag rules; otherwise the bot token (lower-case). */
+  agent: string;
+  source: "meta" | "header";
+  /** Directive name (lower-case) → value (`max-snippet` → "20") or `true` for flags (`noindex`). */
+  directives: Record<string, string | true>;
+}
+
+/** Site-level redirect outcome: an internal link whose redirect chain leaves the site. */
+export interface OffsiteRedirect {
+  url: string;
+  finalUrl: string;
+  status: number;
+  /** Status of the first redirect hop (301, 302, 307, 308…). */
+  firstHopStatus: number;
+  inSitemap: boolean;
+  /** Crawled pages that link to `url`. */
+  sourcePages: string[];
+}
+
+/** Unscored AI usage policy observations (rendered by the output layer as a policy panel). */
+export interface AiPolicySummary {
+  /** Pages carrying nosnippet / max-snippet opt-outs. */
+  snippetOptOutPages: string[];
+  /** Bing ai-training / ai-grounding values seen on pages: value → page count. */
+  bingAiTraining: Record<string, number>;
+  bingAiGrounding: Record<string, number>;
+  /** Legacy noarchive / nocache usage: directive → page count. */
+  bingLegacy: Record<string, number>;
+  /** Robots.txt has a `User-agent: __usage_ai-training` group. */
+  usageAiTrainingGroup: boolean;
+  /** Content-Signal (robots.txt `*` group / HTTP header) values. */
+  contentSignals: AgentContentSignals;
+  /** Content-Usage rules (robots.txt / HTTP header). */
+  contentUsage: AgentContentUsage;
+  /** Effective robots.txt state per AI user agent. */
+  bots: AgentBotPolicy[];
 }

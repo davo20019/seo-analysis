@@ -86,7 +86,9 @@ export interface XRobotsDirective {
 }
 
 /** Rules that take a `name: value` form (so the colon is NOT a user-agent prefix). */
-const VALUE_DIRECTIVES = new Set(["max-snippet", "max-image-preview", "max-video-preview", "unavailable_after"]);
+const VALUE_DIRECTIVES = new Set([
+  "max-snippet", "max-image-preview", "max-video-preview", "unavailable_after", "ai-training", "ai-grounding",
+]);
 
 const KNOWN_FLAG_DIRECTIVES = new Set([
   "all", "noindex", "index", "nofollow", "follow", "none", "nosnippet", "indexifembedded",
@@ -162,7 +164,7 @@ function appliesToGoogle(d: XRobotsDirective): boolean {
 }
 
 /** Google accepts "widely adopted" formats incl. RFC 822, RFC 850 and ISO 8601. */
-function parseRobotsDate(value: string): Date | null {
+export function parseRobotsDate(value: string): Date | null {
   // RFC 850 "Friday, 25-Jun-10 15:00:00 PST" → "Friday, 25 Jun 2010 15:00:00 PST".
   const v = value.trim().replace(/(\d{1,2})-([A-Za-z]{3})-(\d{2,4})/, (_m, d: string, mon: string, y: string) => {
     const year = y.length === 2 ? (Number(y) >= 70 ? `19${y}` : `20${y}`) : y;
@@ -203,50 +205,9 @@ export function checkXRobotsTagValues(
     });
   }
 
-  const otherNoindexBots = [
-    ...new Set(
-      directives
-        .filter((d) => !appliesToGoogle(d) && (d.name === "noindex" || d.name === "none"))
-        .map((d) => d.userAgent as string),
-    ),
-  ];
-  if (otherNoindexBots.length > 0) {
-    issues.push({
-      code: "HEADER_X_ROBOTS_NOINDEX_OTHER_BOT",
-      severity: "low",
-      message: `X-Robots-Tag applies noindex only to specific crawler(s): ${otherNoindexBots.join(", ")}. Google Search is not affected.`,
-      recommendation: "Confirm these crawlers are meant to be excluded.",
-    });
-  }
-
-  // Snippet controls also govern AI Overviews / AI Mode input:
-  // https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag (nosnippet, max-snippet)
-  // https://developers.google.com/search/docs/appearance/featured-snippets
-  const maxSnippets = google
-    .filter((d) => d.name === "max-snippet" && d.value !== null)
-    .map((d) => Number.parseInt(d.value as string, 10))
-    .filter((n) => Number.isFinite(n));
-  if (has(google, "nosnippet") || maxSnippets.includes(0)) {
-    issues.push({
-      code: "SNIPPET_RESTRICTED",
-      severity: "medium",
-      message:
-        "X-Robots-Tag blocks text snippets (nosnippet / max-snippet:0). Google won't show a text snippet or featured snippet for this page, and its content can't be used as direct input for AI Overviews / AI Mode.",
-      recommendation:
-        "Remove nosnippet / max-snippet:0 unless intentional. To hide only part of a page, use data-nosnippet on specific span/div/section elements.",
-    });
-  } else {
-    const positive = maxSnippets.filter((n) => n > 0);
-    if (positive.length > 0) {
-      const limit = Math.min(...positive);
-      issues.push({
-        code: "SNIPPET_LIMITED",
-        severity: "low",
-        message: `X-Robots-Tag limits snippets to ${limit} characters (max-snippet:${limit}). This also limits how much content Google may use as direct input for AI Overviews / AI Mode, and can reduce featured-snippet eligibility.`,
-        recommendation: "Use max-snippet:-1 (no limit) unless a snippet cap is a deliberate policy.",
-      });
-    }
-  }
+  // Bot-specific noindex (ROBOTS_META_BOT_NOINDEX) and snippet opt-outs
+  // (AI_SNIPPET_OPTOUT) are reported from the combined meta + header
+  // directives in robots-directives.ts.
 
   if (google.some((d) => d.name === "max-image-preview" && d.value?.toLowerCase() === "none")) {
     issues.push({
@@ -276,7 +237,7 @@ export function checkXRobotsTagValues(
     } else {
       issues.push({
         code: "HEADER_X_ROBOTS_UNAVAILABLE_AFTER",
-        severity: "low",
+        severity: "info",
         message: `X-Robots-Tag schedules removal from search results after ${d.value}.`,
         recommendation: "Confirm the scheduled removal is intentional.",
       });
@@ -299,8 +260,16 @@ export function checkXRobotsTagValues(
   return issues;
 }
 
-export function checkXRobotsTag(headers: Record<string, string>, now: Date = new Date()): Issue[] {
-  return checkXRobotsTagValues(headers["x-robots-tag"], now);
+/**
+ * Pass the raw header lines (`FetchResult.headerLists["x-robots-tag"]`) when
+ * available: a joined value loses user-agent scoping between lines.
+ */
+export function checkXRobotsTag(
+  headers: Record<string, string>,
+  now: Date = new Date(),
+  rawValues?: string[],
+): Issue[] {
+  return checkXRobotsTagValues(rawValues && rawValues.length > 0 ? rawValues : headers["x-robots-tag"], now);
 }
 
 // ---------------------------------------------------------------------------

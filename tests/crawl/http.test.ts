@@ -142,3 +142,19 @@ describe("fetchText charset decoding", () => {
     });
   });
 });
+
+describe("fetchText raw header lists", () => {
+  it("keeps repeated X-Robots-Tag header values separate", async () => {
+    await withSite({
+      "/": (_req, res) => {
+        res.setHeader("content-type", "text/html");
+        res.setHeader("x-robots-tag", ["googlebot: nofollow", "noindex"]);
+        res.end("<html><body>x</body></html>");
+      },
+    }, async (origin) => {
+      const result = await fetchText(`${origin}/`, OPTS);
+      expect(result.headers["x-robots-tag"]).toBe("googlebot: nofollow, noindex");
+      expect(result.headerLists?.["x-robots-tag"]).toEqual(["googlebot: nofollow", "noindex"]);
+    });
+  });
+});

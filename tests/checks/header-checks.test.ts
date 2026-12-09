@@ -47,20 +47,29 @@ describe("checkXRobotsTag", () => {
     expect(codes).toEqual(["HEADER_X_ROBOTS_NOINDEX"]);
   });
 
-  it("scopes directives after a UA prefix to that UA (other bot → low info code)", () => {
-    const issues = checkXRobotsTag({ "x-robots-tag": "otherbot: noindex, nofollow" });
-    const codes = issues.map((i) => i.code);
-    expect(codes).toContain("HEADER_X_ROBOTS_NOINDEX_OTHER_BOT");
+  it("scopes directives after a UA prefix to that UA (other bots are not Google)", () => {
+    const codes = checkXRobotsTag({ "x-robots-tag": "otherbot: noindex, nofollow" }).map((i) => i.code);
     expect(codes).not.toContain("HEADER_X_ROBOTS_NOINDEX");
     expect(codes).not.toContain("HEADER_X_ROBOTS_NOFOLLOW");
-    expect(issues.find((i) => i.code === "HEADER_X_ROBOTS_NOINDEX_OTHER_BOT")!.severity).toBe("low");
-    expect(issues.find((i) => i.code === "HEADER_X_ROBOTS_NOINDEX_OTHER_BOT")!.message).toContain("otherbot");
   });
 
   it("handles multiple header values (array) with independent scopes", () => {
-    const issues = checkXRobotsTagValues(["otherbot: noindex", "nofollow"]);
-    const codes = issues.map((i) => i.code).sort();
-    expect(codes).toEqual(["HEADER_X_ROBOTS_NOFOLLOW", "HEADER_X_ROBOTS_NOINDEX_OTHER_BOT"]);
+    const codes = checkXRobotsTagValues(["otherbot: noindex", "nofollow"]).map((i) => i.code).sort();
+    expect(codes).toEqual(["HEADER_X_ROBOTS_NOFOLLOW"]);
+  });
+
+  it("uses raw header lines when given, so an unscoped line after a scoped one stays unscoped", () => {
+    const headers = { "x-robots-tag": "googlebot: nofollow, noindex" };
+    expect(checkXRobotsTag(headers).map((i) => i.code)).toEqual(["HEADER_X_ROBOTS_NOINDEX", "HEADER_X_ROBOTS_NOFOLLOW"]);
+    const raw = checkXRobotsTag(headers, new Date(), ["googlebot: nofollow", "noindex"]);
+    expect(raw.find((i) => i.code === "HEADER_X_ROBOTS_NOINDEX")?.message).not.toContain("googlebot");
+  });
+
+  it("treats ai-training / ai-grounding as value directives, not user-agent prefixes", () => {
+    expect(parseXRobotsTag("bingbot: ai-training:disallow, ai-grounding:disallow")).toEqual([
+      { userAgent: "bingbot", name: "ai-training", value: "disallow" },
+      { userAgent: "bingbot", name: "ai-grounding", value: "disallow" },
+    ]);
   });
 
   it("does not treat max-snippet / unavailable_after as user-agent prefixes", () => {
@@ -83,10 +92,10 @@ describe("checkXRobotsTag", () => {
     expect(issues[0].severity).toBe("high");
   });
 
-  it("notes a future unavailable_after as low", () => {
+  it("notes a future unavailable_after as info", () => {
     const issues = checkXRobotsTag({ "x-robots-tag": "unavailable_after: 2030-01-01" }, new Date("2026-01-01"));
     expect(issues.map((i) => i.code)).toEqual(["HEADER_X_ROBOTS_UNAVAILABLE_AFTER"]);
-    expect(issues[0].severity).toBe("low");
+    expect(issues[0].severity).toBe("info");
   });
 
   it("flags an unparseable unavailable_after date", () => {
@@ -94,23 +103,9 @@ describe("checkXRobotsTag", () => {
     expect(issues.map((i) => i.code)).toEqual(["HEADER_X_ROBOTS_UNAVAILABLE_AFTER_INVALID"]);
   });
 
-  it("flags nosnippet as SNIPPET_RESTRICTED (medium)", () => {
-    const issues = checkXRobotsTag({ "x-robots-tag": "nosnippet" });
-    expect(issues.map((i) => i.code)).toEqual(["SNIPPET_RESTRICTED"]);
-    expect(issues[0].severity).toBe("medium");
-    expect(issues[0].message).toMatch(/AI Overviews/);
-  });
-
-  it("flags max-snippet:0 as SNIPPET_RESTRICTED and positive limits as SNIPPET_LIMITED", () => {
-    expect(checkXRobotsTag({ "x-robots-tag": "max-snippet:0" }).map((i) => i.code)).toEqual(["SNIPPET_RESTRICTED"]);
-    const limited = checkXRobotsTag({ "x-robots-tag": "max-snippet:50" });
-    expect(limited.map((i) => i.code)).toEqual(["SNIPPET_LIMITED"]);
-    expect(limited[0].severity).toBe("low");
-    expect(checkXRobotsTag({ "x-robots-tag": "max-snippet:-1" })).toEqual([]);
-  });
-
-  it("ignores snippet restrictions aimed at other bots", () => {
-    expect(checkXRobotsTag({ "x-robots-tag": "bingbot: nosnippet" })).toEqual([]);
+  it("leaves snippet opt-outs to the combined robots-directives check", () => {
+    expect(checkXRobotsTag({ "x-robots-tag": "nosnippet" })).toEqual([]);
+    expect(checkXRobotsTag({ "x-robots-tag": "max-snippet:0" })).toEqual([]);
   });
 
   it("flags max-image-preview:none as low", () => {
