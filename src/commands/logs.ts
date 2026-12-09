@@ -2,68 +2,59 @@ import { writeFile } from "node:fs/promises";
 
 import { EXIT_FAILURE, EXIT_OK } from "../cli/args.js";
 import type { LogsOptions } from "../cli/options.js";
+import { severitiesAtOrAbove } from "../diff.js";
+import { htmlToPdf, renderLogAnalysisReport } from "../report.js";
 import { formatLogAnalysisReport, totalBotHits } from "../text-report.js";
 
 export async function runLogs(options: LogsOptions): Promise<number> {
-  const { path, site, format, verifyBots, noProgress, failOnSeverity } = options;
-  const since = options.since ?? undefined;
-  const until = options.until ?? undefined;
-  const asJson = options.json;
-  const outputPath = options.outputPath;
-  const htmlReportPath = options.htmlReportPath;
-  const pdfReportPath = options.pdfReportPath;
-
   const { analyzeLogs } = await import("../logs/index.js");
-  const report = await analyzeLogs(path, {
-    site,
-    format,
-    verifyBots,
-    ...(since !== undefined ? { since } : {}),
-    ...(until !== undefined ? { until } : {}),
-    ...(noProgress ? {} : { onProgress: () => { /* progress UI deferred */ } }),
+  const report = await analyzeLogs(options.path, {
+    site: options.site,
+    format: options.format,
+    verifyBots: options.verifyBots,
+    ...(options.since !== null ? { since: options.since } : {}),
+    ...(options.until !== null ? { until: options.until } : {}),
+    ...(options.noProgress ? {} : { onProgress: () => { /* progress UI deferred */ } }),
   });
 
-  const json = JSON.stringify(report, null, 2);
-  const text = formatLogAnalysisReport(report);
+  // stdout carries only the report. --output always writes JSON; when it is
+  // given nothing goes to stdout.
+  if (options.outputPath !== null) {
+    await writeFile(options.outputPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+    process.stderr.write(`Report written to ${options.outputPath}\n`);
+  } else if (options.json) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    process.stdout.write(`${formatLogAnalysisReport(report)}\n`);
+  }
 
-  if (asJson) {
-    if (outputPath !== null) {
-      await writeFile(outputPath, json, "utf8");
-    } else {
-      process.stdout.write(json);
-      process.stdout.write("\n");
-    }
+  if (options.json || options.outputPath !== null) {
     process.stderr.write(
       `Log analysis: ${report.timeWindow.durationHours}h, ${totalBotHits(report)} bot hits, ` +
       `${report.orphans.length} orphans, ${report.stalePriorities.length} stale priorities, ` +
       `${report.statusMismatches.length} status mismatches.\n`
     );
-  } else {
-    process.stdout.write(text);
-    process.stdout.write("\n");
-    if (outputPath !== null) await writeFile(outputPath, json, "utf8");
   }
 
-  if (htmlReportPath !== null) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const reportMod = await import("../report.js") as any;
-    const html: string = reportMod.renderLogAnalysisReport(report);
-    await writeFile(htmlReportPath, html, "utf8");
-  }
-  if (pdfReportPath !== null) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const reportMod = await import("../report.js") as any;
-    const html: string = reportMod.renderLogAnalysisReport(report);
-    await reportMod.renderPdfReport(html, pdfReportPath);
+  if (options.htmlReportPath !== null || options.pdfReportPath !== null) {
+    const html = renderLogAnalysisReport(report);
+    if (options.htmlReportPath !== null) {
+      await writeFile(options.htmlReportPath, html, "utf8");
+      process.stderr.write(`HTML report written to ${options.htmlReportPath}\n`);
+    }
+    if (options.pdfReportPath !== null) {
+      await writeFile(options.pdfReportPath, await htmlToPdf(html));
+      process.stderr.write(`PDF report written to ${options.pdfReportPath}\n`);
+    }
   }
 
-  if (failOnSeverity !== null) {
-    const failingSeverities =
-      failOnSeverity === "high" ? ["high"] :
-      failOnSeverity === "medium" ? ["high", "medium"] :
-      ["high", "medium", "low"];
-    const triggered = report.issues.some((i) => failingSeverities.includes(i.severity));
-    if (triggered) return EXIT_FAILURE;
+  if (options.failOnSeverity !== null) {
+    const failing = severitiesAtOrAbove(options.failOnSeverity);
+    const hits = report.issues.filter((i) => failing.includes(i.severity));
+    if (hits.length > 0) {
+      process.stderr.write(`--fail-on ${options.failOnSeverity}: ${hits.length} log finding(s) at or above ${options.failOnSeverity}.\n`);
+      return EXIT_FAILURE;
+    }
   }
   return EXIT_OK;
 }

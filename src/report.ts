@@ -11,7 +11,7 @@ import type {
   Severity,
   SiteReport,
 } from "./types.js";
-import { chromium } from "playwright";
+import { launchChromium } from "./playwright-loader.js";
 
 export function escapeHtml(str: string): string {
   return str
@@ -20,6 +20,28 @@ export function escapeHtml(str: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+/**
+ * Escaped href value for absolute http(s) URLs; null for anything else
+ * (javascript:, data:, relative or unparseable values), which callers must
+ * render as plain text.
+ */
+export function safeHref(rawUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  return escapeHtml(parsed.href);
+}
+
+/** A link for safe URLs, escaped text otherwise. Use for every URL rendered into a report. */
+function linkTo(rawUrl: string): string {
+  const href = safeHref(rawUrl);
+  return href === null ? escapeHtml(rawUrl) : `<a href="${href}">${escapeHtml(rawUrl)}</a>`;
 }
 
 const SEVERITY_ORDER: Severity[] = ["high", "medium", "low"];
@@ -158,11 +180,11 @@ function renderContentDedupSection(r: ContentDedupReport): string {
     const items = members
       .map((m) => {
         const tag = m.url === c.representativeUrl ? "★ " : "";
-        return `<li>${tag}<a href="${escapeHtml(m.url)}">${escapeHtml(m.url)}</a> <span class="muted">(similarity ${m.similarityToRepresentative.toFixed(2)})</span></li>`;
+        return `<li>${tag}${linkTo(m.url)} <span class="muted">(similarity ${m.similarityToRepresentative.toFixed(2)})</span></li>`;
       })
       .join("");
     return `<details>
-<summary><strong>${c.members.length} pages</strong> · representative: <a href="${escapeHtml(c.representativeUrl)}">${escapeHtml(c.representativeUrl)}</a></summary>
+<summary><strong>${c.members.length} pages</strong> · representative: ${linkTo(c.representativeUrl)}</summary>
 <ul>${items}${more}</ul>
 </details>`;
   }).join("\n");
@@ -176,7 +198,7 @@ function renderLinkGraphSection(r: LinkGraphReport): string {
   const summary = `<p class="muted">PageRank computed across ${r.pagesAnalyzed} crawled pages and ${r.edges} internal edges (damping ${r.damping}, ${r.iterations} iterations).</p>`;
 
   const renderRow = (e: { url: string; pageRank: number; wordCount: number; incomingInternalLinks: number }) =>
-    `<tr><td><a href="${escapeHtml(e.url)}">${escapeHtml(e.url)}</a></td><td>${e.pageRank.toFixed(4)}</td><td>${e.wordCount}</td><td>${e.incomingInternalLinks}</td></tr>`;
+    `<tr><td>${linkTo(e.url)}</td><td>${e.pageRank.toFixed(4)}</td><td>${e.wordCount}</td><td>${e.incomingInternalLinks}</td></tr>`;
 
   const topTable = `<h3>Top by PageRank</h3>
 <table><thead><tr><th>URL</th><th>PageRank</th><th>Words</th><th>Incoming</th></tr></thead><tbody>${r.topPages.map(renderRow).join("")}</tbody></table>`;
@@ -233,7 +255,7 @@ function renderPriorityIssues(entries: PrioritySummaryEntry[]): string {
       return `<tr>
 <td><span class="badge ${e.severity}">${e.severity}</span></td>
 <td><code>${escapeHtml(e.code)}</code></td>
-<td><a href="${escapeHtml(e.url)}">${escapeHtml(e.url)}</a></td>
+<td>${linkTo(e.url)}</td>
 <td><span class="badge neutral">via ${e.rankedBy.toUpperCase()}</span></td>
 ${metricCells}
 </tr>`;
@@ -349,7 +371,7 @@ function renderIssueCatalog(groups: IssueGroup[]): string {
   if (groups.length === 0) return `<p class="muted">No per-page issues.</p>`;
   return groups.map((g) => {
     const urlsHtml = g.urls.slice(0, 50)
-      .map((u) => `<li><a href="${escapeHtml(u)}">${escapeHtml(u)}</a></li>`)
+      .map((u) => `<li>${linkTo(u)}</li>`)
       .join("");
     const more = g.urls.length > 50 ? `<li class="muted">… and ${g.urls.length - 50} more</li>` : "";
     return `<details>
@@ -377,7 +399,7 @@ function renderPages(report: SiteReport): string {
       ? `<td>${p.linkGraph ? p.linkGraph.pageRank.toFixed(4) : ""}</td>`
       : "";
     return `<tr>
-<td><a href="${escapeHtml(p.finalUrl)}">${escapeHtml(p.finalUrl)}</a></td>
+<td>${linkTo(p.finalUrl)}</td>
 <td>${escapeHtml(p.checks.title ?? "")}</td>
 <td>${p.status}</td>
 <td>${p.issues.length}</td>
@@ -403,9 +425,9 @@ function renderInfrastructure(report: SiteReport): string {
   return `<table><thead><tr><th>Severity</th><th>Code</th><th>Message</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-export async function renderPdfReport(report: SiteReport): Promise<Buffer> {
-  const html = renderHtmlReport(report);
-  const browser = await chromium.launch();
+/** Print an HTML document to an A4 PDF with headless Chromium (optional Playwright dependency). */
+export async function htmlToPdf(html: string): Promise<Buffer> {
+  const browser = await launchChromium();
   try {
     const context = await browser.newContext();
     const page = await context.newPage();
@@ -420,19 +442,23 @@ export async function renderPdfReport(report: SiteReport): Promise<Buffer> {
   }
 }
 
+export async function renderPdfReport(report: SiteReport): Promise<Buffer> {
+  return htmlToPdf(renderHtmlReport(report));
+}
+
 export function renderLogAnalysisReport(r: LogAnalysisReport): string {
   const date = new Date().toISOString().slice(0, 19).replace("T", " ");
   const botRows = r.bots
     .map((b) => `<tr><td><code>${escapeHtml(b.name)}</code></td><td>${b.hits}</td><td>${b.uniqueUrls}</td><td>${b.uniqueIps}</td></tr>`)
     .join("\n");
   const orphanRows = r.orphans
-    .map((o) => `<tr><td><a href="${escapeHtml(o.url)}">${escapeHtml(o.url)}</a></td><td>${o.hits}</td><td>${escapeHtml(o.bots.join(", "))}</td></tr>`)
+    .map((o) => `<tr><td>${linkTo(o.url)}</td><td>${o.hits}</td><td>${escapeHtml(o.bots.join(", "))}</td></tr>`)
     .join("\n");
   const staleRows = r.stalePriorities
-    .map((s) => `<tr><td><a href="${escapeHtml(s.url)}">${escapeHtml(s.url)}</a></td><td>${s.pageRank.toFixed(4)}</td><td>${s.daysSinceLastCrawl ?? "never"}</td><td>${s.hitsInWindow}</td></tr>`)
+    .map((s) => `<tr><td>${linkTo(s.url)}</td><td>${s.pageRank.toFixed(4)}</td><td>${s.daysSinceLastCrawl ?? "never"}</td><td>${s.hitsInWindow}</td></tr>`)
     .join("\n");
   const mismatchRows = r.statusMismatches
-    .map((m) => `<tr><td><a href="${escapeHtml(m.url)}">${escapeHtml(m.url)}</a></td><td>${m.crawlStatus}</td><td>${m.worstStatus}</td><td>${m.hits}</td></tr>`)
+    .map((m) => `<tr><td>${linkTo(m.url)}</td><td>${m.crawlStatus}</td><td>${m.worstStatus}</td><td>${m.hits}</td></tr>`)
     .join("\n");
   const baseline = r.baselineCrawl !== null
     ? `<p>Crawl baseline: <code>${escapeHtml(r.baselineCrawl.crawledAt)}</code> (${r.baselineCrawl.daysOld} days old, ${r.baselineCrawl.pages} pages)</p>`
