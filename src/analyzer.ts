@@ -318,7 +318,7 @@ export async function analyzeSite(
     exclude: compilePatterns(rawOptions.excludePathPatterns, "exclude-path"),
     include: compilePatterns(rawOptions.includePathPatterns, "include-path")
   };
-  const normalizedStartUrl = stripHash(startUrl);
+  const startPageUrl = stripHash(startUrl);
   const hardMaxPages = rawOptions.hardMaxPages ?? DEFAULT_HARD_MAX_PAGES;
   if (!Number.isFinite(hardMaxPages) || hardMaxPages < 1) {
     throw new Error("hardMaxPages must be a positive integer.");
@@ -334,7 +334,7 @@ export async function analyzeSite(
   // Scope: the start host and its www twin (plus wherever the start URL itself
   // redirects, added by analyzePage via trustFinalHost). Redirects of other
   // pages never widen it.
-  const allowedHosts = new Set<string>(hostVariants(new URL(normalizedStartUrl).hostname));
+  const allowedHosts = new Set<string>(hostVariants(new URL(startPageUrl).hostname));
   // Dedup keys (trailing-slash-insensitive) for URLs taken from the queue.
   const visitedKeys = new Set<string>();
   const queuedKeys = new Set<string>();
@@ -384,15 +384,15 @@ export async function analyzeSite(
   };
 
   const infrastructurePromise = inspectInfrastructure(
-    normalizedStartUrl,
+    startPageUrl,
     fetchOptions,
     true,
     fullSitemap || sampleSitemap ? Number.POSITIVE_INFINITY : maxQueueSize
   );
-  emitProgress({ phase: "crawl-start", url: normalizedStartUrl });
-  emitProgress({ phase: "page-start", url: normalizedStartUrl, activePages: 1 });
+  emitProgress({ phase: "crawl-start", url: startPageUrl });
+  emitProgress({ phase: "page-start", url: startPageUrl, activePages: 1 });
   const startPage = await analyzePage(
-    normalizedStartUrl,
+    startPageUrl,
     allowedHosts,
     fetchOptions,
     [],
@@ -401,7 +401,7 @@ export async function analyzeSite(
     extractionFailedRules,
     { trustFinalHost: true }
   );
-  visitedKeys.add(normalizeUrl(normalizedStartUrl));
+  visitedKeys.add(normalizeUrl(startPageUrl));
   visitedKeys.add(normalizeUrl(startPage.finalUrl));
 
   seenFinalUrls.add(startPage.finalUrl);
@@ -430,7 +430,7 @@ export async function analyzeSite(
       );
     } else {
       try {
-        const origin = new URL(normalizedStartUrl).origin;
+        const origin = new URL(startPageUrl).origin;
         const metrics = await queryCrux(origin, rawOptions.cruxApiKey);
         for (const issue of checkCruxMetrics(metrics)) {
           pushIssue(infrastructureResult.report.issues, issue);
@@ -473,7 +473,7 @@ export async function analyzeSite(
       sitemapSeeds,
       remainingPageBudget + Math.max(concurrency, Math.ceil(remainingPageBudget * 0.25)),
       filters,
-      new Set([normalizeUrl(normalizedStartUrl), normalizeUrl(startPage.finalUrl)])
+      new Set([normalizeUrl(startPageUrl), normalizeUrl(startPage.finalUrl)])
     );
 
     for (const sampledUrl of sampledUrls) {
@@ -630,7 +630,7 @@ export async function analyzeSite(
   applyHreflangCrossChecks(pages);
   applySitemapAndLinkArchitectureIssues(
     pages,
-    normalizedStartUrl,
+    startPageUrl,
     infrastructureResult.sitemapPageUrls,
     infrastructureResult.report.sitemap.coverageLimited,
     sampleSitemap || crawlStoppedEarly
@@ -652,7 +652,7 @@ export async function analyzeSite(
   if (rawOptions.agentReadiness) {
     emitProgress({ phase: "analysis-start", stage: "agent-readiness" });
     agentReadiness = await runAgentReadiness({
-      startUrl: normalizedStartUrl,
+      startUrl: startPageUrl,
       pages,
       infrastructure: infrastructureResult.report,
       robotsText: infrastructureResult.robotsText,
@@ -683,7 +683,7 @@ export async function analyzeSite(
         ? { filePath: rawOptions.gscServiceAccountKeyFile }
         : null;
     gsc = await runGscEnrichment({
-      startUrl: normalizedStartUrl,
+      startUrl: startPageUrl,
       pages,
       property: rawOptions.gscProperty,
       days: rawOptions.gscDays,
@@ -701,7 +701,7 @@ export async function analyzeSite(
         ? { filePath: rawOptions.ga4ServiceAccountKeyFile }
         : null;
     ga4 = await runGa4Enrichment({
-      startUrl: normalizedStartUrl,
+      startUrl: startPageUrl,
       pages,
       property: rawOptions.ga4Property,
       days: rawOptions.ga4Days,
@@ -731,7 +731,7 @@ export async function analyzeSite(
   }
 
   return {
-    startUrl: normalizedStartUrl,
+    startUrl: startPageUrl,
     infrastructure: infrastructureResult.report,
     summary,
     pages,
