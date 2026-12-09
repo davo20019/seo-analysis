@@ -118,4 +118,23 @@ describe("analyzeLogs integration", () => {
     expect(r.unverifiedBotHits).toBeGreaterThan(0);
     expect(r.spoofedHits).toBe(0);
   });
+
+  it("counts every non-empty line and every unparseable line", async () => {
+    const log = [
+      "garbage line one",
+      FIXTURE_LOG.split("\n")[0],
+      "",
+      "garbage line two",
+      `1.2.3.4 - - [25/Apr/2026:10:15:23 +0000] "-" 408 0 "-" "-"`,
+      ""
+    ].join("\n");
+    const r = await analyzeLogs(streamFrom(log), {
+      site: SITE,
+      format: "combined",
+      verifyBots: false,
+    });
+    expect(r.totalLines).toBe(4);
+    expect(r.parseErrors).toBe(2);
+    expect(r.parseErrorSamples).toEqual(["garbage line one", "garbage line two"]);
+  });
 });

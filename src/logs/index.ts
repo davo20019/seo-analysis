@@ -11,13 +11,16 @@ import type {
   SiteReport,
 } from "../types.js";
 
-import { detectLogFormat, parseLogStream, type LogFormat } from "./parse.js";
+import { detectLogFormat, parseLogLines, type LogFormat } from "./parse.js";
 import { classifyBotFromUserAgent, createBotVerifier, probeDnsAvailable } from "./verify.js";
 import { createAggregator, type VerifiedLogEntry } from "./aggregate.js";
 import { findOrphans, findStalePriorities, findStatusMismatches } from "./findings.js";
 import { recentCrawlsForUrl, loadCrawl } from "../persist.js";
 
 type LogInput = string | Readable;
+
+const PARSE_ERROR_SAMPLES = 5;
+const PARSE_ERROR_SAMPLE_CHARS = 300;
 
 const DEFAULT_RESOLVER: DnsResolver = {
   reverse: dnsPromises.reverse,
@@ -66,10 +69,24 @@ export async function analyzeLogs(
   let bytesRead = 0;
   detectStream.on("data", (chunk) => { bytesRead += (chunk as Buffer).length; });
 
-  for await (const entry of parseLogStream(detectStream, resolvedFormat)) {
+  const parseErrorSamples: string[] = [];
+  for await (const parsed of parseLogLines(detectStream, resolvedFormat)) {
     totalLines += 1;
+    if (!parsed.ok) {
+      parseErrors += 1;
+      if (parseErrorSamples.length < PARSE_ERROR_SAMPLES) {
+        parseErrorSamples.push(parsed.line.slice(0, PARSE_ERROR_SAMPLE_CHARS));
+      }
+      continue;
+    }
+    const entry = parsed.entry;
+    // `"-"` request lines (e.g. 408 timeouts) carry no URL; they are valid lines, not errors.
+    if (entry.method === "-" && entry.url === "") continue;
     if (entry.url === "" || entry.timestamp === "") {
       parseErrors += 1;
+      if (parseErrorSamples.length < PARSE_ERROR_SAMPLES) {
+        parseErrorSamples.push(`(missing url/timestamp) ${JSON.stringify(entry).slice(0, PARSE_ERROR_SAMPLE_CHARS)}`);
+      }
       continue;
     }
     if (sinceMs !== null && Date.parse(entry.timestamp) < sinceMs) continue;
@@ -171,6 +188,7 @@ export async function analyzeLogs(
     format: resolvedFormat,
     totalLines,
     parseErrors,
+    parseErrorSamples,
     timeWindow: aggResult.timeWindow,
     bots: aggResult.bots,
     spoofedHits,

@@ -425,6 +425,8 @@ export interface LogAnalysisReport {
   format: string;
   totalLines: number;
   parseErrors: number;
+  /** First few unparseable lines (truncated), to help pick the right --format. */
+  parseErrorSamples?: string[];
   timeWindow: LogTimeWindow;
   bots: VerifiedBot[];
   spoofedHits: number;
