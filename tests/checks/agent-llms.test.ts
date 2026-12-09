@@ -61,6 +61,23 @@ describe("checkLlmsTxtLinks", () => {
     expect(await checkLlmsTxtLinks(["https://example.com/a.md", "https://example.com/b"], f)).toEqual([]);
   });
 
+  it("judges crawled pages from the crawl and spends requests only on the rest", async () => {
+    const requested: string[] = [];
+    const f = fetcherFrom((u) => {
+      requested.push(u);
+      return { status: 404, headers: { "content-type": "application/pdf" } };
+    });
+    const known = new Map([
+      ["https://example.com/a", { status: 200, finalUrl: "https://example.com/a", contentType: "text/html", noindex: null }],
+      ["https://example.com/b", { status: 200, finalUrl: "https://example.com/b", contentType: "text/html", noindex: "meta" as const }],
+    ]);
+    const issues = await checkLlmsTxtLinks(["https://example.com/a", "https://example.com/b", "https://example.com/c.pdf"], f, 10, known);
+    expect(requested.every((u) => u === "https://example.com/c.pdf")).toBe(true);
+    expect(issues[0]?.message).toMatch(/2 broken or non-indexable URL\(s\) \(of 3 checked\)/);
+    expect(issues[0]?.message).toMatch(/b is noindex \(meta robots\)/);
+    expect(issues[0]?.message).toMatch(/c\.pdf returns 404/);
+  });
+
   it("uses HEAD first and only GETs HTML targets", async () => {
     const f = fetcherFrom((u) => (u.endsWith(".md") ? { status: 200, headers: { "content-type": "text/markdown" } } : html()));
     await checkLlmsTxtLinks(["https://example.com/a.md", "https://example.com/b"], f);

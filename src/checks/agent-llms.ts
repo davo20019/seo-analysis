@@ -71,7 +71,27 @@ function isRoot(u: string): boolean {
   }
 }
 
-async function checkLink(link: string, fetcher: ProbeFetcher): Promise<string | null> {
+/** What the crawl already learned about a URL, so llms.txt links to crawled pages cost no requests. */
+export interface KnownPage {
+  status: number;
+  finalUrl: string;
+  contentType: string | null;
+  noindex: "meta" | "header" | null;
+}
+
+function reasonFromKnown(link: string, k: KnownPage): string | null {
+  if (k.status >= 400) return `returns ${k.status}`;
+  if (k.status < 200 || k.status >= 300) return null;
+  if (k.contentType && MARKDOWN_TYPE.test(k.contentType)) return null;
+  if (k.finalUrl !== link && isRoot(k.finalUrl) && !isRoot(link)) return `redirects to the homepage (${k.finalUrl})`;
+  if (k.noindex === "header") return "is noindex (X-Robots-Tag)";
+  if (k.noindex === "meta") return "is noindex (meta robots)";
+  return null;
+}
+
+async function checkLink(link: string, fetcher: ProbeFetcher, known?: Map<string, KnownPage>): Promise<string | null> {
+  const k = known?.get(link);
+  if (k) return reasonFromKnown(link, k);
   let res = await safeFetch(fetcher, link, { method: "HEAD" });
   let usedGet = false;
   if (!res || res.status === 405 || res.status === 501) {
@@ -104,9 +124,16 @@ async function checkLink(link: string, fetcher: ProbeFetcher): Promise<string | 
  * AGENT_LLMSTXT_LINKS_BROKEN: checks up to `max` llms.txt links (HEAD, GET
  * fallback) for 4xx/5xx, redirects to the homepage, and noindex targets.
  */
-export async function checkLlmsTxtLinks(links: string[], fetcher: ProbeFetcher, max = 10): Promise<Issue[]> {
+export async function checkLlmsTxtLinks(
+  links: string[],
+  fetcher: ProbeFetcher,
+  max = 10,
+  known?: Map<string, KnownPage>,
+): Promise<Issue[]> {
   const targets = links.slice(0, max);
-  const results = await mapLimit(targets, 3, (link) => checkLink(link, fetcher));
+  // One link at a time: the fetcher shares a request budget, and checking in
+  // parallel would let timing decide which links get checked when it runs low.
+  const results = await mapLimit(targets, 1, (link) => checkLink(link, fetcher, known));
   const broken = targets.map((link, i) => ({ link, reason: results[i] })).filter((r) => r.reason !== null);
   if (broken.length === 0) return [];
   const listed = broken.slice(0, 5).map((b) => `${b.link} ${b.reason}`);

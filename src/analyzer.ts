@@ -23,7 +23,7 @@ import { analyzePage, type AnalyzeHtmlOptions } from "./crawl/page-analysis.js";
 import { getPageFacts } from "./crawl/page-facts.js";
 import { budgetedFetcher, collectSiteFindings, ORIGIN_PROBE_BUDGET, runOriginProbes } from "./crawl/site-v09.js";
 import { sortIssues, sortPages } from "./crawl/ordering.js";
-import { checkLlmsTxtLinks, extractLlmsTxtLinks } from "./checks/agent-llms.js";
+import { checkLlmsTxtLinks, extractLlmsTxtLinks, type KnownPage } from "./checks/agent-llms.js";
 import { parseLinkHeader, probeEdgeBlocks, probeSoft404, safeFetch } from "./checks/agent-probes.js";
 import {
   applyCanonicalTargetIssues,
@@ -124,7 +124,18 @@ async function runAgentReadiness(args: {
   // Async checks that need the network: llms.txt links (within the remaining budget).
   const extraIssues = [];
   if (args.llmsText) {
-    extraIssues.push(...await checkLlmsTxtLinks(extractLlmsTxtLinks(args.llmsText, origin), fetcher, 20));
+    // Links to pages the crawl already fetched are judged from the crawl, so the
+    // probe budget goes to the links it didn't fetch.
+    const known = new Map<string, KnownPage>();
+    for (const p of args.pages) {
+      const noindex = p.issues.some((i) => i.code === "HEADER_X_ROBOTS_NOINDEX")
+        ? "header"
+        : p.issues.some((i) => i.code === "ROBOTS_NOINDEX") ? "meta" : null;
+      const entry: KnownPage = { status: p.status, finalUrl: p.finalUrl, contentType: p.contentType, noindex };
+      if (!known.has(p.url)) known.set(p.url, entry);
+      if (!known.has(p.finalUrl)) known.set(p.finalUrl, entry);
+    }
+    extraIssues.push(...await checkLlmsTxtLinks(extractLlmsTxtLinks(args.llmsText, origin), fetcher, 20, known));
   }
   // Opt-in only: requests that identify as AI crawlers (spoofed user agents).
   let aiUserAgentProbe: import("./types.js").AgentReadinessReport["aiUserAgentProbe"];

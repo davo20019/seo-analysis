@@ -922,6 +922,9 @@ ever want to reset.
   `SEO_AUDIT_HOME` overrides). CI runs on Linux, macOS and Windows with Node
   20, 22 and 24.
 - **Fixed:** repeated `X-Robots-Tag` header lines stay separate on Node 20.
+- **Fixed:** llms.txt links to crawled pages are judged from the crawl, so the
+  probe budget goes to uncrawled links, and links are checked in a fixed order
+  (results no longer depend on timing).
 - **Fixed:** the lazy-loaded LCP image check no longer picks icons or footer
   logos under 100px.
 - **Changed:** when the start URL redirects (for example apex to www), paths
