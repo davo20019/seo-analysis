@@ -42,10 +42,14 @@ describe("probeSoft404 / checkSoft404Sitewide", () => {
     expect(checkSoft404Sitewide(p)).toEqual([]);
   });
 
-  it("uses a 12-char random token by default", async () => {
+  it("uses a 12-char token derived from the origin by default, stable across runs", async () => {
     const f = fetcherFrom(() => ({ status: 404 }));
     await probeSoft404("https://example.com", f);
-    expect(f.calls[0].url).toMatch(/\/seo-audit-404-[a-z0-9]{12}$/);
+    await probeSoft404("https://example.com", f);
+    await probeSoft404("https://other.example", f);
+    expect(f.calls[0].url).toMatch(/\/seo-audit-404-[a-f0-9]{12}$/);
+    expect(f.calls[1].url).toBe(f.calls[0].url);
+    expect(f.calls[2].url.split("-404-")[1]).not.toBe(f.calls[0].url.split("-404-")[1]);
   });
 
   it("flags a 200 HTML response, reporting the final URL", async () => {

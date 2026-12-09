@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { load, type CheerioAPI } from "cheerio";
 import type { AgentWellKnownProbe, Issue, MarkdownNegotiationResult } from "../types.js";
 import { aiUserAgent } from "./agent-user-agents.js";
@@ -86,9 +86,18 @@ export interface Soft404Probe {
   soft404: boolean;
 }
 
-/** GETs a random non-existent path; records status and a body hash as the catch-all baseline. */
+/**
+ * Path token for the soft-404 probe: derived from the origin so repeated runs
+ * request the same URL and produce identical reports. It is still an unlikely
+ * path for a real page.
+ */
+export function soft404Token(origin: string): string {
+  return createHash("sha256").update(`seo-audit-soft404:${origin.replace(/\/+$/, "")}`).digest("hex").slice(0, 12);
+}
+
+/** GETs a non-existent path; records status and a body hash as the catch-all baseline. */
 export async function probeSoft404(origin: string, fetcher: ProbeFetcher, randomToken?: string): Promise<Soft404Probe | null> {
-  const token = randomToken ?? randomBytes(6).toString("hex");
+  const token = randomToken ?? soft404Token(origin);
   const url = `${origin.replace(/\/+$/, "")}/seo-audit-404-${token}`;
   const res = await safeFetch(fetcher, url, { method: "GET" });
   if (!res) return null;
