@@ -42,6 +42,13 @@ npx -y @davo20019/seo-audit https://example.com --format agent
   `LIGHTHOUSE` block has per-page scores, metrics and the LCP element. Lab
   data varies between runs; `--crux` gives field data.
 - `--gsc` / `--ga4` rank the plan by real traffic (needs a service account).
+- `--gsc-inspect` (same service account) asks Search Console's URL Inspection
+  API for Google's own index status of the start page, top-clicked pages and
+  one page per template (`--gsc-inspect-pages`, default 20; Google allows
+  about 2,000 a day per property). Problems are `GSC_*` findings
+  (`GSC_NOT_INDEXED`, `GSC_FETCH_FAILED`, `GSC_CANONICAL_MISMATCH`...); the
+  `GSC_INSPECTION` block lists every page. Without credentials the audit
+  still runs and the block shows `error=`.
 
 Time and cost: a static crawl runs about 6 pages in parallel; 25 pages usually
 take well under a minute. `--render` is several times slower. The tool makes
@@ -60,7 +67,8 @@ credentials.
   `ACTION`, `ROOT_CAUSE`, `FINDING`, `MESSAGE`, `URLS`, `AT`, `SITE_WIDE`, `SOURCES`, `SOURCE`,
   `EXCEPT`, `POLICY`, `VENDOR`, `SIGNAL`, `PROTOCOL`, `EDGE_PROBE`,
   `PROBES`, `NEEDS_RENDER`, `RENDER`, `CANT_SEE`, `NEXT`, `PAGES`,
-  `LIGHTHOUSE`, `LH_PAGE`, `LCP_ELEMENT`, `FAILED`, `END`.
+  `LIGHTHOUSE`, `LH_PAGE`, `LCP_ELEMENT`, `FAILED`, `GSC_INSPECTION`,
+  `GSC_PAGE`, `GSC_NOT_INSPECTED`, `END`.
   `NEEDS_RENDER` marks checks that did not fully run because the crawl was not
   rendered (`RENDER_SEO_TAGS_CHANGED`, the full `CONTENT_JS_DEPENDENT`).
 - `json`: an array, one entry per site: the full report plus `assessment`,

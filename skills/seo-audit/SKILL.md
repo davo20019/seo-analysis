@@ -28,6 +28,11 @@ the file or setting to change for the detected stack.
    check whether the CDN/WAF blocks them. Use it only when the user asks and
    owns the site or is authorized to test it.
 
+   If the user has a Search Console service account
+   (`GOOGLE_APPLICATION_CREDENTIALS`), `--gsc-inspect` adds Google's own index
+   status for the most important pages (`GSC_*` findings, `GSC_INSPECTION`
+   block; about 2,000 inspections per property per day).
+
 2. Read the output top-down: `SCORE` and `GATE` lines, then `PLAN` /
    `ACTION` (already ranked), then `ROOT_CAUSE`. Fix in that order. A
    `SITE_WIDE` finding is one change at the server, CDN or framework config,

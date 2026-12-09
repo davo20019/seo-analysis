@@ -85,7 +85,7 @@ cannot see.
 
 ## What It Checks
 
-The catalog has 247 issue codes (`seo-audit codes` lists them; `seo-audit
+The catalog has 254 issue codes (`seo-audit codes` lists them; `seo-audit
 explain <CODE>` prints why it matters, the fix, stack-specific fixes and
 sources). Each code belongs to one pillar and carries an evidence level.
 
@@ -195,6 +195,8 @@ Netlify layers), fixes name the file, plugin or setting for that stack.
 
 - Google Search Console (`--gsc`) and GA4 (`--ga4`) enrichment rank fixes by
   traffic; `--gsc-max-rows` caps the GSC query and sets `gsc.truncated`
+- Google's own index status for the most important pages from Search
+  Console URL Inspection (`--gsc-inspect`)
 - crawl persistence and `seo-audit diff`; `--fail-on <severity>` gates CI on
   new issues (info findings never count)
 - custom extractions, keyword search and term extraction
@@ -490,6 +492,45 @@ If you prefer manual setup or are running in CI, the auth layer also accepts:
 The same credentials work for any future Google integration (e.g. a future `--ga4`).
 
 Optional flags: `--gsc-property` to override property auto-detection (URL-prefix or `sc-domain:example.com`), `--gsc-days` to change the lookback window (default 90).
+
+### Google's index status (`--gsc-inspect`)
+
+```bash
+GOOGLE_APPLICATION_CREDENTIALS=~/.config/seo-audit/gsc-key.json \
+  seo-audit https://your-site.com --gsc --gsc-inspect --gsc-inspect-pages 50
+```
+
+`--gsc-inspect` asks Search Console's URL Inspection API what Google itself
+knows about the most important crawled pages, instead of inferring
+indexability from the crawl. It uses the same service account and property as
+`--gsc` (`--gsc-property` overrides the property; `--gsc` is not required).
+Pages are picked in this order, up to `--gsc-inspect-pages` (default 20, max
+2000): the start page, pages with the most GSC clicks (when `--gsc` ran), one
+page per URL template, then the rest of the crawled 200 HTML pages.
+
+Each inspected page gets Google's verdict, coverage state ("Crawled -
+currently not indexed", "Duplicate, Google chose different canonical than
+user"...), fetch state, last crawl time, Google's and the declared canonical,
+and the crawler used (`report.gscInspection`, the `GSC_INSPECTION` block in
+`--format agent`, a table in `--format markdown`). Problems become findings:
+
+- `GSC_NOT_INDEXED` (high): not indexed although the crawl found the page
+  indexable. When the crawl already explains it (noindex, robots.txt,
+  canonical elsewhere, non-200), no finding is raised; the page is marked
+  `crawlExplains` instead.
+- `GSC_FETCH_FAILED` (high): Googlebot's last fetch failed (soft 404, 403,
+  5xx, redirect error...) while the crawl got a 200, e.g. a CDN blocking
+  Googlebot.
+- `GSC_CANONICAL_MISMATCH` (medium): Google chose a different canonical.
+- `GSC_RICH_RESULT_ERROR` (medium) / `GSC_RICH_RESULT_WARNING` (low).
+- `GSC_NOT_CRAWLED_RECENTLY` (low): last crawl over 90 days ago, or never.
+- `GSC_CRAWLED_AS_DESKTOP` (info).
+
+Google allows about 2,000 inspections per property per day (600 a minute).
+Requests run four at a time; an HTTP 429 stops further requests and the
+remaining pages are listed as not inspected. Without credentials, or when the
+property is not accessible, the audit still completes and the error is
+recorded in `gscInspection.error` and printed to stderr.
 
 ### Google Analytics 4 enrichment (`--ga4`)
 
@@ -845,8 +886,18 @@ ever want to reset.
 - **Changed:** `--lighthouse` runs on the start page plus one page per URL
   template, biggest templates first, and defaults to 3 pages (was the first
   crawled page only).
-- **Changed:** an issue catalog of 247 codes (32 new `LH_*` codes and
-  `MOBILE_DESKTOP_MISMATCH`).
+- **Changed:** an issue catalog of 254 codes (32 new `LH_*` codes,
+  `MOBILE_DESKTOP_MISMATCH` and 7 `GSC_*` codes).
+- **Added:** `--gsc-inspect` (`--gsc-inspect-pages`, default 20; MCP
+  `gscInspect` / `gscInspectPages`): Google Search Console URL Inspection for
+  the start page, top-clicked pages and one page per template, with the same
+  credentials and property as `--gsc`. Google's verdict, coverage, fetch
+  state, canonical and last crawl go to `report.gscInspection` and the
+  `GSC_INSPECTION` agent block; problems become `GSC_NOT_INDEXED`,
+  `GSC_FETCH_FAILED`, `GSC_CANONICAL_MISMATCH`, `GSC_RICH_RESULT_ERROR`,
+  `GSC_RICH_RESULT_WARNING`, `GSC_NOT_CRAWLED_RECENTLY` and
+  `GSC_CRAWLED_AS_DESKTOP`. HTTP 429 stops further requests; missing
+  credentials are recorded, not fatal.
 - **Changed:** the crawl identifies as a phone (Chrome on Android) instead of
   desktop Firefox, because Google indexes the mobile version of pages.
   `--device desktop` crawls as a desktop browser; when rendering, the browser
