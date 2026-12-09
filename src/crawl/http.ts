@@ -22,6 +22,17 @@ export interface FetchResult {
   truncated?: boolean;
   /** True when the body was not read (non-HTML response under `htmlOnly`). */
   bodySkipped?: boolean;
+  /**
+   * Raw values of repeated headers that matter for parsing (X-Robots-Tag,
+   * Link, Content-Signal, Content-Usage), one entry per header line. `headers`
+   * joins them with ", ", which loses X-Robots-Tag user-agent scoping.
+   * Absent when the HTTP client could not expose raw headers.
+   */
+  headerLists?: Record<string, string[]>;
+  /** Decoded (uncompressed) body size in bytes, as read (capped at maxBodyBytes). */
+  bodyBytes?: number;
+  /** --render only: the raw server HTML for the same navigation (before JavaScript ran). */
+  rawHtml?: string;
 }
 
 export interface FetchOptions {
@@ -172,15 +183,104 @@ function isGzipMagic(bytes: Uint8Array): boolean {
   return bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
 }
 
-async function fetchOnce(url: string, options: FetchOptions, controller: AbortController): Promise<Response> {
+/** Headers whose repeated values we keep separately (see FetchResult.headerLists). */
+export const RAW_HEADER_NAMES = new Set(["x-robots-tag", "link", "content-signal", "content-usage"]);
+
+type HeaderSink = Record<string, string[]>;
+
+interface ComposableDispatcher {
+  compose: (interceptor: (dispatch: DispatchFn) => DispatchFn) => unknown;
+}
+type DispatchFn = (opts: unknown, handler: Record<string | symbol, unknown>) => unknown;
+
+function recordRaw(sink: HeaderSink, name: string, value: string): void {
+  const key = name.toLowerCase();
+  if (!RAW_HEADER_NAMES.has(key)) return;
+  (sink[key] ??= []).push(value);
+}
+
+/**
+ * Node's fetch (undici) joins repeated response headers with ", ". To keep
+ * X-Robots-Tag lines separate we wrap undici's global dispatcher with an
+ * interceptor that copies the raw header lines. Works with undici 6
+ * (`onHeaders(raw[])`) and 7 (`onResponseStart(headers)`); if the dispatcher
+ * isn't available the request goes out normally and no lists are recorded.
+ */
+function rawHeaderDispatcher(sink: HeaderSink): unknown {
+  const agent = (globalThis as Record<symbol, unknown>)[Symbol.for("undici.globalDispatcher.1")] as
+    | ComposableDispatcher
+    | undefined;
+  if (!agent || typeof agent.compose !== "function") return undefined;
+  try {
+    return agent.compose((dispatch) => (opts, handler) => {
+      const wrapped = new Proxy(handler, {
+        get(target, prop, receiver) {
+          if (prop === "onHeaders" && typeof target.onHeaders === "function") {
+            return (status: number, raw: Array<Buffer | string>, ...rest: unknown[]) => {
+              for (let i = 0; i + 1 < raw.length; i += 2) recordRaw(sink, raw[i].toString(), raw[i + 1].toString());
+              return (target.onHeaders as (...a: unknown[]) => unknown).call(target, status, raw, ...rest);
+            };
+          }
+          if (prop === "onResponseStart" && typeof target.onResponseStart === "function") {
+            return (controller: unknown, status: number, headers: Record<string, string | string[]>, ...rest: unknown[]) => {
+              for (const [name, value] of Object.entries(headers ?? {})) {
+                for (const v of Array.isArray(value) ? value : [value]) recordRaw(sink, name, String(v));
+              }
+              return (target.onResponseStart as (...a: unknown[]) => unknown).call(target, controller, status, headers, ...rest);
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      return dispatch(opts, wrapped);
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+let dispatcherReady: Promise<void> | null = null;
+
+/** undici creates its global dispatcher lazily on the first fetch; a data: URL fetch does it without I/O. */
+function ensureGlobalDispatcher(): Promise<void> {
+  dispatcherReady ??= fetch("data:,").then((r) => r.arrayBuffer()).then(
+    () => undefined,
+    () => undefined
+  );
+  return dispatcherReady;
+}
+
+async function fetchOnce(
+  url: string,
+  options: FetchOptions,
+  controller: AbortController,
+  sink?: HeaderSink
+): Promise<Response> {
+  if (sink) await ensureGlobalDispatcher();
+  const dispatcher = sink ? rawHeaderDispatcher(sink) : undefined;
   return fetch(url, {
     redirect: "manual",
     headers: {
       "user-agent": options.userAgent,
       ...REQUEST_HEADERS
     },
-    signal: controller.signal
-  });
+    signal: controller.signal,
+    ...(dispatcher ? { dispatcher } : {})
+  } as RequestInit);
+}
+
+/** Raw lists when every joined header we track was captured consistently. */
+function finalizeHeaderLists(sink: HeaderSink, headers: Record<string, string>): Record<string, string[]> | undefined {
+  const out: Record<string, string[]> = {};
+  for (const name of RAW_HEADER_NAMES) {
+    const joined = headers[name];
+    if (joined === undefined) continue;
+    const list = sink[name];
+    // Guard against a mismatch (e.g. a dispatcher we didn't wrap): fall back to the joined value.
+    out[name] = list && list.join(", ") === joined ? list : [joined];
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /**
@@ -213,7 +313,8 @@ export async function fetchText(
     );
 
     try {
-      const response = await fetchOnce(currentUrl, options, controller);
+      const sink: HeaderSink = {};
+      const response = await fetchOnce(currentUrl, options, controller, sink);
       const location = response.headers.get("location");
 
       if (response.status >= 300 && response.status < 400 && location) {
@@ -234,12 +335,15 @@ export async function fetchText(
       }
 
       const contentType = response.headers.get("content-type");
+      const headers = extractHeaderMap(response.headers);
+      const headerLists = finalizeHeaderLists(sink, headers);
       const base = {
         contentType,
         finalUrl: stripHash(response.url || currentUrl),
-        headers: extractHeaderMap(response.headers),
+        headers,
         redirectChain,
-        status: response.status
+        status: response.status,
+        ...(headerLists ? { headerLists } : {})
       };
 
       if (behavior.htmlOnly && contentType && !isHtmlContentType(contentType)) {
@@ -256,6 +360,7 @@ export async function fetchText(
       return {
         ...base,
         text: decodeBody(bytes, contentType),
+        bodyBytes: bytes.byteLength,
         ...(truncated ? { truncated: true } : {})
       };
     } finally {
@@ -299,7 +404,7 @@ export async function probeFetch(
   url: string,
   init: { method?: "GET" | "HEAD"; headers?: Record<string, string> },
   options: FetchOptions
-): Promise<{ status: number; headers: Record<string, string>; text: string }> {
+): Promise<{ status: number; headers: Record<string, string>; text: string; finalUrl: string }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs);
   try {
@@ -320,7 +425,8 @@ export async function probeFetch(
     return {
       status: response.status,
       headers: extractHeaderMap(response.headers),
-      text
+      text,
+      finalUrl: response.url || url
     };
   } finally {
     clearTimeout(timeout);

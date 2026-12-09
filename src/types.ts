@@ -48,6 +48,12 @@ export interface PageChecks {
   };
   schemaTypes: string[];
   bodyText: string | null;
+  /** Words in the main content (main / [role=main] / article, minus nav, header, footer). */
+  mainWordCount?: number;
+  /** Parsed robots meta tags and X-Robots-Tag header lines. */
+  robotsDirectives?: RobotsDirectiveGroup[];
+  /** Decoded HTML size in bytes (as read; capped by maxBodyBytes). */
+  htmlBytes?: number;
 }
 
 export interface KeywordLocationCounts {
@@ -175,6 +181,8 @@ export interface InfrastructureReport {
     status: number | null;
     isEmpty: boolean;
   };
+  /** Present unless origin probes were disabled. */
+  originProbes?: OriginProbeReport;
   issues: Issue[];
 }
 
@@ -235,8 +243,12 @@ export interface SiteSummary {
 /** `partial`: the site root is allowed but some crawled pages are disallowed. */
 export type AgentBotPolicyStatus = "allowed" | "blocked" | "partial" | "unspecified";
 
-/** training = collects model-training data; search = indexes for an AI search/answer product; user = fetches on a user's request. */
-export type AgentBotCategory = "training" | "search" | "user";
+/**
+ * training = collects model-training data; search = indexes for an AI search/answer product;
+ * user = fetches on a user's request; agent = browser/computer-use agent (no robots.txt token);
+ * legacy = retired token that no longer has effect; info = other vendor crawler, informational only.
+ */
+export type AgentBotCategory = "training" | "search" | "user" | "agent" | "legacy" | "info";
 
 export interface AgentBotPolicy {
   userAgent: string;
@@ -258,6 +270,17 @@ export interface AgentContentSignals {
   search: AgentContentSignalValue;
   aiTrain: AgentContentSignalValue;
   aiInput: AgentContentSignalValue;
+  /** Raw entries that aren't valid Content-Signal syntax (values other than yes/no). */
+  invalid?: string[];
+  /** Signals declared per robots.txt User-agent group (lower-cased agent -> signals). */
+  byGroup?: Record<string, { search: AgentContentSignalValue; aiTrain: AgentContentSignalValue; aiInput: AgentContentSignalValue }>;
+}
+
+/** IETF AIPREF `Content-Usage` preferences (robots.txt lines and the HTTP header). */
+export interface AgentContentUsage {
+  /** `path` is null for the HTTP header or a robots.txt line without a path. */
+  rules: Array<{ path: string | null; prefs: Record<string, "y" | "n"> }>;
+  invalid: string[];
 }
 
 export interface AgentLlmsTxtAnalysis {
@@ -265,6 +288,10 @@ export interface AgentLlmsTxtAnalysis {
   sectionCount: number;
   linkCount: number;
   byteSize: number;
+  /** llms.txt v2.1: a `> summary` blockquote. */
+  hasBlockquoteSummary?: boolean;
+  /** llms.txt v2.1: value of a `Base URL:` line, if any. */
+  baseUrl?: string | null;
 }
 
 export interface AgentSchemaCoverage {
@@ -276,12 +303,37 @@ export interface AgentSchemaCoverage {
 export interface AgentWellKnownProbe {
   name: string;
   url: string;
+  /** 2xx AND a valid document for that endpoint. */
   present: boolean;
   status: number | null;
+  contentType?: string | null;
+  /** Set for 2xx responses: whether the body passed validation. */
+  valid?: boolean;
+  invalidReason?: string;
+  /** Superseded discovery location (e.g. mcp/server-card.json, agent.json). */
+  legacy?: boolean;
+  /** Kept response headers: only content-type and access-control-allow-origin. */
+  headers?: Record<string, string>;
+}
+
+/** Result of requesting a page with `Accept: text/markdown`. */
+export interface MarkdownNegotiationResult {
+  supported: boolean;
+  contentType: string | null;
+  vary: string | null;
+  contentSignal: string | null;
+  /** `x-markdown-tokens` header (unstable, informational). */
+  markdownTokens: string | null;
+  bodyLooksHtml: boolean;
+  /** Set only when the markdown response lacked `Vary: Accept`: whether a default browser Accept also got markdown. */
+  defaultAcceptGetsMarkdown?: boolean;
+  alternates: Array<{ url: string; status: number | null; ok: boolean }>;
 }
 
 export interface AgentReadinessReport {
+  /** @deprecated Scoring moves to the catalog-based pillars; kept in the JSON for one minor version. */
   score: number;
+  /** @deprecated Scoring moves to the catalog-based pillars; kept in the JSON for one minor version. */
   subscores: {
     discoverability: number;
     contentAccessibility: number;
@@ -299,10 +351,13 @@ export interface AgentReadinessReport {
     llmsTxtAnalysis: AgentLlmsTxtAnalysis | null;
     llmsFullTxtPresent: boolean;
     markdownNegotiationSupported: boolean;
+    markdownNegotiation?: MarkdownNegotiationResult;
   };
   botAccessControl: {
     aiBots: AgentBotPolicy[];
     contentSignals: AgentContentSignals;
+    contentUsage?: AgentContentUsage;
+    /** Informational: this origin operates a signed agent (Web Bot Auth). Not scored. */
     webBotAuthAdvertised: boolean;
   };
   capabilities: {
@@ -328,6 +383,22 @@ export interface SiteReport {
   extractionSummary?: ExtractionSummary;
   /** Detected site platform/stack, used for stack-specific fix text. Null when undetected. */
   platform?: DetectedPlatform | null;
+  /** AI usage preferences and crawler access, for the policy panel. Opt-outs are choices, not defects. */
+  aiPolicy?: AiPolicySummary;
+  /** Internal URLs whose redirect chain left the site. Not crawled; not in `pages`. */
+  offsiteRedirects?: OffsiteRedirect[];
+}
+
+/** Origin probes run by default (skipped with `probes: false`). */
+export interface OriginProbeReport {
+  /** Request to a random non-existent path (soft-404 baseline). */
+  soft404: { url: string; status: number; finalUrl: string; soft404: boolean } | null;
+  /** Well-known discovery endpoints (protocol inventory). `present` means valid. */
+  wellKnown: AgentWellKnownProbe[];
+  markdownNegotiation: MarkdownNegotiationResult | null;
+  /** Requests spent out of the per-origin budget. */
+  requests: number;
+  budget: number;
 }
 
 export interface DetectedPlatform {
@@ -621,4 +692,55 @@ export interface AnalyzeOptions {
   maxBodyBytes?: number;
   /** Keep `checks.bodyText` in the returned report. Default false. */
   includeBodyText?: boolean;
+  /**
+   * Run P2 / experimental checks (render-blocking head scripts, autocomplete,
+   * WebMCP declarations, security-header baseline, discovery conformance).
+   * Default false.
+   */
+  experimental?: boolean;
+  /**
+   * Run extra origin probes (soft-404 baseline, well-known agent endpoints).
+   * At most 25 extra requests per origin. Default true; `--no-probes` sets false.
+   */
+  probes?: boolean;
+}
+
+/** Directives from one robots meta tag name or one X-Robots-Tag user-agent scope. */
+export interface RobotsDirectiveGroup {
+  /** "*" for `<meta name="robots">` and unscoped X-Robots-Tag rules; otherwise the bot token (lower-case). */
+  agent: string;
+  source: "meta" | "header";
+  /** Directive name (lower-case) → value (`max-snippet` → "20") or `true` for flags (`noindex`). */
+  directives: Record<string, string | true>;
+}
+
+/** Site-level redirect outcome: an internal link whose redirect chain leaves the site. */
+export interface OffsiteRedirect {
+  url: string;
+  finalUrl: string;
+  status: number;
+  /** Status of the first redirect hop (301, 302, 307, 308…). */
+  firstHopStatus: number;
+  inSitemap: boolean;
+  /** Crawled pages that link to `url`. */
+  sourcePages: string[];
+}
+
+/** Unscored AI usage policy observations (rendered by the output layer as a policy panel). */
+export interface AiPolicySummary {
+  /** Pages carrying nosnippet / max-snippet opt-outs. */
+  snippetOptOutPages: string[];
+  /** Bing ai-training / ai-grounding values seen on pages: value → page count. */
+  bingAiTraining: Record<string, number>;
+  bingAiGrounding: Record<string, number>;
+  /** Legacy noarchive / nocache usage: directive → page count. */
+  bingLegacy: Record<string, number>;
+  /** Robots.txt has a `User-agent: __usage_ai-training` group. */
+  usageAiTrainingGroup: boolean;
+  /** Content-Signal (robots.txt `*` group / HTTP header) values. */
+  contentSignals: AgentContentSignals;
+  /** Content-Usage rules (robots.txt / HTTP header). */
+  contentUsage: AgentContentUsage;
+  /** Effective robots.txt state per AI user agent. */
+  bots: AgentBotPolicy[];
 }

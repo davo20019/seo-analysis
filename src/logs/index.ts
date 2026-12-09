@@ -25,6 +25,7 @@ import { canonicalizeIp } from "./ip.js";
 import { createTaskPool } from "./pool.js";
 import { createAggregator, type VerifiedLogEntry } from "./aggregate.js";
 import { findOrphans, findStalePriorities, findStatusMismatches } from "./findings.js";
+import { findAiBotBlocked, isRefusedStatus } from "./ai-bot-blocked.js";
 import { recentCrawlsForUrl, loadCrawl } from "../persist.js";
 import { resolveLogUrl, urlJoinKey } from "./url-key.js";
 
@@ -85,11 +86,11 @@ export async function analyzeLogs(
   let bytesRead = 0;
   detectStream.on("data", (chunk) => { bytesRead += (chunk as Buffer).length; });
 
-  const perBot = new Map<BotName, { verified: number; spoofed: number; unverifiable: number }>();
+  const perBot = new Map<BotName, { verified: number; verifiedRefused: number; spoofed: number; unverifiable: number }>();
   const botStat = (bot: BotName) => {
     let st = perBot.get(bot);
     if (st === undefined) {
-      st = { verified: 0, spoofed: 0, unverifiable: 0 };
+      st = { verified: 0, verifiedRefused: 0, spoofed: 0, unverifiable: 0 };
       perBot.set(bot, st);
     }
     return st;
@@ -103,8 +104,10 @@ export async function analyzeLogs(
       return;
     }
     const verified = status === "verified";
-    if (verified) st.verified += 1;
-    else {
+    if (verified) {
+      st.verified += 1;
+      if (isRefusedStatus(entry.status)) st.verifiedRefused += 1;
+    } else {
       st.unverifiable += 1;
       unverifiedBotHits += 1;
       if (status === "unknown") transientUnknownHits += 1;
@@ -266,6 +269,12 @@ export async function analyzeLogs(
       });
     }
   }
+
+  issues.push(
+    ...findAiBotBlocked(
+      [...perBot].map(([bot, st]) => ({ bot, verifiedHits: st.verified, refusedHits: st.verifiedRefused }))
+    )
+  );
 
   if (verifyBots && !dnsAvailable) {
     issues.push({

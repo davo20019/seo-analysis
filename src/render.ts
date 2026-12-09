@@ -1,6 +1,6 @@
 import type { BrowserContext, Browser, Response as PlaywrightResponse } from "playwright";
 import { launchChromium } from "./playwright-loader.js";
-import type { FetchResult } from "./crawl/http.js";
+import { RAW_HEADER_NAMES, type FetchResult } from "./crawl/http.js";
 import type { RedirectHop } from "./types.js";
 
 /** Minimal shape of a Playwright Request needed to rebuild a redirect chain. */
@@ -66,7 +66,14 @@ export async function renderPage(
     const status = response.status();
     const finalUrl = page.url();
     const text = await page.content();
+    const rawHtml = await response.text().catch(() => undefined);
     const headers = normalizeHeaders(await response.allHeaders());
+    const headerLists: Record<string, string[]> = {};
+    for (const { name, value } of await response.headersArray().catch(() => [] as Array<{ name: string; value: string }>)) {
+      const key = name.toLowerCase();
+      if (!RAW_HEADER_NAMES.has(key)) continue;
+      (headerLists[key] ??= []).push(value);
+    }
     const contentType = headers["content-type"] ?? null;
 
     const redirectChain = await buildRedirectChain(response.request());
@@ -78,6 +85,8 @@ export async function renderPage(
       status,
       text,
       headers,
+      headerLists,
+      ...(rawHtml !== undefined ? { rawHtml, bodyBytes: Buffer.byteLength(rawHtml) } : {}),
     };
   } finally {
     await page.close();

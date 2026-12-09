@@ -34,6 +34,8 @@ export interface JsonLdParseError {
 export interface JsonLdParseResult {
   nodes: JsonLdNode[];
   errors: JsonLdParseError[];
+  /** Indexes of script blocks that were empty (after stripping wrappers). */
+  empty?: number[];
   /** Follow `{ "@id": ... }` references to the node defined elsewhere on the page. */
   resolve: (value: unknown) => unknown;
 }
@@ -57,6 +59,7 @@ function rawTypes(obj: Record<string, unknown>): string[] {
 /** Strip wrappers some CMSs put inside the script element. */
 function stripWrappers(raw: string): string {
   return raw
+    .replace(/^\uFEFF/, "")
     .trim()
     .replace(/^\/\*\s*<!\[CDATA\[\s*\*\//, "")
     .replace(/\/\*\s*\]\]>\s*\*\/$/, "")
@@ -129,10 +132,14 @@ const REFERENCE_PROPS = new Set([
 export function parseJsonLdScripts(rawScripts: string[]): JsonLdParseResult {
   const roots: unknown[] = [];
   const errors: JsonLdParseError[] = [];
+  const empty: number[] = [];
 
   rawScripts.forEach((script, index) => {
     const cleaned = stripWrappers(script ?? "");
-    if (!cleaned) return;
+    if (!cleaned) {
+      empty.push(index);
+      return;
+    }
     try {
       roots.push(JSON.parse(cleaned));
     } catch (err) {
@@ -215,7 +222,7 @@ export function parseJsonLdScripts(rawScripts: string[]): JsonLdParseResult {
     }
   }
 
-  return { nodes, errors, resolve: resolveOne };
+  return { nodes, errors, empty, resolve: resolveOne };
 }
 
 /** All typed JSON-LD nodes on the page (top-level, @graph and nested). */
@@ -273,7 +280,7 @@ export function collectStructuredDataTypes(rawScripts: string[], $?: CheerioAPI)
 type Resolver = (value: unknown) => unknown;
 const identity: Resolver = (v) => v;
 
-function makeIssue(code: string, severity: "high" | "medium" | "low", message: string, recommendation: string): Issue {
+function makeIssue(code: string, severity: Issue["severity"], message: string, recommendation: string): Issue {
   return { code, severity, message, recommendation };
 }
 
@@ -598,14 +605,14 @@ export function validateFaq(obj: JsonLdObject, resolve: Resolver = identity): Is
   const questions = asList(obj.mainEntity, resolve).filter(isRecord);
   if (questions.length === 0) {
     return [makeIssue("SCHEMA_FAQ_NO_QUESTIONS", "low",
-      "FAQPage structured data has no `mainEntity` Question entries.",
+      "Invalid FAQPage markup: no `mainEntity` Question entries.",
       "Add Question objects in `mainEntity`, each with `name` and `acceptedAnswer.text`.")];
   }
   for (const q of questions) {
     const answers = asList(q.acceptedAnswer, resolve).filter(isRecord);
     if (!isPresent(q.name) || !answers.some((a) => isPresent(a.text))) {
       return [makeIssue("SCHEMA_FAQ_QUESTION_INCOMPLETE", "low",
-        "One or more FAQ Question entries are missing `name` or `acceptedAnswer.text`.",
+        "Invalid FAQPage markup: one or more Question entries are missing `name` or `acceptedAnswer.text`.",
         "Each Question needs a non-empty `name` and an `acceptedAnswer` with non-empty `text`.")];
     }
   }
@@ -934,6 +941,12 @@ export function checkJsonLdValidation(rawScripts: string[], options: JsonLdValid
       "Fix the JSON syntax (trailing commas, unescaped quotes/newlines, missing commas) and re-test with the Rich Results Test or Schema Markup Validator."));
   }
 
+  if (parsed.errors.length === 0 && (parsed.empty?.length ?? 0) > 0) {
+    issues.push(makeIssue("JSONLD_PARSE_ERROR", "low",
+      `JSON-LD block #${(parsed.empty as number[])[0] + 1} is empty.`,
+      "Remove the empty script element or fill it with valid JSON-LD."));
+  }
+
   const deprecated: string[] = [];
   for (const n of parsed.nodes) {
     issues.push(...validateNode(n, parsed.resolve));
@@ -943,7 +956,7 @@ export function checkJsonLdValidation(rawScripts: string[], options: JsonLdValid
     }
   }
   if (deprecated.length > 0) {
-    issues.push(makeIssue("SCHEMA_DEPRECATED_RICH_RESULT", "low",
+    issues.push(makeIssue("SCHEMA_DEPRECATED_RICH_RESULT", "info",
       `Structured data for retired Google rich-result features: ${deprecated.join("; ")}. It won't produce a rich result in Google Search.`,
       "No action required — the markup is harmless and can still help search engines and AI systems understand the page. Don't promise rich results from it."));
   }

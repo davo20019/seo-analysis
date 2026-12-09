@@ -79,10 +79,81 @@ describe("host scope", () => {
       const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 10, concurrency: 1 });
       const urls = report.pages.map((page) => page.finalUrl);
       expect(urls.some((url) => url.includes("secret-offsite-page"))).toBe(false);
-      const out = report.pages.find((page) => page.url === `${origin}/out`);
-      expect(out).toBeDefined();
-      expect(codes(out)).toContain("URL_REDIRECTS_OFFSITE");
-      expect(out?.discoveredLinks).toEqual([]);
+      // An off-site redirect is a link outcome, not a crawled page.
+      expect(report.pages.find((page) => page.url === `${origin}/out`)).toBeUndefined();
+      expect(report.offsiteRedirects).toEqual([{
+        url: `${origin}/out`,
+        finalUrl: `${origin.replace("127.0.0.1", "localhost")}/offsite`,
+        status: 200,
+        firstHopStatus: 301,
+        inSitemap: false,
+        sourcePages: [`${origin}/`],
+      }]);
+      const site = report.infrastructure.issues.filter((i) => i.code === "URL_REDIRECTS_OFFSITE");
+      expect(site).toHaveLength(1);
+      expect(site[0].severity).toBe("info");
+      expect(site[0].message).toContain(`${origin}/out`);
+    });
+  });
+
+  it("does not spend the page budget on off-site redirects", async () => {
+    const links = Array.from({ length: 5 }, (_, i) => `<a href="/go/${i}">Go ${i}</a>`).join(" ");
+    await withSite((req, res, origin) => {
+      const host = req.headers.host ?? "";
+      res.setHeader("content-type", "text/html");
+      if (host.startsWith("localhost")) {
+        res.end(html("<p>elsewhere</p>"));
+        return;
+      }
+      if (req.url === "/") {
+        res.end(html(`${links} <a href="/a">A</a> <a href="/b">B</a>`));
+        return;
+      }
+      if (req.url?.startsWith("/go/")) {
+        res.statusCode = 302;
+        res.setHeader("location", origin.replace("127.0.0.1", "localhost") + "/landing");
+        res.end();
+        return;
+      }
+      if (req.url === "/a" || req.url === "/b") {
+        res.end(html(`<p>${req.url}</p>`));
+        return;
+      }
+      res.statusCode = 404;
+      res.end("nope");
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 3, concurrency: 1, seedSitemap: false });
+      expect(report.pages.map((p) => new URL(p.url).pathname)).toEqual(["/", "/a", "/b"]);
+      expect(report.offsiteRedirects).toHaveLength(5);
+    });
+  });
+
+  it("rates a temporary off-site redirect of a sitemap URL as low", async () => {
+    await withSite((req, res, origin) => {
+      const host = req.headers.host ?? "";
+      if (host.startsWith("localhost")) {
+        res.setHeader("content-type", "text/html");
+        res.end(html("<p>elsewhere</p>"));
+        return;
+      }
+      if (req.url === "/sitemap.xml") {
+        res.setHeader("content-type", "application/xml");
+        res.end(`<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${origin}/promo</loc></url></urlset>`);
+        return;
+      }
+      if (req.url === "/promo") {
+        res.statusCode = 302;
+        res.setHeader("location", origin.replace("127.0.0.1", "localhost") + "/deal");
+        res.end();
+        return;
+      }
+      res.setHeader("content-type", "text/html");
+      res.end(html("<p>home</p>"));
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 5, concurrency: 1 });
+      const issue = report.infrastructure.issues.find((i) => i.code === "URL_REDIRECTS_OFFSITE");
+      expect(issue?.severity).toBe("low");
+      expect(report.offsiteRedirects?.[0]).toMatchObject({ inSitemap: true, firstHopStatus: 302 });
     });
   });
 });

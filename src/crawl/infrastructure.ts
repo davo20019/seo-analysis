@@ -12,6 +12,7 @@ import {
   type ParsedSitemap,
   type SitemapEntry,
 } from "../checks/sitemap-checks.js";
+import { checkSitemapLastmodReliability } from "../checks/site-checks-v09.js";
 import { fetchTextWithRetry, type FetchOptions } from "./http.js";
 import {
   LOCALE_SEGMENT_PATTERN,
@@ -400,11 +401,43 @@ export function sampleSitemapSeeds(
   return selectedUrls.slice(0, sampleSize);
 }
 
+export interface InspectInfrastructureOptions {
+  /** Report llms.txt state (only under --agent-readiness; C9). */
+  agentReadiness?: boolean;
+  /** Delay before retrying a 5xx/429 robots.txt. Default 2000 ms. */
+  robotsRetryDelayMs?: number;
+}
+
+/** RFC 9309: crawlers must parse at least 500 KiB. Google ignores the rest. */
+export const ROBOTS_TXT_PARSE_LIMIT = 500 * 1024;
+
+function isRobotsServerError(status: number): boolean {
+  return status >= 500 || status === 429;
+}
+
+async function fetchRobotsTxt(url: string, options: FetchOptions, retryDelayMs: number) {
+  const first = await fetchTextWithRetry(url, options);
+  if (!isRobotsServerError(first.status)) return first;
+  await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+  try {
+    return await fetchTextWithRetry(url, options);
+  } catch {
+    return first;
+  }
+}
+
+function truncateUtf8(text: string, maxBytes: number): string {
+  const bytes = Buffer.from(text);
+  if (bytes.byteLength <= maxBytes) return text;
+  return bytes.subarray(0, maxBytes).toString("utf8");
+}
+
 export async function inspectInfrastructure(
   startUrl: string,
   options: FetchOptions,
   collectSitemapUrls: boolean,
-  maxSeedUrls: number
+  maxSeedUrls: number,
+  infraOptions: InspectInfrastructureOptions = {}
 ): Promise<InspectInfrastructureResult> {
   const origin = new URL(startUrl).origin;
   const robotsUrl = new URL("/robots.txt", origin).toString();
@@ -443,7 +476,7 @@ export async function inspectInfrastructure(
   let llmsText: string | null = null;
 
   const [robotsResult, llmsTxtResult] = await Promise.allSettled([
-    fetchTextWithRetry(robotsUrl, options),
+    fetchRobotsTxt(robotsUrl, options, infraOptions.robotsRetryDelayMs ?? 2000),
     fetchTextWithRetry(llmsTxtUrl, options)
   ]);
 
@@ -452,8 +485,20 @@ export async function inspectInfrastructure(
 
     if (robotsResult.value.status >= 200 && robotsResult.value.status < 300) {
       robotsTxt.present = true;
-      robotsText = robotsResult.value.text;
-      const parsed = summarizeRobotsTxt(robotsResult.value.text);
+      const fullBytes = robotsResult.value.bodyBytes ?? Buffer.byteLength(robotsResult.value.text);
+      robotsText = truncateUtf8(robotsResult.value.text, ROBOTS_TXT_PARSE_LIMIT);
+      if (fullBytes > ROBOTS_TXT_PARSE_LIMIT || robotsResult.value.truncated) {
+        pushIssue(
+          issues,
+          makeIssue(
+            "ROBOTS_TXT_TRUNCATED",
+            "low",
+            `robots.txt is ${Math.round(fullBytes / 1024)} KiB. Google reads only the first 500 KiB, so rules after that are ignored.`,
+            "Shorten robots.txt: consolidate rules and remove comments or long lists so everything fits in 500 KiB."
+          )
+        );
+      }
+      const parsed = summarizeRobotsTxt(robotsText);
       robotsGroups = parsed.groups;
       robotsTxt.sitemaps = parsed.sitemaps;
       robotsTxt.blocksAllCrawlers = parsed.blocksAllCrawlers;
@@ -482,6 +527,16 @@ export async function inspectInfrastructure(
           )
         );
       }
+    } else if (isRobotsServerError(robotsResult.value.status)) {
+      pushIssue(
+        issues,
+        makeIssue(
+          "ROBOTS_TXT_SERVER_ERROR",
+          "high",
+          `robots.txt returns ${robotsResult.value.status}. Under RFC 9309 crawlers must treat a 5xx as complete disallow, and Google treats 429 the same way.`,
+          "Fix the server so robots.txt returns 200, or 404 if you have none."
+        )
+      );
     } else {
       pushIssue(
         issues,
@@ -542,7 +597,7 @@ export async function inspectInfrastructure(
   sitemap.urlCount = walk.entries.length;
   sitemap.coverageLimited = walk.coverageLimited;
 
-  for (const issue of checkSitemapLastmod(walk.entries)) {
+  for (const issue of [...checkSitemapLastmod(walk.entries), ...checkSitemapLastmodReliability(walk.entries)]) {
     pushIssue(issues, issue);
   }
 
@@ -565,25 +620,35 @@ export async function inspectInfrastructure(
           )
         );
       }
-    } else {
+    } else if (llmsTxtResult.value.status >= 500 && infraOptions.agentReadiness) {
+      pushIssue(
+        issues,
+        makeIssue(
+          "LLMSTXT_UNREACHABLE",
+          "low",
+          `llms.txt returns ${llmsTxtResult.value.status}. Tools that read it (such as Lighthouse's experimental agentic audit) treat a server error as a failure; a 404 just means not applicable.`,
+          "Return 200 with the file, or 404 if you don't publish one."
+        )
+      );
+    } else if (infraOptions.agentReadiness) {
       pushIssue(
         issues,
         makeIssue(
           "LLMSTXT_MISSING",
-          "low",
-          "llms.txt is missing or returns a non-success status.",
-          "Publish llms.txt if you want to provide AI crawlers with a concise map of important content."
+          "info",
+          "No llms.txt. It's optional: Google Search doesn't use llms.txt; some agent tools and Chrome's experimental Lighthouse Agentic Browsing audit read it.",
+          "Publish llms.txt only if you want to give agent tools a curated map of your key content."
         )
       );
     }
-  } else {
+  } else if (infraOptions.agentReadiness) {
     pushIssue(
       issues,
       makeIssue(
         "LLMSTXT_UNREACHABLE",
         "low",
         "llms.txt could not be fetched.",
-        "Verify that the file is publicly reachable if you want to support AI crawler guidance."
+        "Check that the server answers requests for /llms.txt (200 with the file, or 404 if you don't publish one)."
       )
     );
   }

@@ -14,11 +14,49 @@ import {
   checkXRobotsTag,
 } from "../checks/header-checks.js";
 import { checkUrlAgainstRobots, type RobotsGroup, type RobotsRules } from "../checks/robots-checks.js";
-import { checkJsonLdValidation } from "../checks/schema-checks.js";
+import {
+  checkJsonLdValidation,
+  extractMicrodataTypes,
+  extractRdfaTypes,
+  isLocalBusinessType,
+  parseJsonLdScripts,
+  type JsonLdNode,
+} from "../checks/schema-checks.js";
+import { checkRobotsDirectives, isNoindexFor, parseRobotsDirectives } from "../checks/robots-directives.js";
+import {
+  checkByline,
+  checkContentDate,
+  checkDataNosnippet,
+  checkHtmlSize,
+  checkJsDependentRendered,
+  checkJsDependentStatic,
+  checkRenderSeoTagsChanged,
+  checkSchemaDates,
+  checkSoft404Candidate,
+  checkStructureFlat,
+  seoTagSnapshot,
+} from "../checks/content-checks.js";
+import {
+  checkAriaHiddenFocusable,
+  checkAutocomplete,
+  checkClickableNonSemantic,
+  checkControlNames,
+  checkFormFieldLabels,
+} from "../checks/a11y-checks.js";
+import {
+  checkDomSize,
+  checkLcpImageLazy,
+  checkRenderBlockingHeadScripts,
+  findLikelyLcpImage,
+} from "../checks/perf-checks.js";
+import { checkMixedContent, missingSecurityHeaders } from "../checks/security-checks.js";
+import { checkWebMcp } from "../checks/webmcp-checks.js";
+import { TITLE_MAX_WIDTH_PX, estimateTitleWidthPx } from "../checks/title-width.js";
 import { runExtractions } from "../extract.js";
-import type { ExtractionRule, HreflangAlternate, Issue, PageReport } from "../types.js";
+import type { ExtractionRule, HreflangAlternate, Issue, PageReport, RobotsDirectiveGroup } from "../types.js";
 import { fetchTextWithRetry, type FetchOptions, type FetchResult } from "./http.js";
-import { countWords, extractVisibleText } from "./text.js";
+import { countWords, extractVisibleText, mainContentText } from "./text.js";
+import { emptyFacts, setPageFacts, type EntityFacts, type PageFacts, type TrustPageKind } from "./page-facts.js";
 import {
   DEFAULT_USER_AGENT,
   HREFLANG_PATTERN,
@@ -154,9 +192,13 @@ export function resolveDocumentBase($: ReturnType<typeof load>, pageUrl: string)
 /**
  * Combined robots meta directives. `robots` applies to all crawlers and
  * `googlebot` to Google; either one carrying `noindex` (or `none`) makes the
- * page non-indexable for Google.
+ * page non-indexable for Google. Parsed with the same directive parser as
+ * X-Robots-Tag (see robots-directives.ts).
  */
-export function extractRobotsDirectives($: ReturnType<typeof load>): { content: string | null; noindex: boolean } {
+export function extractRobotsDirectives(
+  $: ReturnType<typeof load>,
+  groups: RobotsDirectiveGroup[] = parseRobotsDirectives($, []),
+): { content: string | null; noindex: boolean } {
   const collect = (name: string): string[] =>
     $(`meta[name="${name}" i]`)
       .map((_, element) => $(element).attr("content")?.trim() ?? "")
@@ -164,15 +206,89 @@ export function extractRobotsDirectives($: ReturnType<typeof load>): { content: 
       .filter(Boolean);
   const robots = collect("robots");
   const googlebot = collect("googlebot");
-  const directives = [...robots, ...googlebot]
-    .flatMap((value) => value.toLowerCase().split(/[\s,]+/))
-    .filter(Boolean);
   const content = robots.length > 0 ? robots.join(", ") : googlebot.length > 0 ? googlebot.join(", ") : null;
+  const meta = groups.filter((g) => g.source === "meta");
 
   return {
     content,
-    noindex: directives.includes("noindex") || directives.includes("none")
+    noindex: isNoindexFor(meta, "*") || isNoindexFor(meta, "googlebot")
   };
+}
+
+const TRUST_PATTERNS: Array<[TrustPageKind, RegExp]> = [
+  ["about", /(?:^|[^a-z])(?:about|nosotros|acerca|quienes[-_ ]somos|quiénes somos|über[-_ ]uns|ueber[-_ ]uns|a[-_ ]propos|à propos|chi[-_ ]siamo|sobre[-_ ]n[oó]s|mentions[-_ ]legales)(?:[^a-z]|$)/i],
+  ["contact", /(?:^|[^a-z])(?:contact|contacto|contactanos|contáctanos|kontakt|contatti|contato|impressum)(?:[^a-z]|$)/i],
+  ["privacy", /(?:^|[^a-z])(?:privacy|privacidad|privacidade|datenschutz|confidentialité|confidentialite|privacité)(?:[^a-z]|$)/i],
+];
+
+function decodePathSafe(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function trustKinds(path: string, anchor: string): TrustPageKind[] {
+  const haystack = `${decodePathSafe(path)} ${anchor}`;
+  return TRUST_PATTERNS.filter(([, re]) => re.test(haystack)).map(([kind]) => kind);
+}
+
+const ENTITY_TYPES = new Set([
+  "Organization", "Corporation", "NGO", "OnlineStore", "OnlineBusiness", "NewsMediaOrganization",
+  "EducationalOrganization", "GovernmentOrganization", "NonprofitOrganization", "Person",
+]);
+
+function asArray(value: unknown): unknown[] {
+  return value === undefined || value === null ? [] : Array.isArray(value) ? value : [value];
+}
+
+function absoluteHttpUrls(value: unknown): string[] {
+  return asArray(value)
+    .filter((v): v is string => typeof v === "string" && /^https?:\/\/[^/\s]+/i.test(v.trim()))
+    .map((v) => v.trim());
+}
+
+/** Entity, product-offer and policy facts from the parsed JSON-LD nodes. */
+function schemaFacts(
+  nodes: JsonLdNode[],
+  resolve: (v: unknown) => unknown,
+): Pick<PageFacts, "entity" | "productOffers" | "offersWithPolicy"> {
+  let entity: EntityFacts | null = null;
+  let productOffers = 0;
+  let offersWithPolicy = 0;
+  for (const n of nodes) {
+    if (n.parentProp !== null || entity) continue;
+    if (n.types.some((t) => ENTITY_TYPES.has(t) || isLocalBusinessType(t))) {
+      entity = {
+        type: n.types[0],
+        sameAs: absoluteHttpUrls(n.node.sameAs),
+        hasMerchantPolicy: n.node.hasMerchantReturnPolicy !== undefined || n.node.hasShippingService !== undefined,
+      };
+    }
+  }
+  for (const n of nodes) {
+    if (!n.types.includes("Product") && !n.types.includes("ProductGroup")) continue;
+    for (const raw of asArray(n.node.offers)) {
+      const offer = resolve(raw);
+      if (!offer || typeof offer !== "object") continue;
+      const record = offer as Record<string, unknown>;
+      const offered = resolve(record.itemOffered) as Record<string, unknown> | undefined;
+      const offeredTypes = asArray(offered?.["@type"]).map(String);
+      if (offeredTypes.some((t) => /Service|SoftwareApplication/.test(t))) continue;
+      productOffers += 1;
+      if (record.shippingDetails !== undefined || record.hasMerchantReturnPolicy !== undefined) offersWithPolicy += 1;
+    }
+  }
+  return { entity, productOffers, offersWithPolicy };
+}
+
+export interface AnalyzeHtmlOptions {
+  /** Run P2 / experimental checks. */
+  experimental?: boolean;
+  /** --render: the raw server response for the same URL (compared with the rendered DOM). */
+  rawResponse?: FetchResult | null;
+  now?: Date;
 }
 
 /** Links whose only content is images with alt="" and no other accessible name. */
@@ -202,9 +318,11 @@ export function analyzeHtml(
   robotsRules: RobotsRules | RobotsGroup[],
   userAgent: string,
   extractionRules: Record<string, ExtractionRule> = {},
-  extractionFailedRules: Set<string> = new Set()
+  extractionFailedRules: Set<string> = new Set(),
+  analyzeOptions: AnalyzeHtmlOptions = {}
 ): PageReport {
   const $ = load(html);
+  const now = analyzeOptions.now ?? new Date();
   const extracted = Object.keys(extractionRules).length > 0
     ? runExtractions($, extractionRules, extractionFailedRules)
     : null;
@@ -224,7 +342,10 @@ export function analyzeHtml(
   const htmlLang = $("html").attr("lang")?.trim() || null;
   const expectedLocale = inferExpectedLocale(finalUrl);
   const hreflang = extractHreflangData($, documentBaseUrl);
-  const robotsDirectives = extractRobotsDirectives($);
+  const xRobotsValues = response.headerLists?.["x-robots-tag"]
+    ?? (response.headers["x-robots-tag"] ? [response.headers["x-robots-tag"]] : []);
+  const robotsGroups = parseRobotsDirectives($, xRobotsValues);
+  const robotsDirectives = extractRobotsDirectives($, robotsGroups);
   const robotsMeta = robotsDirectives.content;
   const h1s = $("h1")
     .map((_, element) => $(element).text().replace(/\s+/g, " ").trim())
@@ -254,9 +375,18 @@ export function analyzeHtml(
   const ldScripts: string[] = $('script[type="application/ld+json"]')
     .map((_, element) => $(element).html() ?? "")
     .get();
-  const schemaTypes = extractSchemaTypes(ldScripts);
+  // Parse JSON-LD once: types, validation and content checks share it.
+  const parsedJsonLd = parseJsonLdScripts(ldScripts);
+  const schemaTypes = [...new Set([
+    ...parsedJsonLd.nodes.flatMap((n) => n.types),
+    ...extractMicrodataTypes($),
+    ...extractRdfaTypes($),
+  ].filter((t) => t.length > 0))];
   const bodyText = extractVisibleText($);
   const wordCount = countWords(bodyText);
+  const mainText = mainContentText($);
+  const mainWordCount = countWords(mainText);
+  const trustLinks = new Set<TrustPageKind>();
 
   let internalLinks = 0;
   let internalLinksWithoutAnchorText = 0;
@@ -297,6 +427,8 @@ export function analyzeHtml(
             .trim() ||
           $(element).attr("title")?.replace(/\s+/g, " ").trim() ||
           "";
+
+        for (const kind of trustKinds(resolved.pathname, anchorText)) trustLinks.add(kind);
 
         if (!anchorText) {
           internalLinksWithoutAnchorText += 1;
@@ -379,16 +511,19 @@ export function analyzeHtml(
           "Expand the title so it communicates the page topic more clearly in search results."
         )
       );
-    } else if (title.length > 60) {
-      pushIssue(
-        issues,
-        makeIssue(
-          "TITLE_TOO_LONG",
-          "low",
-          "The title tag is longer than 60 characters.",
-          "Shorten the title to reduce truncation in search results."
-        )
-      );
+    } else {
+      const widthPx = estimateTitleWidthPx(title);
+      if (widthPx > TITLE_MAX_WIDTH_PX) {
+        pushIssue(
+          issues,
+          makeIssue(
+            "TITLE_TOO_LONG",
+            "low",
+            `The title is about ${Math.round(widthPx)}px wide (${title.length} characters). Google truncates title links at roughly ${TITLE_MAX_WIDTH_PX}px on desktop.`,
+            "Shorten the title or move the most important words to the front so they survive truncation."
+          )
+        );
+      }
     }
   }
 
@@ -665,7 +800,7 @@ export function analyzeHtml(
       makeIssue(
         "SCHEMA_MISSING",
         "low",
-        "No JSON-LD structured data was detected.",
+        "No structured data (JSON-LD, Microdata or RDFa) was detected.",
         "Add schema markup where it supports the page type and business goals."
       )
     );
@@ -719,17 +854,74 @@ export function analyzeHtml(
     );
   }
 
+  const lcpImage = findLikelyLcpImage($, openGraph.image, documentBaseUrl);
+  const isInternalHref = (href: string): boolean => {
+    try {
+      return effectiveHosts.has(new URL(href, documentBaseUrl).hostname);
+    } catch {
+      return false;
+    }
+  };
+  const articleContext = { $, url: finalUrl, nodes: parsedJsonLd.nodes, mainText };
+  const headerGroups = robotsGroups.filter((g) => g.source === "header");
+  const pageNoindex = robotsDirectives.noindex || isNoindexFor(headerGroups, "*") || isNoindexFor(headerGroups, "googlebot");
+  const rawResponse = analyzeOptions.rawResponse ?? null;
+  const rawHtmlBytes = response.bodyBytes ?? Buffer.byteLength(html);
+
   for (const issue of checkImageDimensions($)) pushIssue(issues, issue);
-  for (const issue of checkImageLazyLoading($)) pushIssue(issues, issue);
+  for (const issue of checkLcpImageLazy($, openGraph.image, documentBaseUrl)) pushIssue(issues, issue);
+  for (const issue of checkImageLazyLoading($, lcpImage?.element)) pushIssue(issues, issue);
   for (const issue of checkImageFormats($)) pushIssue(issues, issue);
   for (const issue of checkViewportMeta($)) pushIssue(issues, issue);
-  for (const issue of checkXRobotsTag(response.headers)) pushIssue(issues, issue);
+  for (const issue of checkXRobotsTag(response.headers, now, response.headerLists?.["x-robots-tag"])) pushIssue(issues, issue);
+  for (const issue of checkRobotsDirectives(robotsGroups, now)) pushIssue(issues, issue);
+  if (rawResponse) {
+    const rawBytes = rawResponse.bodyBytes ?? Buffer.byteLength(rawResponse.text);
+    for (const issue of checkHtmlSize(rawResponse.text, rawBytes, rawResponse.truncated === true)) pushIssue(issues, issue);
+  } else {
+    for (const issue of checkHtmlSize(html, rawHtmlBytes, response.truncated === true)) pushIssue(issues, issue);
+  }
+  for (const issue of checkSoft404Candidate({ status: response.status, title, h1s, mainWordCount, schemaTypes })) pushIssue(issues, issue);
+  if (rawResponse && isHtmlContentType(rawResponse.contentType) && rawResponse.status < 300) {
+    // --render: compare the raw server HTML with the rendered DOM.
+    const raw$ = load(rawResponse.text);
+    const countInternal = (doc: ReturnType<typeof load>): number =>
+      doc("a[href]").toArray().filter((el) => isInternalHref(doc(el).attr("href") ?? "")).length;
+    for (const issue of checkJsDependentRendered(
+      { words: countWords(mainContentText(raw$)), h1: raw$("h1").length > 0, internalLinks: countInternal(raw$) },
+      { words: mainWordCount, h1: h1s.length > 0, internalLinks: countInternal($) },
+    )) pushIssue(issues, issue);
+    for (const issue of checkRenderSeoTagsChanged(seoTagSnapshot(raw$, finalUrl), seoTagSnapshot($, finalUrl))) {
+      pushIssue(issues, issue);
+    }
+  } else if (!rawResponse) {
+    for (const issue of checkJsDependentStatic($, wordCount)) pushIssue(issues, issue);
+  }
+  for (const issue of checkSchemaDates(parsedJsonLd.nodes, $, now)) pushIssue(issues, issue);
+  for (const issue of checkByline(articleContext)) pushIssue(issues, issue);
+  for (const issue of checkContentDate(articleContext)) pushIssue(issues, issue);
+  if (!pageNoindex) {
+    for (const issue of checkStructureFlat($, mainWordCount, finalUrl)) pushIssue(issues, issue);
+  }
+  for (const issue of checkDataNosnippet($, mainText)) pushIssue(issues, issue);
+  for (const issue of checkControlNames($, isInternalHref)) pushIssue(issues, issue);
+  for (const issue of checkFormFieldLabels($)) pushIssue(issues, issue);
+  for (const issue of checkClickableNonSemantic($)) pushIssue(issues, issue);
+  for (const issue of checkAriaHiddenFocusable($)) pushIssue(issues, issue);
+  for (const issue of checkDomSize($)) pushIssue(issues, issue);
+  for (const issue of checkMixedContent($, finalUrl, documentBaseUrl)) pushIssue(issues, issue);
+  if (analyzeOptions.experimental) {
+    for (const issue of checkAutocomplete($)) pushIssue(issues, issue);
+    for (const issue of checkRenderBlockingHeadScripts(rawResponse ? load(rawResponse.text) : $)) pushIssue(issues, issue);
+    for (const issue of checkWebMcp($)) pushIssue(issues, issue);
+  }
+
   for (const issue of checkResponseHeaders(response.finalUrl, response.headers)) pushIssue(issues, issue);
   for (const issue of checkLinkCanonicalHeader(response.headers, canonical, finalUrl)) pushIssue(issues, issue);
   for (const issue of checkContentEncoding(response.headers, response.contentType)) pushIssue(issues, issue);
   for (const issue of checkVaryAcceptEncoding(response.headers)) pushIssue(issues, issue);
   for (const issue of checkUrlAgainstRobots(response.finalUrl, userAgent, robotsRules)) pushIssue(issues, issue);
-  for (const issue of checkJsonLdValidation(ldScripts)) pushIssue(issues, issue);
+  for (const issue of checkJsonLdValidation(ldScripts, { parsed: parsedJsonLd })) pushIssue(issues, issue);
 
   if (extracted) {
     for (const name of extracted.missingRequired) {
@@ -743,7 +935,7 @@ export function analyzeHtml(
     }
   }
 
-  return {
+  const report: PageReport = {
     url: stripHash(requestedUrl),
     finalUrl,
     status: response.status,
@@ -771,12 +963,23 @@ export function analyzeHtml(
       inSitemap: false,
       openGraph,
       schemaTypes,
-      bodyText: bodyText || null
+      bodyText: bodyText || null,
+      mainWordCount,
+      robotsDirectives: robotsGroups,
+      htmlBytes: rawHtmlBytes
     },
     issues,
     discoveredLinks: [...discoveredLinks],
     ...(extracted ? { extracted: extracted.result } : {}),
   };
+  setPageFacts(report, {
+    ...emptyFacts(),
+    trustLinks: [...trustLinks].sort(),
+    ...schemaFacts(parsedJsonLd.nodes, parsedJsonLd.resolve),
+    missingSecurityHeaders: missingSecurityHeaders(response.headers),
+    platformSample: { url: finalUrl, headers: response.headers, html: html.slice(0, 200_000) },
+  });
+  return report;
 }
 
 export interface AnalyzePageScope {
@@ -813,7 +1016,8 @@ export async function analyzePage(
   renderBrowser: import("playwright").Browser | null = null,
   extractionRules: Record<string, ExtractionRule> = {},
   extractionFailedRules: Set<string> = new Set(),
-  scope: AnalyzePageScope = {}
+  scope: AnalyzePageScope = {},
+  pageOptions: AnalyzeHtmlOptions = {}
 ): Promise<PageReport> {
   try {
     let response: FetchResult;
@@ -844,17 +1048,28 @@ export async function analyzePage(
         allowedHosts.add(host);
       }
     } else if (!allowedHosts.has(finalHost)) {
-      return emptyPage(
+      // Not a crawled page: the analyzer records it once as a site-level
+      // redirect outcome (URL_REDIRECTS_OFFSITE) and drops it from pages[].
+      const offsite = emptyPage(
         url,
         response.finalUrl,
         response,
         makeIssue(
           "URL_REDIRECTS_OFFSITE",
-          "low",
+          "info",
           `The URL redirects to another host (${finalHost}); the target was recorded but not crawled.`,
           "Link directly to external destinations, or fix the redirect if the page should stay on this site."
         )
       );
+      setPageFacts(offsite, {
+        ...emptyFacts(),
+        offsite: {
+          finalUrl: stripHash(response.finalUrl),
+          status: response.status,
+          firstHopStatus: response.redirectChain[0]?.status ?? response.status,
+        },
+      });
+      return offsite;
     }
 
     if (response.status >= 400) {
@@ -885,7 +1100,13 @@ export async function analyzePage(
       );
     }
 
-    return analyzeHtml(url, response, response.text, allowedHosts, robotsRules, options.userAgent, extractionRules, extractionFailedRules);
+    const rawResponse = response.rawHtml !== undefined
+      ? { ...response, text: response.rawHtml, bodyBytes: Buffer.byteLength(response.rawHtml) }
+      : null;
+    return analyzeHtml(url, response, response.text, allowedHosts, robotsRules, options.userAgent, extractionRules, extractionFailedRules, {
+      ...pageOptions,
+      ...(rawResponse ? { rawResponse } : {}),
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown fetch error";
 

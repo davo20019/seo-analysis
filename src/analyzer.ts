@@ -1,6 +1,6 @@
 import { buildKeywordSummary, extractTermFrequencies } from "./keywords.js";
 import { runLighthouseAudits } from "./lighthouse.js";
-import { checkUrlAgainstRobots } from "./checks/robots-checks.js";
+import { checkUrlAgainstRobots, isAllowed, type RobotsGroup } from "./checks/robots-checks.js";
 import {
   buildAgentReadinessReport,
   probeLinkHeader,
@@ -19,7 +19,12 @@ import { GoogleServiceAccountAuth, type ServiceAccountSource } from "./enrichmen
 import { queryCrux, checkCruxMetrics } from "./crux.js";
 import { probeFetch, type FetchOptions } from "./crawl/http.js";
 import { inspectInfrastructure, sampleSitemapSeeds } from "./crawl/infrastructure.js";
-import { analyzePage } from "./crawl/page-analysis.js";
+import { analyzePage, type AnalyzeHtmlOptions } from "./crawl/page-analysis.js";
+import { getPageFacts } from "./crawl/page-facts.js";
+import { collectSiteFindings, runOriginProbes } from "./crawl/site-v09.js";
+import { sortIssues, sortPages } from "./crawl/ordering.js";
+import { checkLlmsTxtLinks, extractLlmsTxtLinks } from "./checks/agent-llms.js";
+import { probeEdgeBlocks, probeSoft404 } from "./checks/agent-probes.js";
 import {
   applyDuplicateIssues,
   applyHreflangCrossChecks,
@@ -53,6 +58,8 @@ import type {
   AnalyzeOptions,
   InfrastructureReport,
   LighthouseReport,
+  OffsiteRedirect,
+  OriginProbeReport,
   PageReport,
   SiteReport
 } from "./types.js";
@@ -65,26 +72,46 @@ async function runAgentReadiness(args: {
   pages: PageReport[];
   infrastructure: InfrastructureReport;
   robotsText: string | null;
+  robotsGroups?: RobotsGroup[];
   llmsText: string | null;
   fetchOptions: FetchOptions;
+  /** Default origin probes, when they ran; reused instead of probing again. */
+  originProbes?: OriginProbeReport;
+  homepageHeaders?: Record<string, string>;
 }): Promise<import("./types.js").AgentReadinessReport> {
   const origin = new URL(args.startUrl).origin;
   const llmsFullTxtUrl = `${origin}/llms-full.txt`;
   const fetcher: ProbeFetcher = (url, init) => probeFetch(url, init ?? {}, args.fetchOptions);
+  const reuse = args.originProbes;
 
   const [
     llmsFullResult,
     wellKnownProbes,
     webBotAuthAdvertised,
-    markdownNegotiationSupported,
+    markdownNegotiation,
     linkHeader
   ] = await Promise.all([
     probeFetch(llmsFullTxtUrl, { method: "GET" }, args.fetchOptions).catch(() => null),
-    probeWellKnownEndpoints(origin, fetcher),
+    reuse
+      ? Promise.resolve(reuse.wellKnown)
+      : probeSoft404(origin, fetcher).then((baseline) => probeWellKnownEndpoints(origin, fetcher, baseline)),
     probeWebBotAuth(origin, fetcher),
-    probeMarkdownNegotiation(args.startUrl, fetcher),
+    reuse?.markdownNegotiation
+      ? Promise.resolve(reuse.markdownNegotiation)
+      : probeMarkdownNegotiation(args.startUrl, fetcher),
     probeLinkHeader(args.startUrl, fetcher)
   ]);
+
+  // Async checks that need the network: llms.txt links and edge blocks (spoofed AI UAs; only here).
+  const extraIssues = [];
+  if (args.llmsText) {
+    extraIssues.push(...await checkLlmsTxtLinks(extractLlmsTxtLinks(args.llmsText, origin), fetcher, 20));
+  }
+  const allowedSearchTokens = ["OAI-SearchBot", "Claude-SearchBot", "PerplexityBot", "ChatGPT-User"].filter((token) =>
+    isAllowed(args.robotsGroups ?? [], token, "/"));
+  const articleUrl = args.pages.find((p) => p.finalUrl !== args.pages[0]?.finalUrl && p.status === 200)?.finalUrl;
+  extraIssues.push(...await probeEdgeBlocks([args.startUrl, ...(articleUrl ? [articleUrl] : [])], fetcher, allowedSearchTokens));
+  const headerValues = (name: string) => args.homepageHeaders?.[name] ? [args.homepageHeaders[name]] : undefined;
 
   const llmsFullTxtPresent =
     !!llmsFullResult && llmsFullResult.status >= 200 && llmsFullResult.status < 300;
@@ -99,7 +126,12 @@ async function runAgentReadiness(args: {
     llmsTxtPresent: args.infrastructure.llmsTxt.present,
     llmsText: args.llmsText,
     llmsFullTxtPresent,
-    markdownNegotiationSupported,
+    markdownNegotiationSupported: markdownNegotiation.supported,
+    // When default probes ran, AGENT_MARKDOWN_NEGOTIATION_FLAWED is already a site issue.
+    ...(reuse?.markdownNegotiation ? {} : { markdownNegotiation }),
+    contentSignalHeader: headerValues("content-signal"),
+    contentUsageHeader: headerValues("content-usage"),
+    extraIssues,
     linkHeaderPresent: linkHeader.present,
     linkHeaderRels: linkHeader.rels,
     webBotAuthAdvertised,
@@ -286,6 +318,8 @@ export async function analyzeSite(
   const extractionRulesEntries = Object.entries(extractionRules);
   const hasExtractions = extractionRulesEntries.length > 0;
   const extractionFailedRules = new Set<string>();
+  const pageOptions: AnalyzeHtmlOptions = { experimental: rawOptions.experimental ?? false };
+  const runProbes = rawOptions.probes !== false;
 
   if (rawOptions.render) {
     const { launchRenderBrowser } = await import("./render.js");
@@ -387,7 +421,8 @@ export async function analyzeSite(
     startPageUrl,
     fetchOptions,
     true,
-    fullSitemap || sampleSitemap ? Number.POSITIVE_INFINITY : maxQueueSize
+    fullSitemap || sampleSitemap ? Number.POSITIVE_INFINITY : maxQueueSize,
+    { agentReadiness: rawOptions.agentReadiness ?? false }
   );
   emitProgress({ phase: "crawl-start", url: startPageUrl });
   emitProgress({ phase: "page-start", url: startPageUrl, activePages: 1 });
@@ -399,7 +434,8 @@ export async function analyzeSite(
     renderBrowser,
     extractionRules,
     extractionFailedRules,
-    { trustFinalHost: true }
+    { trustFinalHost: true },
+    pageOptions
   );
   visitedKeys.add(normalizeUrl(startPageUrl));
   visitedKeys.add(normalizeUrl(startPage.finalUrl));
@@ -414,6 +450,15 @@ export async function analyzeSite(
     finalUrl: startPage.finalUrl,
     status: startPage.status
   });
+
+  // Default origin probes run alongside the crawl (at most 25 requests).
+  const originProbesPromise = runProbes
+    ? runOriginProbes(
+        startPage.finalUrl,
+        getPageFacts(startPage)?.platformSample?.html ?? null,
+        fetchOptions
+      ).catch(() => null)
+    : Promise.resolve(null);
 
   const infrastructureResult = await infrastructurePromise;
 
@@ -517,7 +562,26 @@ export async function analyzeSite(
     return null;
   };
 
+  const offsiteByUrl = new Map<string, Omit<OffsiteRedirect, "sourcePages" | "inSitemap">>();
+
   const handlePage = (page: PageReport, order: number): void => {
+    const offsite = getPageFacts(page)?.offsite;
+    if (offsite) {
+      // An internal URL that redirects off-site is a link outcome, not a
+      // crawled page: no page checks, no slot in the page budget.
+      if (!offsiteByUrl.has(page.url)) {
+        offsiteByUrl.set(page.url, { url: page.url, ...offsite });
+      }
+      emitProgress({
+        phase: "page-complete",
+        url: page.url,
+        finalUrl: page.finalUrl,
+        status: page.status,
+        activePages: inFlight.size - 1
+      });
+      return;
+    }
+
     visitedKeys.add(normalizeUrl(page.finalUrl));
 
     if (seenFinalUrls.has(page.finalUrl)) {
@@ -570,7 +634,9 @@ export async function analyzeSite(
         robotsRules,
         renderBrowser,
         extractionRules,
-        extractionFailedRules
+        extractionFailedRules,
+        {},
+        pageOptions
       ).then((page) => {
         handlePage(page, order);
         inFlight.delete(task);
@@ -585,8 +651,9 @@ export async function analyzeSite(
     await Promise.race(inFlight);
   }
 
-  // Deterministic output: discovery order, regardless of completion order.
-  pages.sort((left, right) => (discoveryOrder.get(left) ?? 0) - (discoveryOrder.get(right) ?? 0));
+  // Deterministic output: start page first, then by URL, regardless of completion order.
+  sortPages(pages, startPage);
+  void discoveryOrder;
 
   const crawlStoppedEarly = (queue.length > 0 || droppedByQueueLimit) && pages.length >= pageLimit;
 
@@ -648,6 +715,12 @@ export async function analyzeSite(
   const keywordSummary = keywords.length > 0 ? buildKeywordSummary(keywords, pages) : undefined;
   const topTerms = extractTermsEnabled ? extractTermFrequencies(pages, topTermsCount) : undefined;
 
+  const homepageHeaders = getPageFacts(startPage)?.platformSample?.headers;
+  const linkGraph = rawOptions.linkGraph !== false
+    ? buildLinkGraphReport(pages)
+    : undefined;
+  const originProbes = await originProbesPromise;
+
   let agentReadiness;
   if (rawOptions.agentReadiness) {
     emitProgress({ phase: "analysis-start", stage: "agent-readiness" });
@@ -656,15 +729,47 @@ export async function analyzeSite(
       pages,
       infrastructure: infrastructureResult.report,
       robotsText: infrastructureResult.robotsText,
+      robotsGroups: infrastructureResult.robotsGroups,
       llmsText: infrastructureResult.llmsText,
-      fetchOptions
+      fetchOptions,
+      ...(originProbes ? { originProbes: originProbes.report } : {}),
+      homepageHeaders: homepageHeaders
     });
     emitProgress({ phase: "analysis-complete", stage: "agent-readiness" });
   }
 
-  const linkGraph = rawOptions.linkGraph !== false
-    ? buildLinkGraphReport(pages)
-    : undefined;
+  // Offsite redirects: who links to each one, and whether the sitemap lists it.
+  const sitemapKeys = new Set(infrastructureResult.sitemapPageUrls.map(normalizeUrl));
+  const offsiteRedirects: OffsiteRedirect[] = [...offsiteByUrl.values()]
+    .map((entry) => {
+      const key = normalizeUrl(entry.url);
+      return {
+        ...entry,
+        inSitemap: sitemapKeys.has(key),
+        sourcePages: pages
+          .filter((p) => p.discoveredLinks.some((link) => normalizeUrl(link) === key))
+          .map((p) => p.finalUrl)
+          .sort(),
+      };
+    })
+    .sort((a, b) => a.url.localeCompare(b.url));
+
+  if (originProbes) {
+    infrastructureResult.report.originProbes = originProbes.report;
+    for (const issue of originProbes.issues) pushIssue(infrastructureResult.report.issues, issue);
+  }
+
+  // Needs PageRank, so it runs after the link graph.
+  const siteFindings = collectSiteFindings({
+    startUrl: startPageUrl,
+    pages,
+    robotsText: infrastructureResult.robotsText,
+    robotsGroups: infrastructureResult.robotsGroups,
+    robotsBlocksAll: infrastructureResult.report.robotsTxt.blocksAllCrawlers,
+    offsiteRedirects,
+    experimental: rawOptions.experimental ?? false,
+  });
+  for (const issue of siteFindings.issues) pushIssue(infrastructureResult.report.issues, issue);
 
   const contentDedup = rawOptions.contentDedup !== false
     ? buildContentDedupReport(pages)
@@ -730,11 +835,17 @@ export async function analyzeSite(
     }
   }
 
+  sortIssues(infrastructureResult.report.issues);
+  for (const page of pages) sortIssues(page.issues);
+
   return {
     startUrl: startPageUrl,
     infrastructure: infrastructureResult.report,
     summary,
     pages,
+    platform: siteFindings.platform,
+    aiPolicy: siteFindings.aiPolicy,
+    offsiteRedirects,
     lighthouse,
     keywordSummary,
     topTerms,

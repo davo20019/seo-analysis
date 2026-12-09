@@ -54,7 +54,7 @@ function isHidden(element: DomNode): boolean {
   return typeof style === "string" && DISPLAY_NONE.test(style);
 }
 
-function collect(node: DomNode, out: string[]): void {
+function collect(node: DomNode, out: string[], skip: ReadonlySet<string> = NON_TEXT_ELEMENTS): void {
   if (node.type === "text") {
     out.push(node.data ?? "");
     return;
@@ -68,14 +68,14 @@ function collect(node: DomNode, out: string[]): void {
   const element = node;
   const name = element.name?.toLowerCase();
 
-  if (name && (NON_TEXT_ELEMENTS.has(name) || isHidden(element))) {
+  if (name && (skip.has(name) || isHidden(element))) {
     return;
   }
 
   const block = name !== undefined && BLOCK_ELEMENTS.has(name);
   if (block) out.push(" ");
   for (const child of element.children ?? []) {
-    collect(child, out);
+    collect(child, out, skip);
   }
   if (block) out.push(" ");
 }
@@ -91,6 +91,35 @@ export function extractVisibleText($: CheerioAPI): string {
   if (!body) return "";
   const out: string[] = [];
   collect(body, out);
+  return out.join("").replace(/\s+/gu, " ").trim();
+}
+
+/** Page chrome excluded from the main-content text. */
+const MAIN_CONTENT_SKIP: ReadonlySet<string> = new Set([...NON_TEXT_ELEMENTS, "nav", "header", "footer"]);
+
+/**
+ * The element holding the page's main content: `<main>`, then `[role=main]`,
+ * then a single `<article>`, else `<body>`. Several `<article>` elements
+ * (archive/listing pages) fall back to body.
+ */
+export function mainContentRoot($: CheerioAPI): DomNode | undefined {
+  const main = $("main").get(0) ?? $('[role="main" i]').get(0);
+  if (main) return main as unknown as DomNode;
+  const articles = $("article");
+  if (articles.length === 1) return articles.get(0) as unknown as DomNode;
+  return ($("body").get(0) ?? $.root().get(0)) as unknown as DomNode | undefined;
+}
+
+/**
+ * Visible text of the main content (see mainContentRoot) without script,
+ * style, noscript, template, svg, nav, header and footer. Used for word
+ * counts and the AEO content checks so site chrome doesn't count.
+ */
+export function mainContentText($: CheerioAPI): string {
+  const root = mainContentRoot($);
+  if (!root) return "";
+  const out: string[] = [];
+  for (const child of root.children ?? []) collect(child, out, MAIN_CONTENT_SKIP);
   return out.join("").replace(/\s+/gu, " ").trim();
 }
 
