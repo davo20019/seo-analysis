@@ -150,7 +150,7 @@ function policyPanel(a: Assessment): string[] {
   const p = a.policy;
   const out = ["## AI usage policy (not scored)", ""];
   if (!p.available) {
-    out.push("The per-vendor robots.txt matrix needs `--agent-readiness`.", "");
+    out.push("No robots.txt AI policy data in this report (saved by an older version). Re-run the audit to fill the matrix.", "");
   } else {
     out.push("| Vendor | Training | Search | User fetch | Agent |", "|---|---|---|---|---|");
     for (const r of p.rows) {
@@ -161,8 +161,15 @@ function policyPanel(a: Assessment): string[] {
     if (p.contentSignals) {
       out.push(`Content-Signal: search=${p.contentSignals.search}, ai-train=${p.contentSignals.aiTrain}, ai-input=${p.contentSignals.aiInput}.`, "");
     }
+    if (p.contentUsage.length > 0) out.push(`Content-Usage: ${p.contentUsage.map(md).join("; ")}.`, "");
+    if (p.usageAiTrainingGroup) out.push("robots.txt has a `User-agent: __usage_ai-training` group.", "");
+    if (p.bing) {
+      const fmt = (xs: Array<{ value: string; pages: number }>) => (xs.length ? xs.map((x) => `${md(x.value)} (${x.pages} page(s))`).join(", ") : "none");
+      out.push(`Bing: ai-training ${fmt(p.bing.aiTraining)}; ai-grounding ${fmt(p.bing.aiGrounding)}; legacy noarchive/nocache ${fmt(p.bing.legacy)}.`, "");
+    }
   }
   out.push(`Pages with a snippet opt-out (nosnippet / max-snippet): ${p.snippetOptOutPages}.`, "");
+  if (p.snippetOptOutUrls.length > 0) out.push(...urlList(a.origin, p.snippetOptOutUrls), "");
   for (const n of p.notes) out.push(`- ${md(n)}`);
   out.push("");
   out.push("## Agent protocols (inventory, not scored)", "", md(a.scorecards.agent.protocolsCaption), "");
@@ -171,6 +178,8 @@ function policyPanel(a: Assessment): string[] {
     out.push(`| ${cell(row.name)} | ${row.state} | ${row.evidence} | ${cell(row.consumers)} | ${cell(row.detail)} |`);
   }
   out.push("");
+  const edge = a.scorecards.agent.edgeProbe;
+  out.push(`CDN/WAF response to AI crawler user agents: **${edge.status}**. ${md(edge.detail)}`, "");
   return out;
 }
 
@@ -181,6 +190,8 @@ function findingSection(f: Finding, a: Assessment, htmlPages: string[]): string[
   out.push(`Fix: ${md(f.fix)}`, "");
   if (f.platformFix && f.genericFix !== f.fix) out.push(`Generic fix: ${md(f.genericFix)}`, "");
   if (f.sources.length > 0) out.push(`Sources: ${f.sources.map(mdUrl).join(", ")}`, "");
+  const ro = a.renderOnly.find((r) => r.code === f.code);
+  if (ro) out.push(`**Needs --render:** ${md(ro.detail)}`, "");
   if (f.scope === "site") {
     for (const m of f.messages) out.push(`- ${md(m.message)}${m.count > 1 ? ` (×${m.count})` : ""}`);
     out.push("");
@@ -229,6 +240,11 @@ function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext, headi
   ];
   if (a.render.suggested) {
     out.push(`These pages look client-rendered; re-run with \`--render\` to see their content: ${a.render.candidates.map(mdUrl).join(", ")}`, "");
+  }
+  if (a.renderOnly.length > 0) {
+    out.push("Not checked without `--render`:", "");
+    for (const r of a.renderOnly) out.push(`- ${code(r.code)} (needs --render): ${md(r.detail)}`);
+    out.push("");
   }
   out.push("## Appendix A: all findings", "");
   if (a.findings.length === 0) out.push("No findings.", "");

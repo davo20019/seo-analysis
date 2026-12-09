@@ -8,7 +8,7 @@ import type { PageReport, Severity, SiteReport } from "../types.js";
 import { collectIssueInstances, compareStrings, htmlPageUrls, SEVERITY_RANK } from "./collect.js";
 import { buildFindings } from "./findings.js";
 import type { StackHint } from "./hints.js";
-import { buildPolicyPanel, buildProtocolInventory } from "./policy.js";
+import { buildEdgeProbeStatus, buildPolicyPanel, buildProtocolInventory } from "./policy.js";
 import { buildRootCauses } from "./rootcause.js";
 import { aeoScorecard, agentUsabilityScorecard, PROTOCOLS_CAPTION, seoScorecard } from "./score.js";
 import type {
@@ -21,6 +21,7 @@ import type {
   Finding,
   PlanBucket,
   RenderAdvice,
+  RenderOnlyCheck,
   RootCauseGroup,
 } from "./types.js";
 import { originOf } from "./urls.js";
@@ -28,7 +29,7 @@ import { originOf } from "./urls.js";
 export * from "./types.js";
 export { collectIssueInstances, htmlPageUrls } from "./collect.js";
 export { AEO_CAPTION, AGENT_CAPTION, SEO_CAPTION, PROTOCOLS_CAPTION, evidenceWeight, isGateCode } from "./score.js";
-export { POLICY_NOTES } from "./policy.js";
+export { AI_UA_PROBE_DISCLOSURE, POLICY_NOTES } from "./policy.js";
 export { platformName } from "./hints.js";
 
 const PLAN_SEVERITY: Record<Severity, number> = { high: 1, medium: 0.4, low: 0.15, info: 0.02 };
@@ -144,6 +145,28 @@ export function detectClientRendered(report: SiteReport, spaMarkerUrls: string[]
     .sort(compareStrings);
 }
 
+/** Checks that only run (fully) with --render; listed when the crawl was not rendered. */
+function buildRenderOnly(rendered: boolean, findings: Finding[]): RenderOnlyCheck[] {
+  if (rendered) return [];
+  const jsStatic = findings.find((f) => f.code === "CONTENT_JS_DEPENDENT");
+  return [
+    {
+      code: "CONTENT_JS_DEPENDENT",
+      coverage: "partial",
+      label: "needs --render",
+      detail: jsStatic
+        ? "Only the static HTML heuristic ran (empty app mount or script-heavy thin HTML). Comparing raw and rendered content needs --render."
+        : "Only the static HTML heuristic ran and found nothing. Comparing raw and rendered content needs --render.",
+    },
+    {
+      code: "RENDER_SEO_TAGS_CHANGED",
+      coverage: "none",
+      label: "needs --render",
+      detail: "Whether JavaScript changes the title, canonical, robots or hreflang was not checked.",
+    },
+  ];
+}
+
 function buildBlindSpots(report: SiteReport, coverage: CoverageInfo): string[] {
   const out = [
     "Google's Search generative AI setting in Search Console (it decides AI Overviews and AI Mode use) is visible only inside the property.",
@@ -167,7 +190,6 @@ function buildNextCommands(site: string, actionPlan: ActionItem[], coverage: Cov
   out.push(`seo-audit report --last ${site} --format markdown --output seo-audit.md`);
   if (render.suggested) out.push(`seo-audit ${site} --render`);
   if (coverage.capReached) out.push(`seo-audit ${site} --max-pages ${Math.max(coverage.sitemapUrls ?? 0, coverage.pagesCrawled * 2)}`);
-  if (!report.agentReadiness) out.push(`seo-audit ${site} --agent-readiness`);
   if (!report.gsc && !report.ga4) out.push(`seo-audit ${site} --gsc --ga4`);
   out.push(`seo-audit diff ${site}   # after fixing and re-running, confirm what changed`);
   return out;
@@ -184,7 +206,7 @@ export function assessReport(report: SiteReport, opts: AssessOptions = {}): Asse
 
   const rootCauses = buildRootCauses(report, findings, htmlPages, stack);
   const seo = seoScorecard(findings, crawled);
-  const aeo = aeoScorecard(findings, crawled, report, new Set(opts.intentional ?? []));
+  const aeo = aeoScorecard(findings, crawled, report, new Set(opts.intentional ?? []), Boolean(opts.render));
   const agentCard = agentUsabilityScorecard(findings, crawled, report);
   const protocols = buildProtocolInventory(report, findings);
   const pagesByUrl = new Map(report.pages.map((p) => [p.finalUrl, p]));
@@ -216,13 +238,14 @@ export function assessReport(report: SiteReport, opts: AssessOptions = {}): Asse
     scorecards: {
       seo,
       aeo,
-      agent: { ...agentCard, protocols, protocolsCaption: PROTOCOLS_CAPTION },
+      agent: { ...agentCard, protocols, protocolsCaption: PROTOCOLS_CAPTION, edgeProbe: buildEdgeProbeStatus(report, findings) },
     },
     actionPlan,
     rootCauses,
     findings,
     policy: buildPolicyPanel(report, findings),
     render,
+    renderOnly: buildRenderOnly(Boolean(opts.render), findings),
     blindSpots: buildBlindSpots(report, coverage),
     nextCommands: buildNextCommands(report.startUrl, actionPlan, coverage, render, report),
   };

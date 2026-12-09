@@ -18,6 +18,7 @@ export const ASSESSMENT_STYLES = `
   .badge.pass, .badge.adopted, .badge.accessible { background: #dcfce7; color: #166534; }
   .badge.fail, .badge.broken, .badge.blocked { background: #fee2e2; color: #991b1b; }
   .badge.partially-blocked { background: #fef3c7; color: #92400e; }
+  .badge.not-checked, .badge.not-present { background: #f3f4f6; color: #374151; }
   .badge.evidence { background: #ede9fe; color: #5b21b6; }
   .caption { font-size: 13px; color: #6b7280; margin-top: 4px; }
   ol.plan li { margin: 8px 0; }
@@ -87,13 +88,20 @@ export function renderPolicyPanel(a: Assessment, h: HtmlHelpers): string {
     ? `<table><thead><tr><th>Vendor</th><th>Training</th><th>Search</th><th>User fetch</th><th>Agent</th></tr></thead><tbody>${p.rows
         .map((r) => `<tr><td>${h.escapeHtml(r.vendor)}</td><td>${cell(r.training)}</td><td>${cell(r.search)}</td><td>${cell(r.user)}</td><td>${h.escapeHtml(r.agent.state)}</td></tr>`)
         .join("")}</tbody></table>`
-    : `<p class="muted">The per-vendor matrix needs <code>--agent-readiness</code>.</p>`;
+    : `<p class="muted">No robots.txt AI policy data in this report (saved by an older version). Re-run the audit to fill the matrix.</p>`;
   const cs = p.contentSignals
     ? `<p class="muted">Content-Signal: search=${h.escapeHtml(p.contentSignals.search)} · ai-train=${h.escapeHtml(p.contentSignals.aiTrain)} · ai-input=${h.escapeHtml(p.contentSignals.aiInput)}</p>`
     : "";
+  const usage = p.contentUsage.length ? `<p class="muted">Content-Usage: ${p.contentUsage.map(h.escapeHtml).join("; ")}</p>` : "";
+  const aipref = p.usageAiTrainingGroup ? `<p class="muted">robots.txt has a <code>User-agent: __usage_ai-training</code> group.</p>` : "";
+  const fmt = (xs: Array<{ value: string; pages: number }>) => (xs.length ? xs.map((x) => `${h.escapeHtml(x.value)} (${x.pages})`).join(", ") : "none");
+  const bing = p.bing
+    ? `<p class="muted">Bing: ai-training ${fmt(p.bing.aiTraining)} · ai-grounding ${fmt(p.bing.aiGrounding)} · legacy noarchive/nocache ${fmt(p.bing.legacy)}</p>`
+    : "";
+  const snippetList = p.snippetOptOutUrls.length ? `<ul>${p.snippetOptOutUrls.map((u) => `<li>${h.linkTo(u)}</li>`).join("")}</ul>` : "";
   return `${table}
-${cs}
-<p class="muted">Pages with a snippet opt-out: ${p.snippetOptOutPages}</p>
+${cs}${usage}${aipref}${bing}
+<p class="muted">Pages with a snippet opt-out: ${p.snippetOptOutPages}</p>${snippetList}
 <ul>${p.notes.map((n) => `<li>${h.escapeHtml(n)}</li>`).join("")}</ul>`;
 }
 
@@ -104,15 +112,22 @@ export function renderProtocols(a: Assessment, h: HtmlHelpers): string {
         `<tr><td>${h.escapeHtml(r.name)}</td><td><span class="badge ${r.state}">${r.state}</span></td><td>${evidenceBadge(h, r.evidence)}</td><td>${h.escapeHtml(r.consumers)}</td><td>${h.escapeHtml(r.detail)}</td></tr>`,
     )
     .join("");
+  const edge = a.scorecards.agent.edgeProbe;
   return `<p class="muted">${h.escapeHtml(a.scorecards.agent.protocolsCaption)}</p>
-<table><thead><tr><th>Protocol</th><th>State</th><th>Evidence</th><th>Who uses it</th><th>Detail</th></tr></thead><tbody>${rows}</tbody></table>`;
+<table><thead><tr><th>Protocol</th><th>State</th><th>Evidence</th><th>Who uses it</th><th>Detail</th></tr></thead><tbody>${rows}</tbody></table>
+<p><strong>CDN/WAF response to AI crawler user agents:</strong> <span class="badge ${edge.status}">${edge.status}</span> ${h.escapeHtml(edge.detail)}</p>`;
 }
 
 export function renderBlindSpots(a: Assessment, h: HtmlHelpers): string {
   const render = a.render.suggested
     ? `<p>These pages look client-rendered; re-run with <code>--render</code>: ${a.render.candidates.map(h.linkTo).join(", ")}</p>`
     : "";
-  return `<ul>${a.blindSpots.map((b) => `<li>${h.escapeHtml(b)}</li>`).join("")}</ul>${render}`;
+  const renderOnly = a.renderOnly.length
+    ? `<p>Not checked without <code>--render</code>:</p><ul>${a.renderOnly
+        .map((r) => `<li><code>${h.escapeHtml(r.code)}</code> <span class="badge not-checked">needs --render</span> ${h.escapeHtml(r.detail)}</li>`)
+        .join("")}</ul>`
+    : "";
+  return `<ul>${a.blindSpots.map((b) => `<li>${h.escapeHtml(b)}</li>`).join("")}</ul>${render}${renderOnly}`;
 }
 
 /** Full findings list: every code, site-wide codes collapsed to their exceptions. */
@@ -145,6 +160,10 @@ export function renderFindings(a: Assessment, h: HtmlHelpers): string {
 <summary><span class="badge ${f.severity}">${f.severity}</span> ${evidenceBadge(h, f.evidence)} <code>${h.escapeHtml(f.code)}</code> — ${h.escapeHtml(f.title)} <span class="muted">(${where})</span></summary>
 ${f.why ? `<p>${h.escapeHtml(f.why)}</p>` : ""}
 <p class="muted">Fix: ${h.escapeHtml(f.fix)}${sources ? ` · ${sources}` : ""}</p>
+${(() => {
+  const ro = a.renderOnly.find((r) => r.code === f.code);
+  return ro ? `<p><span class="badge not-checked">needs --render</span> ${h.escapeHtml(ro.detail)}</p>` : "";
+})()}
 ${body}
 </details>`;
     })

@@ -41,6 +41,12 @@ function header(report: SiteReport, a: Assessment, ctx: OutputContext): string[]
       ` sitemap_urls=${c.sitemapUrls ?? "none"} rendered=${yesNo(c.rendered)}`,
   );
   for (const n of c.notes) out.push(`COVERAGE_NOTE ${oneLine(n)}`);
+  const edge = a.scorecards.agent.edgeProbe;
+  out.push(
+    edge.status === "not-checked"
+      ? "PROBES ai_user_agents=no (no request identified as an AI crawler)"
+      : `PROBES ai_user_agents=yes user_agents=${edge.userAgents.join(",") || "none"} (requests identified as AI crawlers; --probe-ai-user-agents)`,
+  );
   if (report.gsc) out.push(`DATA gsc rows=${report.gsc.totalRows} matched=${report.gsc.matchedPages}${report.gsc.truncated ? " truncated=yes" : ""}${report.gsc.error ? ` error=${quoted(report.gsc.error)}` : ""}`);
   if (report.ga4) out.push(`DATA ga4 rows=${report.ga4.totalRows} matched=${report.ga4.matchedPages}${report.ga4.error ? ` error=${quoted(report.ga4.error)}` : ""}`);
   const t = a.totals;
@@ -123,6 +129,8 @@ function finding(f: Finding, a: Assessment, htmlPages: string[]): string[] {
   out.push(`  FIX${f.platformFix ? `(${f.platformFix.platform})` : ""} ${oneLine(f.fix)}`);
   if (f.platformFix && f.genericFix !== f.fix) out.push(`  FIX_GENERIC ${oneLine(f.genericFix)}`);
   for (const s of f.sources) out.push(`  SOURCE ${s}`);
+  const ro = a.renderOnly.find((r) => r.code === f.code);
+  if (ro) out.push(`  NEEDS_RENDER ${oneLine(ro.detail)}`);
 
   if (f.scope === "site") {
     for (const m of f.messages) out.push(`  MESSAGE${m.count > 1 ? ` x${m.count}` : ""} ${quoted(m.message)}`);
@@ -184,6 +192,13 @@ function policy(a: Assessment): string[] {
   if (p.contentSignals) {
     out.push(`  CONTENT_SIGNAL search=${p.contentSignals.search} ai-train=${p.contentSignals.aiTrain} ai-input=${p.contentSignals.aiInput}`);
   }
+  for (const u of p.contentUsage) out.push(`  CONTENT_USAGE ${oneLine(u)}`);
+  if (p.usageAiTrainingGroup) out.push("  USAGE_AI_TRAINING_GROUP yes (robots.txt has a User-agent: __usage_ai-training group)");
+  if (p.bing) {
+    const fmt = (xs: Array<{ value: string; pages: number }>) => (xs.length ? xs.map((x) => `${x.value}:${x.pages}`).join(",") : "none");
+    out.push(`  BING ai-training=${fmt(p.bing.aiTraining)} ai-grounding=${fmt(p.bing.aiGrounding)} legacy=${fmt(p.bing.legacy)} (value:pages)`);
+  }
+  if (p.snippetOptOutUrls.length > 0) out.push(...urlLines("  ", "SNIPPET_OPTOUT", a.origin, p.snippetOptOutUrls));
   for (const n of p.notes) out.push(`  NOTE ${oneLine(n)}`);
   out.push(`PROTOCOLS ${a.scorecards.agent.protocolsCaption}`);
   for (const row of a.scorecards.agent.protocols) {
@@ -191,6 +206,8 @@ function policy(a: Assessment): string[] {
       `  PROTOCOL ${row.id} state=${row.state} evidence=${row.evidence} name=${quoted(row.name)} detail=${quoted(row.detail)} consumers=${quoted(row.consumers)}`,
     );
   }
+  const edge = a.scorecards.agent.edgeProbe;
+  out.push(`  EDGE_PROBE ${edge.status} detail=${quoted(edge.detail)}`);
   return out;
 }
 
@@ -209,6 +226,7 @@ function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext): stri
     `RENDER suggested=${yesNo(a.render.suggested)} rendered=${yesNo(a.render.rendered)} candidates=${a.render.candidates.length}` +
       (a.render.candidates.length > 0 ? `: ${a.render.candidates.map((u) => relativeTo(a.origin, u)).join(" ")}` : ""),
   );
+  for (const r of a.renderOnly) out.push(`NEEDS_RENDER ${r.code} coverage=${r.coverage} ${quoted(r.detail)}`);
   for (const b of a.blindSpots) out.push(`CANT_SEE ${oneLine(b)}`);
   for (const n of a.nextCommands) out.push(`NEXT ${n}`);
   return out;

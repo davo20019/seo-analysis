@@ -130,9 +130,18 @@ export interface ProtocolRow {
   codes: string[];
 }
 
+/** The opt-in AI user-agent edge probe (--probe-ai-user-agents). */
+export interface EdgeProbeStatus {
+  status: "pass" | "fail" | "not-checked";
+  /** AI crawler user agents the requests identified as (empty when not run). */
+  userAgents: string[];
+  detail: string;
+}
+
 export interface AgentScorecard extends Scorecard {
   protocols: ProtocolRow[];
   protocolsCaption: string;
+  edgeProbe: EdgeProbeStatus;
 }
 
 export type PolicyCellState = "allowed" | "blocked" | "partial" | "no rule (allowed)" | "not controllable by robots.txt" | "unknown";
@@ -153,11 +162,33 @@ export interface PolicyRow {
 
 export interface PolicyPanel {
   available: boolean;
+  /** Where the matrix came from: `report.aiPolicy` (v0.9+), `agentReadiness` (older reports) or nothing. */
+  source: "aiPolicy" | "agentReadiness" | null;
   rows: PolicyRow[];
   contentSignals: { search: string; aiTrain: string; aiInput: string } | null;
+  /** IETF AIPREF Content-Usage rules, e.g. "/ train-ai=n". */
+  contentUsage: string[];
+  /** robots.txt has a `User-agent: __usage_ai-training` group. */
+  usageAiTrainingGroup: boolean;
+  /** Bing ai-training / ai-grounding values and legacy noarchive/nocache use, with page counts. */
+  bing: {
+    aiTraining: Array<{ value: string; pages: number }>;
+    aiGrounding: Array<{ value: string; pages: number }>;
+    legacy: Array<{ value: string; pages: number }>;
+  } | null;
   /** Pages carrying nosnippet/max-snippet style opt-outs. */
   snippetOptOutPages: number;
+  snippetOptOutUrls: string[];
   notes: string[];
+}
+
+/** A check that only runs fully with --render, listed when the crawl was not rendered. */
+export interface RenderOnlyCheck {
+  code: string;
+  /** "full": nothing ran; "partial": a static heuristic ran, the full check needs rendering. */
+  coverage: "none" | "partial";
+  label: "needs --render";
+  detail: string;
 }
 
 export type PlanBucket = "fix-first" | "next" | "later";
@@ -214,6 +245,8 @@ export interface Assessment {
   findings: Finding[];
   policy: PolicyPanel;
   render: RenderAdvice;
+  /** Render-only checks that did not (fully) run because the crawl was not rendered. Empty when rendered. */
+  renderOnly: RenderOnlyCheck[];
   blindSpots: string[];
   nextCommands: string[];
 }

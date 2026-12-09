@@ -123,6 +123,7 @@ export function aeoScorecard(
   crawled: number,
   report: SiteReport,
   intentional: Set<string>,
+  rendered = false,
 ): AeoScorecard {
   const keys = keyPages(report);
   const startUrl = [...keys][0];
@@ -149,7 +150,7 @@ export function aeoScorecard(
 
   const ai = matching(GATE_CODES.aiSearch);
   const aiHigh = ai.filter((f) => f.bySeverity.high > 0);
-  const aiChecked = Boolean(report.agentReadiness) || report.infrastructure?.robotsTxt?.status != null || ai.length > 0;
+  const aiChecked = Boolean(report.aiPolicy) || Boolean(report.agentReadiness) || report.infrastructure?.robotsTxt?.status != null || ai.length > 0;
   gates.push({
     id: "ai-search-crawlers",
     label: "AI search crawlers can fetch the site",
@@ -180,14 +181,23 @@ export function aeoScorecard(
     reach: "pages",
   });
 
-  const js = matching(GATE_CODES.js).filter((f) => f.bySeverity.high > 0);
+  const jsAll = matching(GATE_CODES.js);
+  const js = jsAll.filter((f) => f.bySeverity.high > 0);
+  const jsStaticPages = jsAll.reduce((n, f) => n + f.pagesBySeverity.medium, 0);
   gates.push({
     id: "js-content",
     label: "Main content is in the HTML (not only after JavaScript)",
-    status: js.length > 0 ? "fail" : "pass",
-    codes: js.map((f) => f.code),
-    detail: js.length > 0 ? `${js[0].urls.length} page(s) need JavaScript to show their main content.` : "No page was found to depend on JavaScript for its main content.",
-    reach: js.some((f) => f.urls.length >= crawled / 2) ? "site" : "pages",
+    status: js.length > 0 ? "fail" : !rendered && jsStaticPages > 0 ? "not-checked" : "pass",
+    codes: (js.length > 0 ? js : jsAll).map((f) => f.code),
+    detail:
+      js.length > 0
+        ? `${js[0].pagesBySeverity.high} page(s) need JavaScript to show their main content.`
+        : !rendered && jsStaticPages > 0
+          ? `${jsStaticPages} page(s) look JavaScript-dependent in the static HTML. Needs --render to confirm.`
+          : rendered
+            ? "No page was found to depend on JavaScript for its main content."
+            : "The static HTML check found no JavaScript-dependent page. The full check needs --render.",
+    reach: js.some((f) => f.pagesBySeverity.high >= crawled / 2) ? "site" : "pages",
   });
 
   const logs = matching(GATE_CODES.logs);
