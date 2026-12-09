@@ -47,7 +47,7 @@ credentials.
   `ORIGIN`. `URLS <dir> [n]: a b` means `ORIGIN<dir>a` and `ORIGIN<dir>b`;
   `.` is the directory itself. Main tags: `TOOL`, `SITE`, `ORIGIN`,
   `PLATFORM`, `COVERAGE`, `TOTALS`, `SCORE`, `GATE`, `DEDUCT`, `PLAN`,
-  `ACTION`, `ROOT_CAUSE`, `FINDING`, `MESSAGE`, `URLS`, `AT`, `SITE_WIDE`,
+  `ACTION`, `ROOT_CAUSE`, `FINDING`, `MESSAGE`, `URLS`, `AT`, `SITE_WIDE`, `SOURCES`, `SOURCE`,
   `EXCEPT`, `POLICY`, `VENDOR`, `SIGNAL`, `PROTOCOL`, `EDGE_PROBE`,
   `PROBES`, `NEEDS_RENDER`, `RENDER`, `CANT_SEE`, `NEXT`, `PAGES`, `END`.
   `NEEDS_RENDER` marks checks that did not fully run because the crawl was not

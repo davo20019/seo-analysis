@@ -24,6 +24,8 @@ function legend(): string[] {
     "# seo-audit agent report. Each line starts with a stable tag; indented lines belong to the block above.",
     "# Paths are relative to ORIGIN. 'URLS <dir> [n]: a b' means ORIGIN<dir>a and ORIGIN<dir>b (every URL is listed); '.' is the directory itself.",
     "# 'SITE_WIDE ... except [n]: ...' means every crawled HTML page in PAGES except the ones listed.",
+    "# Findings are computed from the fetched responses; MESSAGE and AT lines carry the observed values, so there is no need to re-fetch pages to confirm them.",
+    "# ACTION lines rank the FINDING blocks (same code); the fix and affected URLs are in the FINDING block. SOURCES ids refer to the SOURCE lines at the end of the site.",
   ];
 }
 
@@ -93,7 +95,6 @@ function plan(a: Assessment): string[] {
         ` pillar=${item.pillar} evidence=${item.evidence ?? "uncataloged"} priority=${item.priority}${item.gate ? " gate=yes" : ""}${traffic}`,
     );
     out.push(`  TITLE ${oneLine(item.title)}`);
-    out.push(`  FIX${item.fixSource === "platform" ? `(${a.platform?.id})` : ""} ${oneLine(item.fix)}`);
     if (item.rootCauses.length > 0) out.push(`  ROOT_CAUSES ${item.rootCauses.join(" ")}`);
   }
   if (a.actionPlan.length === 0) out.push("PLAN none (no actionable findings)");
@@ -119,7 +120,23 @@ function rootCauses(a: Assessment): string[] {
   return out;
 }
 
-function finding(f: Finding, a: Assessment, htmlPages: string[]): string[] {
+/** Assigns stable ids (S1, S2, ...) to source URLs in order of first use. */
+class SourceTable {
+  private ids = new Map<string, string>();
+  id(url: string): string {
+    let id = this.ids.get(url);
+    if (!id) {
+      id = `S${this.ids.size + 1}`;
+      this.ids.set(url, id);
+    }
+    return id;
+  }
+  lines(): string[] {
+    return [...this.ids].map(([url, id]) => `SOURCE ${id} ${url}`);
+  }
+}
+
+function finding(f: Finding, a: Assessment, htmlPages: string[], sources: SourceTable): string[] {
   const scope = f.siteWide ? "site-wide" : f.scope;
   const out = [
     `FINDING ${f.code} severity=${f.severity} scope=${scope} count=${f.count} pages=${f.urls.length} pillar=${f.pillar} evidence=${f.evidence ?? "uncataloged"}`,
@@ -128,7 +145,7 @@ function finding(f: Finding, a: Assessment, htmlPages: string[]): string[] {
   if (f.why) out.push(`  WHY ${oneLine(f.why)}`);
   out.push(`  FIX${f.platformFix ? `(${f.platformFix.platform})` : ""} ${oneLine(f.fix)}`);
   if (f.platformFix && f.genericFix !== f.fix) out.push(`  FIX_GENERIC ${oneLine(f.genericFix)}`);
-  for (const s of f.sources) out.push(`  SOURCE ${s}`);
+  if (f.sources.length > 0) out.push(`  SOURCES ${f.sources.map((u) => sources.id(u)).join(" ")}`);
   const ro = a.renderOnly.find((r) => r.code === f.code);
   if (ro) out.push(`  NEEDS_RENDER ${oneLine(ro.detail)}`);
 
@@ -218,7 +235,8 @@ function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext): stri
   out.push(...scores(a), "");
   out.push(...plan(a), "");
   if (a.rootCauses.length > 0) out.push(...rootCauses(a), "");
-  for (const f of a.findings) out.push(...finding(f, a, htmlPages));
+  const sources = new SourceTable();
+  for (const f of a.findings) out.push(...finding(f, a, htmlPages, sources));
   if (a.findings.length > 0) out.push("");
   out.push(...pagesBlock(report, a), "");
   out.push(...policy(a), "");
@@ -229,6 +247,8 @@ function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext): stri
   for (const r of a.renderOnly) out.push(`NEEDS_RENDER ${r.code} coverage=${r.coverage} ${quoted(r.detail)}`);
   for (const b of a.blindSpots) out.push(`CANT_SEE ${oneLine(b)}`);
   for (const n of a.nextCommands) out.push(`NEXT ${n}`);
+  const sourceLines = sources.lines();
+  if (sourceLines.length > 0) out.push("", ...sourceLines);
   return out;
 }
 

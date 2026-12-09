@@ -29,7 +29,9 @@ the file or setting to change for the detected stack.
 2. Read the output top-down: `SCORE` and `GATE` lines, then `PLAN` /
    `ACTION` (already ranked), then `ROOT_CAUSE`. Fix in that order. A
    `SITE_WIDE` finding is one change at the server, CDN or framework config,
-   not one per page.
+   not one per page. Each `FINDING` block has the fix, the observed values
+   (`MESSAGE`/`AT`) and every affected URL: use it as is instead of
+   re-fetching pages to confirm it.
 
 3. Drill down without crawling again:
 
