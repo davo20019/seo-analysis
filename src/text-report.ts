@@ -226,15 +226,15 @@ function formatAgentReadiness(readiness: AgentReadinessReport): string[] {
     `Agent Readiness: score=${readiness.score}/100 (discoverability=${readiness.subscores.discoverability} content=${readiness.subscores.contentAccessibility} bot_access=${readiness.subscores.botAccessControl} capabilities=${readiness.subscores.capabilities})`
   ];
 
-  const explicitBots = readiness.botAccessControl.aiBots.filter((b) => b.status !== "unspecified");
+  // Bots with their own robots.txt group; `*` fallbacks and no-rule bots are summarized in the policy panel.
+  const explicitBots = readiness.botAccessControl.aiBots.filter((b) => b.source === "specific");
   if (explicitBots.length === 0) {
     lines.push("  AI bot policy: no explicit rules for known agents");
   } else {
     lines.push(
       `  AI bot policy: ${explicitBots
         .map((b) => {
-          const tags = [b.category, b.source === "wildcard" ? "via *" : b.source === "specific" ? "own group" : null].filter(Boolean);
-          return `${b.userAgent}=${b.status}${tags.length ? ` [${tags.join(", ")}]` : ""}`;
+          return `${b.userAgent}=${b.status}${b.category ? ` [${b.category}]` : ""}`;
         })
         .join(", ")}`
     );
