@@ -34,6 +34,7 @@ import {
   buildDuplicateGroups,
   buildSummary,
   pickLighthouseUrls,
+  type RedirectSource,
 } from "./crawl/site-checks.js";
 import {
   DEFAULT_CONCURRENCY,
@@ -405,7 +406,8 @@ export async function analyzeSite(
   // Dedup keys (trailing-slash-insensitive) for URLs taken from the queue.
   const visitedKeys = new Set<string>();
   const queuedKeys = new Set<string>();
-  const seenFinalUrls = new Set<string>();
+  const keptByFinalUrl = new Map<string, PageReport>();
+  const redirectSources: RedirectSource[] = [];
   const queue: string[] = [];
   const pages: PageReport[] = [];
   const discoveryOrder = new Map<PageReport, number>();
@@ -473,7 +475,7 @@ export async function analyzeSite(
   visitedKeys.add(normalizeUrl(startPageUrl));
   visitedKeys.add(normalizeUrl(startPage.finalUrl));
 
-  seenFinalUrls.add(startPage.finalUrl);
+  keptByFinalUrl.set(startPage.finalUrl, startPage);
   pages.push(startPage);
   discoveryOrder.set(startPage, nextDiscoveryIndex++);
   applyKeywordMatches(startPage, keywords);
@@ -617,7 +619,26 @@ export async function analyzeSite(
 
     visitedKeys.add(normalizeUrl(page.finalUrl));
 
-    if (seenFinalUrls.has(page.finalUrl)) {
+    const kept = keptByFinalUrl.get(page.finalUrl);
+    if (kept) {
+      // Two requested URLs reached the same final page. Keep the direct fetch
+      // (no redirects), else the smaller URL, so the result doesn't depend on
+      // which request finished first; remember the other as a redirect source.
+      const preferNew =
+        kept !== startPage &&
+        kept.redirectChain.length > 0 &&
+        (page.redirectChain.length === 0 || page.url < kept.url);
+      const loser = preferNew ? kept : page;
+      if (preferNew) {
+        pages[pages.indexOf(kept)] = page;
+        keptByFinalUrl.set(page.finalUrl, page);
+        discoveryOrder.set(page, Math.min(order, discoveryOrder.get(kept) ?? order));
+        discoveryOrder.delete(kept);
+        applyKeywordMatches(page, keywords);
+      }
+      if (loser.redirectChain.length > 0) {
+        redirectSources.push({ url: loser.url, finalUrl: loser.finalUrl, redirectChain: loser.redirectChain });
+      }
       emitProgress({
         phase: "page-complete",
         url: page.url,
@@ -628,7 +649,7 @@ export async function analyzeSite(
       return;
     }
 
-    seenFinalUrls.add(page.finalUrl);
+    keptByFinalUrl.set(page.finalUrl, page);
     pages.push(page);
     discoveryOrder.set(page, order);
     applyKeywordMatches(page, keywords);
@@ -726,7 +747,8 @@ export async function analyzeSite(
     "meta description",
     "Rewrite duplicated descriptions so each page has a unique search snippet."
   );
-  applyInternalLinkIssues(pages);
+  redirectSources.sort((left, right) => left.url.localeCompare(right.url));
+  applyInternalLinkIssues(pages, redirectSources);
   applyHreflangCrossChecks(pages);
   applySitemapAndLinkArchitectureIssues(
     pages,

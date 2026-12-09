@@ -71,3 +71,57 @@ describe("trailing-slash redirects", () => {
     });
   });
 });
+
+describe("redirects to pages crawled under their final URL", () => {
+  it("still flag the links that use the redirecting URL", async () => {
+    await withSite({
+      "/": {
+        body: html(
+          '<a href="/guide/">Guide</a> <a href="/post/">Post</a> <a href="/about/">About</a>',
+        ),
+      },
+      "/guide/": { body: html('<a href="/">Home page</a>') },
+      "/post/": { body: html('<a href="/">Home page</a>') },
+      // Linked only from /about/, which is crawled after /guide/ and /post/.
+      "/about/": { body: html('<a href="/old-guide/">Old guide</a> <a href="/2023/post/">Old post</a> <a href="/gone-redirect/">Gone</a>') },
+      "/old-guide/": { status: 301, headers: { location: "/guide/" } },
+      "/2023/post/": { status: 301, headers: { location: "/post" } },
+      "/post": { status: 301, headers: { location: "/post/" } },
+      "/gone/": { status: 410, body: "gone" },
+      "/gone-redirect/": { status: 301, headers: { location: "/gone/" } },
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 20, concurrency: 1, seedSitemap: false });
+      const about = report.pages.find((page) => page.finalUrl === `${origin}/about/`);
+      const message = (code: string) => about?.issues.find((issue) => issue.code === code)?.message ?? "";
+      expect(message("INTERNAL_LINK_REDIRECTS")).toContain("/old-guide/");
+      expect(message("INTERNAL_LINK_REDIRECT_CHAIN")).toContain("/2023/post/");
+      expect(codes(about)).toContain("INTERNAL_LINK_BROKEN");
+    });
+  });
+
+  it("keep the direct fetch as the page whatever order requests finish in", async () => {
+    await withSite({
+      "/": { body: html('<a href="/alias/">Alias</a> <a href="/target/">Target</a>') },
+      "/alias/": (_req, res) => {
+        res.statusCode = 301;
+        res.setHeader("location", "/target/");
+        res.end();
+      },
+      "/target/": (_req, res) => {
+        // Answer late so the redirected request finishes first.
+        setTimeout(() => {
+          res.setHeader("content-type", "text/html");
+          res.end(html('<a href="/">Home page</a>'));
+        }, 150);
+      },
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 5, concurrency: 4, seedSitemap: false });
+      const target = report.pages.find((page) => page.finalUrl === `${origin}/target/`);
+      expect(target?.url).toBe(`${origin}/target/`);
+      expect(target?.redirectChain).toEqual([]);
+      expect(codes(target)).not.toContain("URL_REDIRECTED");
+      const home = report.pages.find((page) => page.finalUrl === `${origin}/`);
+      expect(home?.issues.find((issue) => issue.code === "INTERNAL_LINK_REDIRECTS")?.message).toContain("/alias/");
+    });
+  });
+});

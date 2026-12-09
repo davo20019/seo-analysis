@@ -1,6 +1,6 @@
 import { matchKeywordsOnPage } from "../keywords.js";
 import type { PageTextContent } from "../keywords.js";
-import type { DuplicateGroup, InfrastructureReport, PageReport, Severity, SiteSummary } from "../types.js";
+import type { DuplicateGroup, InfrastructureReport, PageReport, RedirectHop, Severity, SiteSummary } from "../types.js";
 import {
   buildPageLookup,
   hasNoindex,
@@ -118,8 +118,24 @@ export function applyDuplicateIssues(
   }
 }
 
-export function applyInternalLinkIssues(pages: PageReport[]): void {
+/** A requested URL that redirected to a page already crawled under its final URL. */
+export interface RedirectSource {
+  url: string;
+  finalUrl: string;
+  redirectChain: RedirectHop[];
+}
+
+export function applyInternalLinkIssues(pages: PageReport[], redirectSources: RedirectSource[] = []): void {
   const lookupPage = buildPageLookup(pages);
+  // Exact requested URL -> its redirect, from kept pages and from redirects whose
+  // final page was crawled under another URL first.
+  const redirects = new Map<string, RedirectSource>();
+  for (const page of pages) {
+    if (page.redirectChain.length > 0 && !redirects.has(page.url)) redirects.set(page.url, page);
+  }
+  for (const source of redirectSources) {
+    if (!redirects.has(source.url)) redirects.set(source.url, source);
+  }
 
   for (const page of pages) {
     const brokenTargets = new Set<string>();
@@ -127,7 +143,8 @@ export function applyInternalLinkIssues(pages: PageReport[]): void {
     const redirectChainTargets = new Set<string>();
 
     for (const targetUrl of page.discoveredLinks) {
-      const targetPage = lookupPage(targetUrl);
+      const redirect = redirects.get(targetUrl);
+      const targetPage = redirect ? lookupPage(redirect.finalUrl) : lookupPage(targetUrl);
 
       if (!targetPage) {
         continue;
@@ -138,14 +155,10 @@ export function applyInternalLinkIssues(pages: PageReport[]): void {
         continue;
       }
 
-      if (
-        targetPage.url === targetUrl &&
-        targetPage.finalUrl !== targetUrl &&
-        !isTrailingSlashRedirect(targetPage.redirectChain)
-      ) {
-        const label = `${targetUrl} -> ${targetPage.finalUrl}`;
+      if (redirect && redirect.finalUrl !== targetUrl && !isTrailingSlashRedirect(redirect.redirectChain)) {
+        const label = `${targetUrl} -> ${redirect.finalUrl}`;
 
-        if (targetPage.redirectChain.length > 1) {
+        if (redirect.redirectChain.length > 1) {
           redirectChainTargets.add(label);
         } else {
           redirectTargets.add(label);
