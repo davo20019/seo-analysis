@@ -847,7 +847,8 @@ function deprecatedFeature(n: JsonLdNode, resolve: Resolver): string | null {
   const node = n.node;
   if (t.includes("FAQPage")) return "FAQ (FAQPage; no longer shown since May 2026)";
   if (t.includes("HowTo")) return "HowTo (removed Sept 2023)";
-  if (t.includes("SpecialAnnouncement")) return "Special announcement (removed July 2025)";
+  if (t.includes("SpecialAnnouncement")) return "Special announcement (deprecated July 31, 2025)";
+  if (t.includes("Dataset")) return "Dataset (phased out of Google Search Nov 2025; still used by Google Dataset Search)";
   if (t.includes("ClaimReview")) return "Fact check (ClaimReview; being phased out of Search, still used by Fact Check Explorer)";
   if (t.includes("Occupation") || t.includes("OccupationAggregationByEmployer")) return "Estimated salary (removed 2025)";
   if (t.includes("VideoObject") && t.includes("LearningResource")) return "Learning video (removed 2025; plain VideoObject still eligible)";

@@ -606,8 +606,8 @@ describe("other rich-result types", () => {
     expect(codes([{ "@type": "Person" }])).toEqual([]);
   });
 
-  it("Dataset: name and description", () => {
-    expect(codes([{ "@type": "Dataset", name: "D" }])).toEqual(["SCHEMA_DATASET_MISSING_DESCRIPTION"]);
+  it("Dataset: name and description (still checked for Dataset Search), flagged as retired from Google Search", () => {
+    expect(codes([{ "@type": "Dataset", name: "D" }]).sort()).toEqual(["SCHEMA_DATASET_MISSING_DESCRIPTION", "SCHEMA_DEPRECATED_RICH_RESULT"]);
   });
 
   it("DiscussionForumPosting: author.name, datePublished, one of text/image/video", () => {
