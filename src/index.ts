@@ -49,3 +49,20 @@ export type {
   TermFrequency,
   VerifiedBot,
 } from "./types.js";
+
+// v0.9
+export { getIssueDefinition, listIssueDefinitions, ISSUE_CATALOG } from "./issues/catalog.js";
+export type { EvidenceLevel, IssueDefinition, IssuePillar, PlatformId } from "./issues/catalog.js";
+export { detectPlatform } from "./platform/detect.js";
+export type { PlatformSample } from "./platform/detect.js";
+export { parseRobotsDirectives, checkRobotsDirectives } from "./checks/robots-directives.js";
+export { mainContentText } from "./crawl/text.js";
+export { estimateTitleWidthPx, TITLE_MAX_WIDTH_PX } from "./checks/title-width.js";
+export { SEVERITY_RANK, sortIssues } from "./crawl/ordering.js";
+export type {
+  AiPolicySummary,
+  DetectedPlatform,
+  OffsiteRedirect,
+  OriginProbeReport,
+  RobotsDirectiveGroup,
+} from "./types.js";
