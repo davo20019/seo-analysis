@@ -66,3 +66,22 @@ export type {
   OriginProbeReport,
   RobotsDirectiveGroup,
 } from "./types.js";
+
+// v0.9 assessment, output and agent surfaces
+export { assessReport } from "./assess/index.js";
+export type {
+  ActionItem,
+  AeoScorecard,
+  AgentScorecard,
+  Assessment,
+  AssessOptions,
+  Finding,
+  PolicyPanel,
+  RootCauseGroup,
+  Scorecard,
+} from "./assess/index.js";
+export { buildJsonEntries, renderAgent, renderMarkdown, renderNdjson, renderResults, SCHEMA_VERSION } from "./output/index.js";
+export type { OutputContext, ReportFormat, SiteResult } from "./output/index.js";
+export { crawlsDir, latestCrawlForUrl } from "./persist.js";
+export { McpServer, MCP_PROTOCOL_VERSION } from "./mcp/server.js";
+export { configDir } from "./config-dir.js";
