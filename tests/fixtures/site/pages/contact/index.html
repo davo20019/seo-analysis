@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contact the Workshop | Lumen &amp; Oak</title>
+<meta name="description" content="Questions about a lamp, an order or a repair? Send the Lumen &amp; Oak workshop a message, call us, or visit our Asheville showroom.">
+<link rel="canonical" href="{{origin}}/contact/">
+<meta name="generator" content="WordPress 6.8.1">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Contact the Lumen &amp; Oak workshop">
+<meta property="og:description" content="Send the workshop a message about a lamp, an order or a repair.">
+<meta property="og:image" content="{{origin}}/wp-content/uploads/2025/09/showroom-front.webp">
+<link rel="stylesheet" href="/wp-content/themes/oak/style.css?ver=2.4.1">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "ContactPage",
+  "name": "Contact Lumen & Oak",
+  "url": "{{origin}}/contact/",
+  "mainEntity": {
+    "@type": "Organization",
+    "@id": "{{origin}}/#organization",
+    "name": "Lumen & Oak Lighting Co.",
+    "telephone": "+1-828-555-0142",
+    "email": "workshop@lumenandoak.example"
+  }
+}
+</script>
+</head>
+<body class="page">
+<!--#include file="header" -->
+<main>
+  <h1>Contact the workshop</h1>
+  <p>Every message goes to the people who build the lamps. Tell us which lamp you have (the model name is on the card in the box, or on a sticker under the base) and what you need, and a maker will reply, usually within one working day. For orders, include your order number so we can find it quickly.</p>
+  <form action="/contact/" method="post" class="contact-form">
+    <p><label for="contact-name">Your name</label>
+      <input type="text" id="contact-name" name="your-name" autocomplete="name" required></p>
+    <p><label for="contact-email">Email address</label>
+      <input type="email" id="contact-email" name="your-email" autocomplete="email" required></p>
+    <p><label for="contact-topic">What is this about?</label>
+      <select id="contact-topic" name="topic">
+        <option>An order</option>
+        <option>A repair or spare part</option>
+        <option>Trade or wholesale</option>
+        <option>Something else</option>
+      </select></p>
+    <p><label>Order number (optional)
+      <input type="text" name="order-number" inputmode="numeric"></label></p>
+    <p><label for="contact-message">Message</label>
+      <textarea id="contact-message" name="your-message" rows="6" required></textarea></p>
+    <p style="position:absolute;left:-5000px" aria-hidden="true"><input type="text" name="hp_website" tabindex="-1" autocomplete="off"></p>
+    <p><button type="submit">Send message</button></p>
+  </form>
+  <h2>Visit or call</h2>
+  <p>Our showroom shares a building with the workshop at 41 Riverside Drive in Asheville. It is open Thursday to Saturday from 10 am to 5 pm, and you are welcome to watch us work. If you would rather talk, call <a href="tel:+18285550142">(828) 555-0142</a> during the same hours.</p>
+  <p>Looking for spare parts? Most answers are in our <a href="/docs/">assembly guides</a>, and our <a href="/warranty/">warranty and returns policy</a> explains what is covered and for how long.</p>
+  <p>We read every message ourselves, so there is no ticket number and no chatbot. If your lamp needs a repair, a photo of the problem and of the label under the base helps us send the right part the first time. We answer in English and Spanish.</p>
+</main>
+<!--#include file="footer" -->
+</body>
+</html>

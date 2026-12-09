@@ -1,0 +1,20 @@
+# Lumen & Oak
+
+> Lumen & Oak makes handmade floor lamps, pendants and wall sconces in oak, linen and brass in Asheville, North Carolina, and ships them across the United States.
+
+Use the assembly guides for setup questions and the journal for advice on choosing bulbs and placing lamps.
+
+## Shop
+
+- [All lighting]({{origin}}/products/): every lamp, shade and bulb we sell, with prices
+- [Oak floor lamp]({{origin}}/products/oak-floor-lamp/): our best-selling floor lamp
+
+## Guides
+
+- [Assembly guides]({{origin}}/docs/): step-by-step setup for every lamp
+- [Floor lamp assembly]({{origin}}/docs/assembly/floor-lamp/): the oak floor lamp, start to finish
+- [Desk lamp assembly (PDF)]({{origin}}/docs/assembly/desk-lamp.pdf): printable guide for the desk lamp
+
+## Journal
+
+- [Choosing warm white bulbs]({{origin}}/blog/choosing-warm-white-bulbs/): color temperature explained
