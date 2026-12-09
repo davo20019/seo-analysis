@@ -255,6 +255,33 @@ function lighthouseSection(report: SiteReport): string[] {
   return out;
 }
 
+function gscInspectionSection(report: SiteReport): string[] {
+  const g = report.gscInspection;
+  if (!g) return [];
+  const out = ["## Google's index status (URL Inspection)", ""];
+  out.push(
+    `Google Search Console URL Inspection for property ${code(g.property || "none")}: ${g.inspected.length} page(s) inspected, ${g.notInspected.length} not inspected${g.quotaExhausted ? " (daily quota exhausted)" : ""}. Problems are listed with the other findings (codes starting with \`GSC_\`).`,
+    "",
+  );
+  if (g.error) out.push(`Error: ${md(g.error)}`, "");
+  if (g.inspected.length > 0) {
+    out.push("| Page | Verdict | Coverage | Last crawl | Google canonical | Crawled as |", "|---|---|---|---|---|---|");
+    for (const r of g.inspected) {
+      const canonical = !r.googleCanonical ? "n/a" : r.googleCanonical === r.url ? "same" : mdUrl(r.googleCanonical);
+      out.push(
+        `| ${mdUrl(r.url)} | ${cell(r.verdict ?? "n/a")} | ${cell(r.coverageState ?? "n/a")}${r.crawlExplains ? ` (crawl: ${cell(r.crawlExplains)})` : ""} | ${cell(r.lastCrawlTime?.slice(0, 10) ?? "never")} | ${canonical} | ${cell(r.crawledAs ?? "n/a")} |`,
+      );
+    }
+    out.push("");
+  }
+  if (g.notInspected.length > 0) {
+    out.push("Not inspected:", "");
+    for (const n of g.notInspected) out.push(`- ${mdUrl(n.url)}: ${md(n.reason)}`);
+    out.push("");
+  }
+  return out;
+}
+
 function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext, heading: string): string[] {
   const htmlPages = htmlPageUrls(report);
   const out = [
@@ -269,6 +296,7 @@ function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext, headi
     ...rootCauses(a),
     ...policyPanel(a),
     ...lighthouseSection(report),
+    ...gscInspectionSection(report),
     "## What this audit can't see",
     "",
     ...a.blindSpots.map((b) => `- ${md(b)}`),

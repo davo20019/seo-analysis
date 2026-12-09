@@ -26,6 +26,7 @@ function legend(): string[] {
     "# 'SITE_WIDE ... except [n]: ...' means every crawled HTML page in PAGES except the ones listed.",
     "# Findings are computed from the fetched responses; MESSAGE and AT lines carry the observed values, so there is no need to re-fetch pages to confirm them.",
     "# LH_* findings come from Lighthouse (--lighthouse): lab data from one simulated mobile load per page.",
+    "# GSC_* findings come from Google Search Console URL Inspection (--gsc-inspect): Google's own index status for that page.",
     "# ACTION lines rank the FINDING blocks (same code); the fix and affected URLs are in the FINDING block. SOURCES ids refer to the SOURCE lines at the end of the site.",
   ];
 }
@@ -241,6 +242,31 @@ function lighthouseBlock(report: SiteReport, a: Assessment): string[] {
   return out;
 }
 
+function gscInspectionBlock(report: SiteReport, a: Assessment): string[] {
+  const g = report.gscInspection;
+  if (!g) return [];
+  const out = [
+    `GSC_INSPECTION property=${g.property || "none"} inspected=${g.inspected.length} not_inspected=${g.notInspected.length} max_pages=${g.maxPages}` +
+      ` quota_exhausted=${yesNo(g.quotaExhausted)}${g.error ? ` error=${quoted(g.error)}` : ""}` +
+      " (Google's own index status; problems are GSC_* FINDING blocks)",
+  ];
+  const na = (v: string | null) => v ?? "n/a";
+  for (const r of g.inspected) {
+    const rich = r.richResults
+      ? ` rich_results=${na(r.richResults.verdict)}:${r.richResults.items.map((i) => i.type).filter((t, i, all) => all.indexOf(t) === i).join(",") || "none"}`
+      : "";
+    out.push(
+      `  GSC_PAGE ${relativeTo(a.origin, r.url)} verdict=${na(r.verdict)} coverage=${quoted(r.coverageState ?? "n/a")} fetch=${na(r.pageFetchState)}` +
+        ` google_canonical=${r.googleCanonical ? relativeTo(a.origin, r.googleCanonical) : "n/a"}` +
+        ` user_canonical=${r.userCanonical ? relativeTo(a.origin, r.userCanonical) : "n/a"}` +
+        ` crawled_as=${na(r.crawledAs)} last_crawl=${na(r.lastCrawlTime)}${rich}` +
+        (r.crawlExplains ? ` crawl_explains=${quoted(r.crawlExplains)}` : ""),
+    );
+  }
+  for (const n of g.notInspected) out.push(`  GSC_NOT_INSPECTED ${relativeTo(a.origin, n.url)} reason=${quoted(n.reason)}`);
+  return out;
+}
+
 function policy(a: Assessment): string[] {
   const p = a.policy;
   const out: string[] = [];
@@ -288,6 +314,8 @@ function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext): stri
   out.push(...pagesBlock(report, a), "");
   const lh = lighthouseBlock(report, a);
   if (lh.length > 0) out.push(...lh, "");
+  const gi = gscInspectionBlock(report, a);
+  if (gi.length > 0) out.push(...gi, "");
   out.push(...policy(a), "");
   out.push(
     `RENDER suggested=${yesNo(a.render.suggested)} rendered=${yesNo(a.render.rendered)} candidates=${a.render.candidates.length}` +

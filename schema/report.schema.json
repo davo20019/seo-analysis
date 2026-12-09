@@ -476,6 +476,73 @@
         "nextCommands": { "type": "array", "items": { "type": "string" } }
       }
     },
+    "gscUrlInspection": {
+      "type": "object",
+      "description": "Google's URL Inspection result for one page. Enum values are passed through as Google returns them; null when omitted.",
+      "required": ["url", "verdict", "coverageState", "pageFetchState", "googleCanonical", "userCanonical", "crawledAs", "lastCrawlTime"],
+      "properties": {
+        "url": { "type": "string" },
+        "verdict": { "type": ["string", "null"], "description": "PASS (indexed), NEUTRAL (excluded), FAIL, PARTIAL or VERDICT_UNSPECIFIED." },
+        "coverageState": { "type": ["string", "null"] },
+        "robotsTxtState": { "type": ["string", "null"] },
+        "indexingState": { "type": ["string", "null"] },
+        "lastCrawlTime": { "type": ["string", "null"] },
+        "pageFetchState": { "type": ["string", "null"] },
+        "googleCanonical": { "type": ["string", "null"] },
+        "userCanonical": { "type": ["string", "null"] },
+        "crawledAs": { "type": ["string", "null"] },
+        "sitemaps": { "type": "array", "items": { "type": "string" } },
+        "referringUrls": { "type": "array", "items": { "type": "string" } },
+        "richResults": {
+          "type": ["object", "null"],
+          "required": ["verdict", "items"],
+          "properties": {
+            "verdict": { "type": ["string", "null"] },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["type", "name", "issues"],
+                "properties": {
+                  "type": { "type": "string" },
+                  "name": { "type": "string" },
+                  "issues": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["message", "severity"],
+                      "properties": { "message": { "type": "string" }, "severity": { "enum": ["error", "warning"] } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "inspectionResultLink": { "type": ["string", "null"] },
+        "crawlExplains": { "type": ["string", "null"], "description": "Set when Google reports the page as not indexed and the crawl already explains why." }
+      }
+    },
+    "gscInspection": {
+      "type": "object",
+      "description": "--gsc-inspect: Google Search Console URL Inspection for the most important pages.",
+      "required": ["property", "maxPages", "inspected", "notInspected", "quotaExhausted", "error"],
+      "properties": {
+        "property": { "type": "string" },
+        "maxPages": { "type": "integer", "minimum": 1 },
+        "inspected": { "type": "array", "items": { "$ref": "#/definitions/gscUrlInspection" } },
+        "notInspected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["url", "reason"],
+            "properties": { "url": { "type": "string" }, "reason": { "type": "string" } }
+          }
+        },
+        "quotaExhausted": { "type": "boolean" },
+        "error": { "type": ["string", "null"] }
+      }
+    },
     "siteEntry": {
       "allOf": [
         { "$ref": "#/definitions/meta" },
@@ -537,6 +604,7 @@
               "type": "object",
               "properties": { "truncated": { "type": "boolean", "description": "True when --gsc-max-rows was hit and some pages got no GSC data." } }
             },
+            "gscInspection": { "$ref": "#/definitions/gscInspection" },
             "assessment": { "$ref": "#/definitions/assessment" }
           }
         }

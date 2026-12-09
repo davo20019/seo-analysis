@@ -7,6 +7,7 @@ import type {
   ExtractionSummary,
   Ga4EnrichmentReport,
   GscEnrichmentReport,
+  GscInspectionReport,
   KeywordSummary,
   LighthouseReport,
   LinkGraphReport,
@@ -119,6 +120,18 @@ function formatGscEnrichment(gsc: GscEnrichmentReport): string[] {
     `GSC enrichment: property=${gsc.property} window=${gsc.startDate}..${gsc.endDate}`,
     `  rows fetched: ${gsc.totalRows}, matched to crawled pages: ${gsc.matchedPages}, unmatched: ${gsc.unmatchedRows}`
   ];
+}
+
+function formatGscInspection(g: GscInspectionReport): string[] {
+  const lines = [
+    "",
+    `GSC URL Inspection: property=${g.property || "none"} inspected=${g.inspected.length} not_inspected=${g.notInspected.length}${g.quotaExhausted ? " quota_exhausted" : ""}`,
+  ];
+  if (g.error) lines.push(`  ${g.error}`);
+  for (const r of g.inspected) {
+    lines.push(`  ${r.url}  verdict=${r.verdict ?? "n/a"}  coverage="${r.coverageState ?? "n/a"}"  last_crawl=${r.lastCrawlTime?.slice(0, 10) ?? "never"}`);
+  }
+  return lines;
 }
 
 function formatGa4Enrichment(ga4: Ga4EnrichmentReport): string[] {
@@ -397,6 +410,10 @@ export function formatTextReport(report: SiteReport, assessment?: Assessment): s
 
   if (report.gsc) {
     lines.push(...formatGscEnrichment(report.gsc));
+  }
+
+  if (report.gscInspection) {
+    lines.push(...formatGscInspection(report.gscInspection));
   }
 
   if (report.ga4) {

@@ -175,6 +175,8 @@ function buildBlindSpots(report: SiteReport, coverage: CoverageInfo): string[] {
     "Bing's AI Performance report has no public API; check it in Bing Webmaster Tools.",
   ];
   if (!report.gsc && !report.ga4) out.push("Search and analytics traffic per page: add --gsc and/or --ga4 to rank fixes by traffic.");
+  if (!report.gscInspection) out.push("Google's own index status not checked; --gsc-inspect adds it (URL Inspection, needs the --gsc service account).");
+  else if (report.gscInspection.error) out.push("Google's own index status could not be checked (see the GSC URL Inspection error).");
   if (!coverage.rendered) out.push("Content that appears only after JavaScript runs was not seen (static crawl). Use --render for client-rendered pages.");
   if (coverage.capReached) out.push("Pages beyond the crawl limit were not checked.");
   return out;
