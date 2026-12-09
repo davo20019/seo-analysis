@@ -280,9 +280,17 @@ export function severitiesAtOrAbove(severity: Severity): Severity[] {
   return SEVERITIES.filter((s) => SEVERITY_RANK[s] >= SEVERITY_RANK[severity]);
 }
 
-/** Number of new issue instances at `severity` or above. */
+/**
+ * Severities that trip `--fail-on <severity>`. `info` never counts: info
+ * findings are context (opt-outs, optional files), not defects.
+ */
+export function failOnSeverities(severity: Severity): Severity[] {
+  return severitiesAtOrAbove(severity).filter((s) => s !== "info");
+}
+
+/** Number of new issue instances at `severity` or above (never counting info). */
 export function countNewAtOrAbove(diff: SiteReportDiff, severity: Severity): number {
-  return severitiesAtOrAbove(severity).reduce((sum, s) => sum + diff.bySeverity[s].new, 0);
+  return failOnSeverities(severity).reduce((sum, s) => sum + diff.bySeverity[s].new, 0);
 }
 
 const LIST_LIMIT = 50;

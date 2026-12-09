@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { EXIT_FAILURE, EXIT_OK } from "../cli/args.js";
 import type { LogsOptions } from "../cli/options.js";
 import { toolInfo } from "../cli/version.js";
-import { severitiesAtOrAbove } from "../diff.js";
+import { failOnSeverities } from "../diff.js";
 import { SCHEMA_VERSION, type OutputContext } from "../output/common.js";
 import { renderLogsAgent, renderLogsMarkdown, renderLogsNdjson } from "../output/logs.js";
 import { htmlToPdf, renderLogAnalysisReport } from "../report.js";
@@ -76,7 +76,7 @@ export async function runLogs(options: LogsOptions): Promise<number> {
   }
 
   if (options.failOnSeverity !== null) {
-    const failing = severitiesAtOrAbove(options.failOnSeverity);
+    const failing = failOnSeverities(options.failOnSeverity);
     const hits = report.issues.filter((i) => failing.includes(i.severity));
     if (hits.length > 0) {
       process.stderr.write(`--fail-on ${options.failOnSeverity}: ${hits.length} log finding(s) at or above ${options.failOnSeverity}.\n`);

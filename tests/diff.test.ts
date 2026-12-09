@@ -25,7 +25,7 @@ function fixture(overrides: Partial<SiteReport>): SiteReport {
   return { ...base, ...overrides };
 }
 
-function page(url: string, status: number, codes: string[] = [], severity: "high" | "medium" | "low" = "medium") {
+function page(url: string, status: number, codes: string[] = [], severity: "high" | "medium" | "low" | "info" = "medium") {
   return {
     url, finalUrl: url, status, contentType: "text/html",
     redirectChain: [],
@@ -137,7 +137,7 @@ describe("renderDiffJson", () => {
   });
 });
 
-import { evaluateFailOn } from "../src/diff.js";
+import { countNewAtOrAbove, evaluateFailOn, failOnSeverities } from "../src/diff.js";
 
 describe("evaluateFailOn", () => {
   const highOn = (codes: string[]) => fixture({ pages: [page("https://x/a", 200, codes, "high")] });
@@ -181,6 +181,19 @@ describe("evaluateFailOn", () => {
     expect(evaluateFailOn(cur, prev, "low").shouldFail).toBe(true);
     const curLow = fixture({ pages: [page("https://x/a", 200, ["L"], "low")] });
     expect(evaluateFailOn(curLow, prev, "medium").shouldFail).toBe(false);
+  });
+
+  it("never counts info findings, whatever the threshold", () => {
+    const prev = fixture({ pages: [page("https://x/a", 200, [])] });
+    const curInfo = fixture({ pages: [page("https://x/a", 200, ["LLMSTXT_MISSING", "URL_REDIRECTS_OFFSITE"], "info")] });
+    expect(evaluateFailOn(curInfo, prev, "low").shouldFail).toBe(false);
+    expect(evaluateFailOn(curInfo, prev, "info").shouldFail).toBe(false);
+    const diff = diffSiteReports(prev, curInfo);
+    expect(diff.bySeverity.info.new).toBe(2);
+    expect(countNewAtOrAbove(diff, "low")).toBe(0);
+    expect(countNewAtOrAbove(diff, "info")).toBe(0);
+    expect(failOnSeverities("info")).toEqual(["high", "medium", "low"]);
+    expect(failOnSeverities("low")).toEqual(["high", "medium", "low"]);
   });
 });
 

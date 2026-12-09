@@ -54,6 +54,13 @@ describe("GitHub Action driver", () => {
     expect(action.countAtOrAbove(totals, "medium")).toBe(3);
     expect(action.countAtOrAbove(totals, "low")).toBe(7);
   });
+
+  it("fail-on never counts info totals", () => {
+    const totals = { high: 0, medium: 0, low: 0, info: 9 };
+    expect(action.countAtOrAbove(totals, "low")).toBe(0);
+    expect(action.countAtOrAbove(totals, "info")).toBe(0);
+    expect(action.validateInputs({ SEO_INPUT_URL: "https://x.test", SEO_INPUT_FAIL_ON: "info" }).join(" ")).toMatch(/fail-on must be one of/);
+  });
 });
 
 describe("action.yml", () => {

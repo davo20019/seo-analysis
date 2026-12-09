@@ -87,8 +87,9 @@ function buildCliArgs(env, keyFiles = {}) {
   return args;
 }
 
-/** Sum of issue totals at or above `severity`. */
+/** Sum of issue totals at or above `severity`. `info` never counts toward fail-on. */
 function countAtOrAbove(totals, severity) {
+  if (!(severity in RANK)) return 0;
   return SEVERITIES.filter((s) => RANK[s] >= RANK[severity]).reduce((n, s) => n + (Number(totals?.[s]) || 0), 0);
 }
 
