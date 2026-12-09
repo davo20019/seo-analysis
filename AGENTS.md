@@ -18,8 +18,19 @@ npx -y @davo20019/seo-audit https://example.com --format agent
 - `--render auto` re-crawls with headless Chromium only if pages look
   client-rendered (needs Playwright; otherwise it keeps the static crawl and
   says so on stderr). `--render` always renders.
-- `--agent-readiness` adds AI-bot policy per vendor, llms.txt depth and
-  well-known agent endpoints. Recommended for AEO work.
+- Agent readiness (AI-bot policy per vendor, llms.txt depth, well-known agent
+  endpoints) runs by default within a budget of 25 extra requests per origin.
+  `--agent-readiness` is accepted and has no effect.
+- `--no-probes` skips the default origin probes (soft-404 baseline,
+  well-known endpoints, markdown negotiation). The protocol inventory then
+  says "not checked".
+- `--probe-ai-user-agents` is opt-in. It sends a few requests identifying as
+  AI crawlers to check whether the CDN/WAF blocks them. Use it only on sites
+  the user owns or is authorized to test, and only when they ask. Without it,
+  `EDGE_PROBE not-checked` is expected.
+- `--experimental` adds checks marked experimental (render-blocking head
+  scripts, `autocomplete`, WebMCP declarations, security-header baseline,
+  discovery conformance). Results may change between versions.
 - `--gsc` / `--ga4` rank the plan by real traffic (needs a service account).
 
 Time and cost: a static crawl runs about 6 pages in parallel; 25 pages usually
@@ -37,7 +48,10 @@ credentials.
   `.` is the directory itself. Main tags: `TOOL`, `SITE`, `ORIGIN`,
   `PLATFORM`, `COVERAGE`, `TOTALS`, `SCORE`, `GATE`, `DEDUCT`, `PLAN`,
   `ACTION`, `ROOT_CAUSE`, `FINDING`, `MESSAGE`, `URLS`, `AT`, `SITE_WIDE`,
-  `EXCEPT`, `POLICY`, `PROTOCOL`, `CANT_SEE`, `NEXT`, `PAGES`, `END`.
+  `EXCEPT`, `POLICY`, `VENDOR`, `SIGNAL`, `PROTOCOL`, `EDGE_PROBE`,
+  `PROBES`, `NEEDS_RENDER`, `RENDER`, `CANT_SEE`, `NEXT`, `PAGES`, `END`.
+  `NEEDS_RENDER` marks checks that did not fully run because the crawl was not
+  rendered (`RENDER_SEO_TAGS_CHANGED`, the full `CONTENT_JS_DEPENDENT`).
 - `json`: an array, one entry per site: the full report plus `assessment`,
   `schemaVersion` ("1.0"), `tool`, `generatedAt`, `options`. Failed sites are
   `{startUrl, error, ...}`. Schema: `schema/report.schema.json`.
@@ -62,7 +76,9 @@ JSON keeps every per-page instance.
   inventory.
 
 Evidence levels: `official` (vendor docs), `emerging`, `practitioner`.
-Practitioner findings are listed but cost no points.
+Practitioner findings are listed but cost no points. The AI usage policy panel
+(`POLICY`, `VENDOR`) is unscored: blocking training crawlers or opting out of
+snippets is a choice, not a defect. Do not tell users to undo an opt-out.
 
 ## Drill down without recrawling
 
@@ -94,7 +110,7 @@ cannot check.
 ## Gating and exit codes
 
 - `0` success
-- `1` `--fail-on <high|medium|low>` tripped: new issues at or above that
+- `1` `--fail-on <high|medium|low>` tripped (`info` findings never count): new issues at or above that
   severity compared with the previous saved crawl of the same scope (audit) or
   the older report (diff), or any log finding at that level (logs). Reports are
   written first.

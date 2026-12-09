@@ -28,7 +28,8 @@ export function renderCodes(defs: IssueDefinition[], format: OutputFormat): stri
   if (format === "json") return JSON.stringify(defs, null, 2);
   if (defs.length === 0) return "No issue codes in the catalog.";
   const width = Math.max(...defs.map((d) => d.code.length));
-  return defs.map((d) => `${d.code.padEnd(width)}  ${d.severity.padEnd(6)}  ${d.pillar.padEnd(13)}  ${d.evidence.padEnd(12)}  ${d.title}`).join("\n");
+  const rows = defs.map((d) => `${d.code.padEnd(width)}  ${d.severity.padEnd(6)}  ${d.pillar.padEnd(13)}  ${d.evidence.padEnd(12)}  ${d.title}`);
+  return [...rows, "", `${defs.length} code${defs.length === 1 ? "" : "s"}`].join("\n");
 }
 
 export function runExplain(code: string, format: OutputFormat, lookup = getIssueDefinition): number {

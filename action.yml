@@ -41,7 +41,7 @@ inputs:
     required: false
     default: "false"
   agent-readiness:
-    description: "Score AI-agent readiness: llms.txt depth, AI-bot rules, well-known endpoints (true|false)."
+    description: "Deprecated: agent readiness (llms.txt depth, AI-bot rules, well-known endpoints) runs by default since v0.9. Accepted for compatibility."
     required: false
     default: "false"
   gsc:

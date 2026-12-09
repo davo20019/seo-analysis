@@ -11,13 +11,20 @@ the file or setting to change for the detected stack.
 
 ## Steps
 
-1. Audit (25 pages is a good default; add `--agent-readiness` for AI search work):
+1. Audit (25 pages is a good default; agent readiness and the AI policy
+   panel are on by default):
 
    ```bash
-   npx -y @davo20019/seo-audit https://example.com --max-pages 25 --agent-readiness --format agent
+   npx -y @davo20019/seo-audit https://example.com --max-pages 25 --format agent
    ```
 
-   If the site is a JavaScript app, add `--render auto`.
+   If the site is a JavaScript app, add `--render auto`. `--no-probes` skips
+   the default origin probes (at most 25 extra requests). `--experimental`
+   adds checks that may change between versions.
+
+   `--probe-ai-user-agents` sends a few requests identifying as AI crawlers to
+   check whether the CDN/WAF blocks them. Use it only when the user asks and
+   owns the site or is authorized to test it.
 
 2. Read the output top-down: `SCORE` and `GATE` lines, then `PLAN` /
    `ACTION` (already ranked), then `ROOT_CAUSE`. Fix in that order. A
@@ -50,6 +57,10 @@ the file or setting to change for the detected stack.
 - `practitioner` evidence findings are suggestions, not requirements; say so.
 - The audit only sees the crawled pages and public responses. Read the
   `CANT_SEE` and `COVERAGE_NOTE` lines before claiming site-wide results.
-- Exit code 1 means `--fail-on` tripped, 2 a usage error, 3 a runtime error.
+- `NEEDS_RENDER` lines mean a check did not fully run; don't report the site
+  as clean on those points without `--render`.
+- Opt-outs in the `POLICY` panel are choices, not defects. They cost no points.
+- Exit code 1 means `--fail-on` tripped (info findings never count), 2 a usage
+  error, 3 a runtime error.
 
 See AGENTS.md in the package for every format, flag and tag.
