@@ -11,14 +11,14 @@ describe("collectIssueInstances", () => {
     const all = collectIssueInstances(r);
     const pageCount = r.pages.reduce((n, p) => n + p.issues.length, 0);
     expect(all).toHaveLength(pageCount + r.infrastructure.issues.length + 1);
-    expect(all.filter((i) => i.source === "agentReadiness").map((i) => i.code)).toEqual(["AGENT_AI_SEARCH_BOTS_BLOCKED"]);
+    expect(all.filter((i) => i.source === "agentReadiness").map((i) => i.code)).toEqual(["AI_SEARCH_CRAWLERS_BLOCKED"]);
     expect(all.find((i) => i.code === "ROBOTS_NO_SITEMAP")).toMatchObject({ scope: "site", url: null });
   });
 
   it("does not double count an agent-readiness issue that is also an infrastructure issue", () => {
     const r = cannedReport();
     r.infrastructure.issues.push({ ...r.agentReadiness!.issues[0] });
-    expect(collectIssueInstances(r).filter((i) => i.code === "AGENT_AI_SEARCH_BOTS_BLOCKED")).toHaveLength(1);
+    expect(collectIssueInstances(r).filter((i) => i.code === "AI_SEARCH_CRAWLERS_BLOCKED")).toHaveLength(1);
   });
 });
 
@@ -123,7 +123,7 @@ describe("assessReport: plan, policy, protocols", () => {
 
   it("puts high-severity and gate-failing codes first, ranked deterministically", () => {
     const first = a.actionPlan.filter((x) => x.bucket === "fix-first").map((x) => x.code);
-    expect(first).toContain("AGENT_AI_SEARCH_BOTS_BLOCKED");
+    expect(first).toContain("AI_SEARCH_CRAWLERS_BLOCKED");
     expect(first).toContain("INTERNAL_LINK_BROKEN");
     expect(a.actionPlan.map((x) => x.rank)).toEqual(a.actionPlan.map((_, i) => i + 1));
     const buckets = a.actionPlan.map((x) => x.bucket);

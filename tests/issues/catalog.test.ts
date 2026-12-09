@@ -11,6 +11,8 @@ const NOT_ISSUE_CODES = new Set([
   "ERR_PARSE_ARGS_INVALID_OPTION_VALUE",
   "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL",
   "ERR_PARSE_ARGS_UNKNOWN_OPTION",
+  // `--format agent` block delimiter, not an issue code.
+  "END_SITE",
   "MODULE_NOT_FOUND",
   "WEB_DATA_STREAM",
 ]);

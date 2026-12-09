@@ -8,7 +8,10 @@ export const SITE_WIDE_RATIO = 0.8;
 /** Below this many HTML pages, "every page" is not evidence of a shared cause. */
 export const SITE_WIDE_MIN_PAGES = 3;
 
-/** Spec-listed codes that belong to a scorecard even without a catalog entry. */
+/**
+ * AEO extractability inputs (spec 4.2 B). The spec's SCHEMA_JSONLD_INVALID_JSON
+ * is emitted as JSONLD_PARSE_ERROR.
+ */
 export const AEO_EXTRACT_CODES = new Set([
   "CONTENT_DATE_MISSING",
   "SCHEMA_DATE_INCONSISTENT",
@@ -17,7 +20,7 @@ export const AEO_EXTRACT_CODES = new Set([
   "SITE_TRUST_PAGES_MISSING",
   "CONTENT_STRUCTURE_FLAT",
   "HTML_EXCEEDS_GOOGLEBOT_LIMIT",
-  "SCHEMA_JSONLD_INVALID_JSON",
+  "JSONLD_PARSE_ERROR",
 ]);
 
 function defaultPillar(code: string): IssuePillar {

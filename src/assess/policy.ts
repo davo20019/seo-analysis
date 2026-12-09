@@ -9,7 +9,7 @@ export const POLICY_NOTES = [
   "Google has said it intends to support a __usage_ai-training robots.txt group in early 2027; until then it is a stated intent, not a documented control.",
 ];
 
-const SNIPPET_CODES = new Set(["AI_SNIPPET_OPTOUT", "SNIPPET_RESTRICTED", "SNIPPET_LIMITED", "AI_DATA_NOSNIPPET_BROAD"]);
+const SNIPPET_CODES = new Set(["AI_SNIPPET_OPTOUT", "AI_DATA_NOSNIPPET_BROAD"]);
 
 function signal(b: AgentBotPolicy): string {
   const where = b.source === "specific" ? `${b.userAgent} group` : b.source === "wildcard" ? "* fallback" : "no matching group";

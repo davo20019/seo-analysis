@@ -395,6 +395,17 @@ export const V09_DEFINITIONS: IssueDefinition[] = [
     scope: "page",
   },
   {
+    code: "LIGHTHOUSE_CLS",
+    severity: "medium",
+    pillar: "performance",
+    title: "Layout shift in the Lighthouse lab run",
+    why: "Lighthouse measured a Cumulative Layout Shift above 0.1 (high above 0.25) and no CrUX field data was available. Shifting layout makes agents and people click the wrong element and counts against Core Web Vitals. Lab data is a single load, so confirm with field data when you can.",
+    fix: "Reserve space for images, embeds and ads (width/height or aspect-ratio), avoid inserting content above existing content, and stabilize web font loading.",
+    evidence: "official",
+    sources: [SRC.coreWebVitals, "https://web.dev/articles/cls", "https://web.dev/articles/optimize-cls"],
+    scope: "site",
+  },
+  {
     code: "LOG_AI_BOT_BLOCKED",
     severity: "high",
     pillar: "agentic",

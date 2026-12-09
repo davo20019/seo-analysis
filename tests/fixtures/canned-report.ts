@@ -5,7 +5,7 @@
 //  - META_DESCRIPTION_MISSING on 38 of 40 /blog/* pages (template)
 //  - TITLE_TOO_LONG on 30 blog pages that share the " | Example Corp Global Solutions" suffix
 //  - INTERNAL_LINK_BROKEN to the same target from 5 pages (same value)
-//  - AGENT_AI_SEARCH_BOTS_BLOCKED (high, site) + a noindex page
+//  - AI_SEARCH_CRAWLERS_BLOCKED (high, site) + a noindex page
 
 import type { IssueDefinition } from "../../src/issues/catalog.js";
 import type { Issue, PageReport, SiteReport } from "../../src/types.js";
@@ -197,7 +197,7 @@ export function cannedReport(): SiteReport {
       },
       issues: [
         {
-          code: "AGENT_AI_SEARCH_BOTS_BLOCKED",
+          code: "AI_SEARCH_CRAWLERS_BLOCKED",
           severity: "high",
           message: "robots.txt blocks AI search crawlers: OAI-SearchBot.",
           recommendation: "Allow OAI-SearchBot if you want to appear in ChatGPT search.",
@@ -263,9 +263,9 @@ export const TEST_DEFINITIONS: IssueDefinition[] = [
     scope: "page",
   },
   {
-    code: "AGENT_AI_SEARCH_BOTS_BLOCKED",
+    code: "AI_SEARCH_CRAWLERS_BLOCKED",
     severity: "high",
-    pillar: "aeo",
+    pillar: "agentic",
     title: "AI search crawlers blocked",
     why: "Blocked search crawlers cannot index pages for AI answer products.",
     fix: "Allow the search-purpose AI crawlers in robots.txt.",

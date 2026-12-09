@@ -25,7 +25,6 @@ const SEO_PILLARS = new Set(["seo", "performance", "security"]);
 const AGENT_USABILITY_CODES = new Map<string, number>([
   ["CONTENT_JS_DEPENDENT", 1],
   ["AGENT_EDGE_BLOCKS_AI_UA", 0.5],
-  ["SPAM_BACK_BUTTON_HIJACK", 1],
   ["CRUX_CLS_POOR", 1],
   ["CRUX_CLS_NEEDS_IMPROVEMENT", 1],
 ]);
@@ -33,8 +32,8 @@ const AGENT_USABILITY_CODES = new Map<string, number>([
 /** Codes that decide the AEO gates; they don't also count toward extractability. */
 export const GATE_CODES = {
   indexable: (c: string) => /^ROBOTS_.*NOINDEX$/.test(c) || c === "HEADER_X_ROBOTS_NOINDEX" || c === "ROBOTS_BLOCKS_ALL",
-  aiSearch: (c: string) => c === "AI_SEARCH_CRAWLERS_BLOCKED" || c === "AGENT_AI_SEARCH_BOTS_BLOCKED",
-  snippets: (c: string) => c === "AI_SNIPPET_OPTOUT" || c === "SNIPPET_RESTRICTED",
+  aiSearch: (c: string) => c === "AI_SEARCH_CRAWLERS_BLOCKED",
+  snippets: (c: string) => c === "AI_SNIPPET_OPTOUT",
   js: (c: string) => c === "CONTENT_JS_DEPENDENT",
   logs: (c: string) => c === "LOG_AI_BOT_BLOCKED",
   robots: (c: string) => c === "ROBOTS_TXT_SERVER_ERROR" || c === "ROBOTS_UNREACHABLE",
