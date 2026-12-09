@@ -19,6 +19,26 @@ export function normalizeDuplicateValue(value: string): string {
   return value.replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+/**
+ * True when the page declares a canonical that is a different URL. Such a page
+ * hands its signals to the canonical, so it is not a duplicate or an orphan of
+ * its own.
+ */
+export function canonicalPointsElsewhere(page: PageReport): boolean {
+  const canonical = page.checks.canonical;
+  if (canonical === null || canonical === page.finalUrl) return false;
+  try {
+    return new URL(canonical, page.finalUrl).toString() !== page.finalUrl;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Groups pages by a normalized value (title, description). Only indexable,
+ * self-canonical pages count: a noindex page or a parameter variant that
+ * canonicalizes to its parent is meant to repeat the parent's title.
+ */
 export function buildDuplicateGroups(
   pages: PageReport[],
   pickValue: (page: PageReport) => string | null
@@ -26,6 +46,10 @@ export function buildDuplicateGroups(
   const groups = new Map<string, { urls: string[]; value: string }>();
 
   for (const page of pages) {
+    if (!isIndexableHtmlPage(page) || canonicalPointsElsewhere(page)) {
+      continue;
+    }
+
     const value = pickValue(page);
 
     if (!value) {
@@ -317,7 +341,12 @@ export function applySitemapAndLinkArchitectureIssues(
       );
     }
 
-    if (linkGraphCoverageLimited || isStartPage || !isIndexableHtmlPage(page)) {
+    if (
+      linkGraphCoverageLimited ||
+      isStartPage ||
+      !isIndexableHtmlPage(page) ||
+      canonicalPointsElsewhere(page)
+    ) {
       continue;
     }
 

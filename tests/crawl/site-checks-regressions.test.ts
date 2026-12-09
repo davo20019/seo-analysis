@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+
+import { analyzeSite } from "../../src/analyzer.js";
+import { FAST, html, withSite } from "../helpers/site-server.js";
+
+function codes(page: { issues: { code: string }[] } | undefined): string[] {
+  return page?.issues.map((issue) => issue.code) ?? [];
+}
+
+const LONG_TITLE = "<title>Oak floor lamp with linen shade | Lumen</title>";
+
+describe("canonicalized and noindex pages", () => {
+  it("do not count as duplicate titles or orphans", async () => {
+    await withSite({
+      "/": { body: html('<a href="/lamp/">Oak lamp</a> <a href="/hidden/">Hidden</a>') },
+      "/lamp/": { body: html('<a href="/">Home page</a>', LONG_TITLE) },
+      "/lamp/?color=natural": {
+        body: html('<a href="/">Home page</a>', `${LONG_TITLE}<link rel="canonical" href="{origin}/lamp/">`),
+      },
+      "/hidden/": {
+        body: html('<a href="/">Home page</a>', `${LONG_TITLE}<meta name="robots" content="noindex">`),
+      },
+      "/sitemap.xml": {
+        headers: { "content-type": "application/xml" },
+        body: '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{origin}/lamp/?color=natural</loc></url></urlset>',
+      },
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, fullSitemap: true, concurrency: 1 });
+      const lamp = report.pages.find((page) => page.finalUrl === `${origin}/lamp/`);
+      const variant = report.pages.find((page) => page.finalUrl === `${origin}/lamp/?color=natural`);
+      expect(lamp).toBeDefined();
+      expect(variant).toBeDefined();
+      expect(codes(lamp)).not.toContain("TITLE_DUPLICATE_SITEWIDE");
+      expect(codes(variant)).not.toContain("TITLE_DUPLICATE_SITEWIDE");
+      expect(codes(variant)).not.toContain("ORPHAN_CANDIDATE");
+      expect(codes(variant)).toContain("SITEMAP_CANONICAL_MISMATCH");
+    });
+  });
+
+  it("still reports duplicate titles across indexable self-canonical pages", async () => {
+    await withSite({
+      "/": { body: html('<a href="/a/">A page</a> <a href="/b/">B page</a>') },
+      "/a/": { body: html('<a href="/">Home page</a>', LONG_TITLE) },
+      "/b/": { body: html('<a href="/">Home page</a>', LONG_TITLE) },
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 5, concurrency: 1, seedSitemap: false });
+      for (const path of ["/a/", "/b/"]) {
+        const page = report.pages.find((p) => p.finalUrl === `${origin}${path}`);
+        expect(codes(page)).toContain("TITLE_DUPLICATE_SITEWIDE");
+      }
+    });
+  });
+});
