@@ -4,11 +4,18 @@ import { join } from "node:path";
 import { mkdir, readdir, readFile, writeFile, stat } from "node:fs/promises";
 import type { SiteReport } from "./types.js";
 
-export function resolveCrawlsDir(): string {
+/**
+ * The one place that decides where crawls are saved. SEO_AUDIT_CRAWLS_DIR
+ * overrides it (tests, CI). Everything else must call this.
+ */
+export function crawlsDir(): string {
   const override = process.env.SEO_AUDIT_CRAWLS_DIR;
   if (override && override.trim().length > 0) return override;
   return join(homedir(), ".config", "seo-audit", "crawls");
 }
+
+/** @deprecated Use crawlsDir(). */
+export const resolveCrawlsDir = crawlsDir;
 
 export function hostKeyFromUrl(url: string): string {
   const parsed = new URL(url);
@@ -120,7 +127,7 @@ export async function persistCrawl(
   opts: PersistOptions = {},
 ): Promise<PersistResult> {
   const host = hostKeyFromUrl(report.startUrl);
-  const hostDir = join(resolveCrawlsDir(), host);
+  const hostDir = join(crawlsDir(), host);
   const scope = buildCrawlScope(report.startUrl, opts.scope);
   const scopeKey = crawlScopeKey(scope);
 
@@ -227,7 +234,7 @@ async function listCrawlsInDir(hostDir: string, host: string): Promise<CrawlEntr
 }
 
 export async function listCrawls(host: string): Promise<CrawlEntry[]> {
-  const hostDir = join(resolveCrawlsDir(), host);
+  const hostDir = join(crawlsDir(), host);
   return listCrawlsInDir(hostDir, host);
 }
 
@@ -309,4 +316,16 @@ export interface CrawlEntry {
   host: string;
   size: number;
   mtime: Date;
+}
+
+/**
+ * Newest persisted crawl for this start URL (any scope). Falls back to the
+ * newest crawl of the host when none recorded this start URL. Null when the
+ * host has no crawls.
+ */
+export async function latestCrawlForUrl(url: string): Promise<CrawlEntry | null> {
+  const all = await listCrawls(hostKeyFromUrl(url));
+  const urlHash = shortHash(normalizeStartUrl(url));
+  const same = all.find((e) => e.scopeKey !== null && urlHashOf(e.scopeKey) === urlHash);
+  return same ?? all[0] ?? null;
 }
