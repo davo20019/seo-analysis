@@ -1,6 +1,6 @@
 import { buildKeywordSummary, extractTermFrequencies } from "./keywords.js";
 import { runLighthouseAudits } from "./lighthouse.js";
-import type { RobotsRules } from "./checks/robots-checks.js";
+import { checkUrlAgainstRobots } from "./checks/robots-checks.js";
 import {
   buildAgentReadinessReport,
   probeLinkHeader,
@@ -423,7 +423,14 @@ export async function analyzeSite(
     }
   }
 
-  const robotsRules: RobotsRules = infrastructureResult.report.robotsTxt.rules ?? {};
+  const robotsRules = infrastructureResult.robotsGroups;
+
+  // The start page is fetched before robots.txt resolves; check it now.
+  if (startPage.status >= 200 && startPage.status < 400) {
+    for (const issue of checkUrlAgainstRobots(startPage.finalUrl, fetchOptions.userAgent, robotsRules)) {
+      pushIssue(startPage.issues, issue);
+    }
+  }
 
   if (sampleSitemap) {
     const remainingPageBudget = Math.max(0, maxPages - pages.length);

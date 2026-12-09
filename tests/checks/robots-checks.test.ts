@@ -50,8 +50,12 @@ describe("isUrlAllowed", () => {
     expect(isUrlAllowed("https://site.com/secret/page", "googlebot", rules)).toBe(false);
   });
 
-  it("falls back to * rules when UA-specific rules are silent", () => {
-    expect(isUrlAllowed("https://site.com/admin/secret", "googlebot", rules)).toBe(false);
+  it("ignores * rules when a UA-specific group exists (RFC 9309)", () => {
+    expect(isUrlAllowed("https://site.com/admin/secret", "googlebot", rules)).toBe(true);
+  });
+
+  it("falls back to * rules when no UA-specific group exists", () => {
+    expect(isUrlAllowed("https://site.com/admin/secret", "bingbot", rules)).toBe(false);
   });
 
   it("longest-match allow beats shorter disallow", () => {

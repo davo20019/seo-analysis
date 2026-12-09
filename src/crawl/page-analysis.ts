@@ -13,7 +13,7 @@ import {
   checkVaryAcceptEncoding,
   checkXRobotsTag,
 } from "../checks/header-checks.js";
-import { checkUrlAgainstRobots, type RobotsRules } from "../checks/robots-checks.js";
+import { checkUrlAgainstRobots, type RobotsGroup, type RobotsRules } from "../checks/robots-checks.js";
 import { checkJsonLdValidation } from "../checks/schema-checks.js";
 import { runExtractions } from "../extract.js";
 import type { ExtractionRule, HreflangAlternate, Issue, PageReport } from "../types.js";
@@ -138,7 +138,7 @@ export function analyzeHtml(
   response: FetchResult,
   html: string,
   allowedHosts: Set<string>,
-  robotsRules: RobotsRules,
+  robotsRules: RobotsRules | RobotsGroup[],
   userAgent: string,
   extractionRules: Record<string, ExtractionRule> = {},
   extractionFailedRules: Set<string> = new Set()
@@ -707,7 +707,7 @@ export async function analyzePage(
   url: string,
   allowedHosts: Set<string>,
   options: FetchOptions,
-  robotsRules: RobotsRules = {},
+  robotsRules: RobotsRules | RobotsGroup[] = [],
   renderBrowser: import("playwright").Browser | null = null,
   extractionRules: Record<string, ExtractionRule> = {},
   extractionFailedRules: Set<string> = new Set()

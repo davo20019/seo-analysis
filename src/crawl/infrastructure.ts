@@ -1,6 +1,9 @@
 import type { InfrastructureReport, Issue } from "../types.js";
 import {
-  parseRobotsRules,
+  groupsToRules,
+  isAllowed,
+  parseRobotsTxt,
+  type RobotsGroup,
   type RobotsRules,
 } from "../checks/robots-checks.js";
 import {
@@ -26,6 +29,7 @@ export interface InspectInfrastructureResult {
   crawlSeeds: string[];
   report: InfrastructureReport;
   robotsText: string | null;
+  robotsGroups: RobotsGroup[];
   llmsText: string | null;
 }
 
@@ -34,50 +38,22 @@ export interface CollectSitemapSeedsResult {
   urls: string[];
 }
 
-export function parseRobotsTxt(text: string): { blocksAllCrawlers: boolean; sitemaps: string[]; rules: RobotsRules } {
-  const lines = text.split(/\r?\n/);
-  const sitemaps: string[] = [];
-  let currentAppliesToAll = false;
-  let blocksAllCrawlers = false;
+export interface RobotsSummary {
+  blocksAllCrawlers: boolean;
+  sitemaps: string[];
+  rules: RobotsRules;
+  groups: RobotsGroup[];
+}
 
-  for (const rawLine of lines) {
-    const line = rawLine.replace(/#.*$/, "").trim();
-
-    if (!line) {
-      currentAppliesToAll = false;
-      continue;
-    }
-
-    const separatorIndex = line.indexOf(":");
-
-    if (separatorIndex === -1) {
-      continue;
-    }
-
-    const key = line.slice(0, separatorIndex).trim().toLowerCase();
-    const value = line.slice(separatorIndex + 1).trim();
-
-    if (key === "user-agent") {
-      currentAppliesToAll = value === "*";
-      continue;
-    }
-
-    if (key === "sitemap" && value) {
-      sitemaps.push(value);
-      continue;
-    }
-
-    if (currentAppliesToAll && key === "disallow" && value === "/") {
-      blocksAllCrawlers = true;
-    }
-  }
-
-  const rules = parseRobotsRules(text);
+export function summarizeRobotsTxt(text: string): RobotsSummary {
+  const parsed = parseRobotsTxt(text);
+  const hasWildcardGroup = parsed.groups.some((group) => group.userAgents.includes("*"));
 
   return {
-    blocksAllCrawlers,
-    sitemaps: [...new Set(sitemaps)],
-    rules,
+    blocksAllCrawlers: hasWildcardGroup && !isAllowed(parsed.groups, "*", "/"),
+    sitemaps: parsed.sitemaps,
+    rules: groupsToRules(parsed.groups),
+    groups: parsed.groups,
   };
 }
 
@@ -435,6 +411,7 @@ export async function inspectInfrastructure(
   };
 
   let robotsText: string | null = null;
+  let robotsGroups: RobotsGroup[] = [];
   let llmsText: string | null = null;
 
   const [robotsResult, sitemapResult, llmsTxtResult] = await Promise.allSettled([
@@ -449,7 +426,8 @@ export async function inspectInfrastructure(
     if (robotsResult.value.status >= 200 && robotsResult.value.status < 300) {
       robotsTxt.present = true;
       robotsText = robotsResult.value.text;
-      const parsed = parseRobotsTxt(robotsResult.value.text);
+      const parsed = summarizeRobotsTxt(robotsResult.value.text);
+      robotsGroups = parsed.groups;
       robotsTxt.sitemaps = parsed.sitemaps;
       robotsTxt.blocksAllCrawlers = parsed.blocksAllCrawlers;
       robotsTxt.rules = parsed.rules;
@@ -618,6 +596,7 @@ export async function inspectInfrastructure(
       issues
     },
     robotsText,
+    robotsGroups,
     llmsText
   };
 }
