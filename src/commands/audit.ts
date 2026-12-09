@@ -178,6 +178,7 @@ function analyzeOptionsFor(
     seedSitemap: options.seedSitemap,
     timeoutMs: options.timeoutMs,
     ...(options.userAgent ? { userAgent: options.userAgent } : {}),
+    device: options.device,
     ...(onProgress ? { onProgress } : {}),
     ...(options.hardMaxPages !== null ? { hardMaxPages: options.hardMaxPages } : {}),
     ...(options.maxBodyBytes !== null ? { maxBodyBytes: options.maxBodyBytes } : {}),

@@ -15,9 +15,14 @@ npx -y @davo20019/seo-audit https://example.com --format agent
 
 - `--max-pages <n>` (default 10). Use 25-100 for a real audit.
 - `--sample-sitemap` picks representative sitemap URLs up to `--max-pages`.
-- `--render auto` re-crawls with headless Chromium only if pages look
-  client-rendered (needs Playwright; otherwise it keeps the static crawl and
-  says so on stderr). `--render` always renders.
+- Rendering is on "auto" by default: the crawl re-runs with headless Chromium
+  only if pages look client-rendered (needs Playwright; otherwise it keeps the
+  static crawl and says so on stderr). `--render` always renders,
+  `--no-render` never does.
+- The crawl identifies as a phone by default, because Google indexes the
+  mobile version (`--device desktop` to crawl as a desktop browser).
+  robots.txt is judged for Googlebot. A few pages are also fetched as the
+  other device and compared (`MOBILE_DESKTOP_MISMATCH`, the `DEVICE` line).
 - Agent readiness (AI-bot policy per vendor, llms.txt depth, well-known agent
   endpoints) runs by default within a budget of 25 extra requests per origin.
   `--agent-readiness` is accepted and has no effect.

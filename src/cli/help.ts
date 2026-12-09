@@ -59,8 +59,10 @@ Audit options:
   --ga4-service-account-key-file <path>  Path to service-account JSON for GA4 (see "Google credentials" below)
   --render                   Render pages with headless Chromium (Playwright) instead of raw fetch — needed for SPAs and JS-challenge sites
                              (requires: npm i playwright && npx playwright install chromium)
-  --render auto              Crawl without rendering, then re-crawl with rendering only if pages
-                             look client-rendered (thin text plus SPA markers). Notes go to stderr.
+  --render auto              The default: crawl without rendering, then re-crawl with rendering only
+                             if pages look client-rendered (thin text plus SPA markers) and Playwright
+                             is installed. Notes go to stderr.
+  --no-render                Never render, even if pages look client-rendered.
   --render-timeout-ms <n>    Timeout per page render in milliseconds (100-600000). Default: 30000
   --keyword <term>           Search for this keyword in crawled pages (repeatable)
   --keyword-file <path>      Read keywords from a file, one per line
@@ -86,7 +88,11 @@ Audit options:
                              Env: SEO_AUDIT_NO_PERSIST=1 sets the same.
   --no-content-dedup         Skip the near-duplicate content detection (MinHash).
   --no-link-graph            Skip the internal link-equity (PageRank) computation.
-  --user-agent <string>      Override the HTTP User-Agent sent by the crawler
+  --device <mobile|desktop>  Crawl as a phone (default, like Google's mobile-first indexing) or a
+                             desktop browser. A few pages are also fetched as the other device and
+                             compared (MOBILE_DESKTOP_MISMATCH); --no-probes skips that.
+  --user-agent <string>      Override the HTTP User-Agent sent by the crawler (robots.txt is still
+                             evaluated for Googlebot unless the user agent names a crawler)
 
 Output options (audit and diff):
   --format <fmt>             Output format for stdout / --output. Default: text

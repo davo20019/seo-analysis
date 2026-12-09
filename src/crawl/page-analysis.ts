@@ -59,6 +59,7 @@ import { countWords, extractVisibleText, mainContentText } from "./text.js";
 import { emptyFacts, setPageFacts, type EntityFacts, type PageFacts, type TrustPageKind } from "./page-facts.js";
 import {
   DEFAULT_USER_AGENT,
+  robotsEvaluationAgent,
   HREFLANG_PATTERN,
   createEmptyChecks,
   getPrimaryLangTag,
@@ -921,7 +922,7 @@ export function analyzeHtml(
   for (const issue of checkLinkCanonicalHeader(response.headers, canonical, finalUrl)) pushIssue(issues, issue);
   for (const issue of checkContentEncoding(response.headers, response.contentType)) pushIssue(issues, issue);
   for (const issue of checkVaryAcceptEncoding(response.headers)) pushIssue(issues, issue);
-  for (const issue of checkUrlAgainstRobots(response.finalUrl, userAgent, robotsRules)) pushIssue(issues, issue);
+  for (const issue of checkUrlAgainstRobots(response.finalUrl, robotsEvaluationAgent(userAgent), robotsRules)) pushIssue(issues, issue);
   for (const issue of checkJsonLdValidation(ldScripts, { parsed: parsedJsonLd })) pushIssue(issues, issue);
 
   if (extracted) {
@@ -1024,7 +1025,13 @@ export async function analyzePage(
     let response: FetchResult;
     if (renderBrowser) {
       const { renderPageWithRetry } = await import("../render.js");
-      const context = await renderBrowser.newContext();
+      const renderUa = options.userAgent ?? DEFAULT_USER_AGENT;
+      // Emulate a phone when crawling as one, so responsive layouts render their mobile version.
+      const context = await renderBrowser.newContext(
+        /\bMobile\b/.test(renderUa)
+          ? { userAgent: renderUa, viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2.625 }
+          : { userAgent: renderUa, viewport: { width: 1350, height: 940 } },
+      );
       try {
         response = await renderPageWithRetry(
           url,

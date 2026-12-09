@@ -187,7 +187,8 @@ describe("worker pool", () => {
       res.end("nope");
     }, async (origin) => {
       const started = Date.now();
-      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 12, concurrency: 3, seedSitemap: false });
+      // probes off: this measures the crawl pool, not the mobile/desktop comparison afterwards.
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 12, concurrency: 3, seedSitemap: false, probes: false });
       const elapsed = Date.now() - started;
       expect(report.pages).toHaveLength(12);
       // Batch mode: ~800ms for batch 1, then 3 more batches of q pages (~100ms each) -> >1100ms.

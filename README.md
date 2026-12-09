@@ -85,7 +85,7 @@ cannot see.
 
 ## What It Checks
 
-The catalog has 246 issue codes (`seo-audit codes` lists them; `seo-audit
+The catalog has 247 issue codes (`seo-audit codes` lists them; `seo-audit
 explain <CODE>` prints why it matters, the fix, stack-specific fixes and
 sources). Each code belongs to one pillar and carries an evidence level.
 
@@ -566,9 +566,10 @@ scorecards, action plan, root causes, policy panel and protocol inventory.
 
 ### New crawl flags in v0.9
 
-- `--render auto`: crawl without rendering, then re-crawl with rendering only
-  if pages look client-rendered (thin text plus SPA markers such as an empty
-  root `div`). Notes go to stderr.
+- `--render auto` (the default since v0.9.1): crawl without rendering, then
+  re-crawl with rendering only if pages look client-rendered (thin text plus
+  SPA markers such as an empty root `div`). Notes go to stderr. `--no-render`
+  turns it off.
 - `--include-body-text`: keep each page's extracted text in the JSON (large).
   Also works with `--from-directory`.
 - `--hard-max-pages <n>`: absolute page cap, even with `--full-sitemap`.
@@ -844,7 +845,23 @@ ever want to reset.
 - **Changed:** `--lighthouse` runs on the start page plus one page per URL
   template, biggest templates first, and defaults to 3 pages (was the first
   crawled page only).
-- **Changed:** an issue catalog of 246 codes (32 new `LH_*` codes).
+- **Changed:** an issue catalog of 247 codes (32 new `LH_*` codes and
+  `MOBILE_DESKTOP_MISMATCH`).
+- **Changed:** the crawl identifies as a phone (Chrome on Android) instead of
+  desktop Firefox, because Google indexes the mobile version of pages.
+  `--device desktop` crawls as a desktop browser; when rendering, the browser
+  emulates the device's viewport.
+- **Added:** `MOBILE_DESKTOP_MISMATCH`: the start page and the two biggest
+  templates are also fetched as the other device and compared (status,
+  noindex, canonical, title, description, h1, structured data types, text,
+  internal links, hreflang). Six extra requests; `--no-probes` skips it.
+- **Changed:** robots.txt is judged for Googlebot (its own group if the file
+  has one) instead of the crawler's browser user agent, unless `--user-agent`
+  names a crawler.
+- **Changed:** rendering is on "auto" by default: pages that look
+  client-rendered are re-crawled with headless Chromium when Playwright is
+  installed. `--no-render` turns it off. MCP `audit_site` does the same and
+  takes `device`.
 - **Added:** a `LIGHTHOUSE` block in `--format agent` and a Lighthouse section
   in `--format markdown` with per-page scores, metrics, the LCP element and
   the failing audit ids.

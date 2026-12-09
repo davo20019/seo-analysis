@@ -44,6 +44,12 @@ function header(report: SiteReport, a: Assessment, ctx: OutputContext): string[]
       ` sitemap_urls=${c.sitemapUrls ?? "none"} rendered=${yesNo(c.rendered)}`,
   );
   for (const n of c.notes) out.push(`COVERAGE_NOTE ${oneLine(n)}`);
+  const parity = report.deviceParity;
+  out.push(
+    parity
+      ? `DEVICE crawled_as=${parity.crawledAs} robots_evaluated_for=Googlebot parity_pages=${parity.pages.length} mismatches=${parity.pages.filter((p) => p.severity).length} (Google indexes the mobile version; MOBILE_DESKTOP_MISMATCH lists differences)`
+      : "DEVICE parity=not-checked robots_evaluated_for=Googlebot (--no-probes)",
+  );
   const edge = a.scorecards.agent.edgeProbe;
   out.push(
     edge.status === "not-checked"

@@ -80,6 +80,8 @@ function formatProgressStage(stage: AnalyzeProgressStage | undefined): string {
       return "running Lighthouse";
     case "agent-readiness":
       return "checking agent readiness";
+    case "device-parity":
+      return "comparing mobile and desktop";
     case "gsc":
       return "enriching from GSC";
     case "ga4":

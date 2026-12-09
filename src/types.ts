@@ -419,6 +419,8 @@ export interface SiteReport {
   contentDedup?: ContentDedupReport;
   linkGraph?: LinkGraphReport;
   extractionSummary?: ExtractionSummary;
+  /** Mobile/desktop comparison of a few representative pages (absent with --no-probes). */
+  deviceParity?: import("./crawl/device-parity.js").DeviceParityReport;
   /** Detected site platform/stack, used for stack-specific fix text. Null when undetected. */
   platform?: DetectedPlatform | null;
   /** AI usage preferences and crawler access, for the policy panel. Opt-outs are choices, not defects. */
@@ -673,6 +675,7 @@ export type AnalyzeProgressPhase =
 
 export type AnalyzeProgressStage =
   | "lighthouse"
+  | "device-parity"
   | "agent-readiness"
   | "gsc"
   | "ga4";
@@ -693,6 +696,8 @@ export interface AnalyzeOptions {
   maxPages?: number;
   timeoutMs?: number;
   userAgent?: string;
+  /** Which device to crawl as when no userAgent is given (default mobile, like Google's mobile-first indexing). */
+  device?: "mobile" | "desktop";
   concurrency?: number;
   retries?: number;
   seedSitemap?: boolean;

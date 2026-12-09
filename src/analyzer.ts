@@ -1,6 +1,7 @@
 import { buildKeywordSummary, extractTermFrequencies } from "./keywords.js";
 import { runLighthouseAudits } from "./lighthouse.js";
 import { applyLighthouseIssues } from "./lighthouse-findings.js";
+import { applyDeviceParityIssues, checkDeviceParity } from "./crawl/device-parity.js";
 import { checkUrlAgainstRobots, isAllowed, type RobotsGroup } from "./checks/robots-checks.js";
 import {
   buildAgentReadinessReport,
@@ -46,6 +47,8 @@ import {
   DEFAULT_RETRIES,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_USER_AGENT,
+  robotsEvaluationAgent,
+  userAgentForDevice,
   MAX_QUEUE_FACTOR,
   compilePatterns,
   makeIssue,
@@ -356,7 +359,7 @@ export async function analyzeSite(
     timeoutMs: rawOptions.render
       ? rawOptions.renderTimeoutMs ?? rawOptions.timeoutMs ?? DEFAULT_TIMEOUT_MS
       : rawOptions.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    userAgent: rawOptions.userAgent ?? DEFAULT_USER_AGENT,
+    userAgent: rawOptions.userAgent ?? userAgentForDevice(rawOptions.device ?? "mobile"),
     ...(rawOptions.maxBodyBytes !== undefined ? { maxBodyBytes: rawOptions.maxBodyBytes } : {})
   };
 
@@ -550,7 +553,7 @@ export async function analyzeSite(
 
   // The start page is fetched before robots.txt resolves; check it now.
   if (startPage.status >= 200 && startPage.status < 400) {
-    for (const issue of checkUrlAgainstRobots(startPage.finalUrl, fetchOptions.userAgent, robotsRules)) {
+    for (const issue of checkUrlAgainstRobots(startPage.finalUrl, robotsEvaluationAgent(rawOptions.userAgent), robotsRules)) {
       pushIssue(startPage.issues, issue);
     }
   }
@@ -796,6 +799,27 @@ export async function analyzeSite(
     emitProgress({ phase: "analysis-complete", stage: "lighthouse" });
   }
 
+  // Mobile/desktop parity on the start page and the two biggest templates.
+  let deviceParity: import("./crawl/device-parity.js").DeviceParityReport | undefined;
+  if (runProbes) {
+    emitProgress({ phase: "analysis-start", stage: "device-parity" });
+    const parityUrls = pickLighthouseUrls(pages, 3);
+    const results = await checkDeviceParity(parityUrls, async (url, userAgent) => {
+      try {
+        const r = await fetchTextWithRetry(url, { ...fetchOptions, userAgent });
+        return { status: r.status, finalUrl: r.finalUrl, text: r.text, headers: r.headers };
+      } catch {
+        return null;
+      }
+    });
+    applyDeviceParityIssues(pages, results);
+    deviceParity = {
+      crawledAs: rawOptions.userAgent ? "custom" : rawOptions.device ?? "mobile",
+      pages: results,
+    };
+    emitProgress({ phase: "analysis-complete", stage: "device-parity" });
+  }
+
   const keywordSummary = keywords.length > 0 ? buildKeywordSummary(keywords, pages) : undefined;
   const topTerms = extractTermsEnabled ? extractTermFrequencies(pages, topTermsCount) : undefined;
 
@@ -934,6 +958,7 @@ export async function analyzeSite(
     aiPolicy: siteFindings.aiPolicy,
     offsiteRedirects,
     lighthouse,
+    ...(deviceParity ? { deviceParity } : {}),
     keywordSummary,
     topTerms,
     ...(agentReadiness ? { agentReadiness } : {}),

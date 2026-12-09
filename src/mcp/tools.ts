@@ -10,6 +10,7 @@ import { renderDefinition } from "../commands/catalog.js";
 import { renderIssues, selectIssues } from "../commands/issues.js";
 import { renderLogsOutput } from "../commands/logs.js";
 import { decideRenderAuto, defaultHtmlFetcher, findSpaMarkerUrls } from "../commands/render-auto.js";
+import { loadChromium } from "../playwright-loader.js";
 import { renderSavedReport } from "../commands/report.js";
 import { loadSavedReports, parseSavedReports, savedResults } from "../commands/saved.js";
 import { diffSiteReports, renderDiffJson, renderDiffText } from "../diff.js";
@@ -97,8 +98,14 @@ const auditSite: ToolDef = {
       maxPages: { type: "integer", minimum: 1, maximum: 10000, default: 25, description: "Pages to crawl." },
       format: { type: "string", enum: ["agent", "json", "markdown", "text", "ndjson"], default: "agent" },
       render: {
-        description: "true renders every page with headless Chromium (needs Playwright); \"auto\" renders only if pages look client-rendered.",
+        description: "\"auto\" (default) re-crawls with headless Chromium only if pages look client-rendered and Playwright is installed; true renders every page; false never renders.",
         oneOf: [{ type: "boolean" }, { type: "string", enum: ["auto"] }],
+      },
+      device: {
+        type: "string",
+        enum: ["mobile", "desktop"],
+        default: "mobile",
+        description: "Crawl as a phone (default; Google indexes the mobile version) or a desktop browser. A few pages are also compared across both (MOBILE_DESKTOP_MISMATCH).",
       },
       lighthouse: {
         type: "boolean",
@@ -126,13 +133,14 @@ const auditSite: ToolDef = {
     const url = httpUrl(args.url, "url");
     const maxPages = typeof args.maxPages === "number" && Number.isInteger(args.maxPages) ? Math.min(10000, Math.max(1, args.maxPages)) : 25;
     const fmt = format(args.format, OUTPUT_FORMATS, "agent");
-    const renderMode = args.render === true ? "on" : args.render === "auto" ? "auto" : "off";
+    const renderMode = args.render === true ? "on" : args.render === false ? "off" : "auto";
     const includePathPatterns = strList(args.includePaths);
     const excludePathPatterns = strList(args.excludePaths);
     for (const p of [...includePathPatterns, ...excludePathPatterns]) new RegExp(p);
     const options = (render: boolean): AnalyzeOptions => ({
       maxPages,
       render,
+      device: args.device === "desktop" ? "desktop" : "mobile",
       agentReadiness: args.agentReadiness !== false,
       probes: args.probes !== false,
       probeAiUserAgents: args.probes !== false && args.probeAiUserAgents === true,
@@ -153,8 +161,17 @@ const auditSite: ToolDef = {
     if (renderMode === "auto") {
       spaMarkerUrls = await findSpaMarkerUrls(report, defaultHtmlFetcher(null, 10_000));
       if (decideRenderAuto(report, spaMarkerUrls).rerender) {
-        report = await ctx.analyzeSite(url, options(true));
-        rendered = true;
+        let chromiumReady = true;
+        try {
+          await loadChromium();
+        } catch (err) {
+          chromiumReady = false;
+          process.stderr.write(`mcp: pages look client-rendered, but rendering is unavailable (${(err as Error).message}); keeping the static crawl.\n`);
+        }
+        if (chromiumReady) {
+          report = await ctx.analyzeSite(url, options(true));
+          rendered = true;
+        }
       }
     }
     if (args.persist !== false) {

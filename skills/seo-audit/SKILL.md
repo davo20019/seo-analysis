@@ -18,7 +18,9 @@ the file or setting to change for the detected stack.
    npx -y @davo20019/seo-audit https://example.com --max-pages 25 --format agent
    ```
 
-   If the site is a JavaScript app, add `--render auto`. `--no-probes` skips
+   JavaScript apps are re-crawled with rendering automatically when Playwright
+   is installed (`--no-render` turns that off). The crawl identifies as a
+   phone, like Google. `--no-probes` skips
    the default origin probes (at most 25 extra requests). `--experimental`
    adds checks that may change between versions.
 

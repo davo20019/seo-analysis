@@ -59,8 +59,10 @@ export interface AuditOptions {
   fromDirectory: string | null;
   /** True when pages are rendered from the start (--render). */
   render: boolean;
-  /** off | on (--render) | auto (--render auto: static crawl, then render if pages look client-rendered). */
+  /** off (--no-render) | on (--render) | auto (default: static crawl, then render if pages look client-rendered). */
   renderMode: RenderMode;
+  /** --device: crawl as a phone (default, like Google's mobile-first indexing) or a desktop browser. */
+  device: "mobile" | "desktop";
   renderTimeoutMs: number | null;
   includeBodyText: boolean;
   hardMaxPages: number | null;
@@ -191,6 +193,8 @@ export const AUDIT_TABLE: OptionTable = {
   "ga4-days": { type: "string", int: { min: 1, max: 3650 } },
   "ga4-service-account-key-file": { type: "string" },
   render: { type: "boolean" },
+  "no-render": { type: "boolean" },
+  device: { type: "string", choices: ["mobile", "desktop"] },
   // Internal: `--render auto` / `--render=auto` are rewritten to this before parsing.
   "render-mode": { type: "string", choices: ["auto"] },
   "include-body-text": { type: "boolean" },
@@ -557,7 +561,11 @@ function parseAudit(argv: string[]): Command {
     topTerms: int(values, "top-terms") ?? 20,
     fromDirectory: str(values, "from-directory"),
     render: bool(values, "render"),
-    renderMode: str(values, "render-mode") === "auto" ? "auto" : bool(values, "render") ? "on" : "off",
+    // Default: static crawl, re-crawled with rendering only when pages look client-rendered.
+    renderMode: bool(values, "no-render")
+      ? "off"
+      : str(values, "render-mode") === "auto" ? "auto" : bool(values, "render") ? "on" : "auto",
+    device: (str(values, "device") as "mobile" | "desktop" | null) ?? "mobile",
     renderTimeoutMs: int(values, "render-timeout-ms"),
     includeBodyText: bool(values, "include-body-text"),
     hardMaxPages: int(values, "hard-max-pages"),
@@ -602,6 +610,9 @@ function parseAudit(argv: string[]): Command {
     throw new UsageError(`--pdf-report requires exactly one URL (got ${options.urls.length}).`);
   }
 
+  if (bool(values, "no-render") && (bool(values, "render") || str(values, "render-mode") === "auto")) {
+    throw new UsageError("--no-render cannot be combined with --render.");
+  }
   if (options.noProbes && options.probeAiUserAgents) {
     throw new UsageError("--probe-ai-user-agents cannot be combined with --no-probes.");
   }

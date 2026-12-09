@@ -1139,6 +1139,17 @@ export const CORE_DEFINITIONS: IssueDefinition[] = [
     scope: "page",
   },
   {
+    code: "MOBILE_DESKTOP_MISMATCH",
+    severity: "medium",
+    pillar: "seo",
+    title: "Mobile and desktop versions differ",
+    why: "Google indexes the mobile version of a page (mobile-first indexing). Text, structured data, links or metadata that only the desktop version has are invisible to Google; a mobile-only noindex or error removes the page.",
+    fix: "Serve the same primary content, headings, structured data, metadata and internal links to mobile and desktop; with responsive design this happens by default.",
+    evidence: "official",
+    sources: [SRC.mobileFirst],
+    scope: "page",
+  },
+  {
     code: "MOBILE_VIEWPORT_LOCKS_ZOOM",
     severity: "medium",
     pillar: "accessibility",
