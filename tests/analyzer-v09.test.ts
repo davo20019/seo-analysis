@@ -35,6 +35,55 @@ describe("v0.9 site-level wiring", () => {
     });
   });
 
+  it("runs agent readiness by default without AI user agents and within the probe budget", async () => {
+    const userAgents: string[] = [];
+    let requests = 0;
+    await withSite((req, res) => {
+      requests += 1;
+      userAgents.push(String(req.headers["user-agent"] ?? ""));
+      res.statusCode = req.url === "/" ? 200 : 404;
+      res.setHeader("content-type", "text/html");
+      res.end(html("<p>x</p>"));
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 1, seedSitemap: false });
+      expect(report.agentReadiness).toBeDefined();
+      expect(report.agentReadiness?.aiUserAgentProbe).toBeUndefined();
+      expect(userAgents.some((ua) => /OAI-SearchBot|Claude-SearchBot|PerplexityBot|ChatGPT-User/i.test(ua))).toBe(false);
+      // Start page + robots.txt, sitemap.xml, llms.txt (+ retries) + at most 25 probe requests.
+      expect(requests).toBeLessThanOrEqual(25 + 8);
+    });
+  });
+
+  it("sends AI user agents only with probeAiUserAgents and records that it did", async () => {
+    const userAgents: string[] = [];
+    await withSite((req, res) => {
+      userAgents.push(String(req.headers["user-agent"] ?? ""));
+      const ua = String(req.headers["user-agent"] ?? "");
+      res.statusCode = req.url === "/" ? (/OAI-SearchBot/.test(ua) ? 403 : 200) : 404;
+      res.setHeader("content-type", "text/html");
+      res.end(html("<p>x</p>"));
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 1, seedSitemap: false, probeAiUserAgents: true });
+      expect(userAgents.some((ua) => /OAI-SearchBot/.test(ua))).toBe(true);
+      expect(report.agentReadiness?.aiUserAgentProbe?.userAgents).toContain("OAI-SearchBot");
+      expect(report.agentReadiness?.issues.map((i) => i.code)).toContain("AGENT_EDGE_BLOCKS_AI_UA");
+    });
+  });
+
+  it("makes no agent-readiness requests with probes: false", async () => {
+    const paths: string[] = [];
+    await withSite((req, res) => {
+      paths.push(req.url ?? "");
+      res.statusCode = req.url === "/" ? 200 : 404;
+      res.setHeader("content-type", "text/html");
+      res.end(html("<p>x</p>"));
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 1, seedSitemap: false, probes: false });
+      expect(report.agentReadiness?.capabilities.probes).toEqual([]);
+      expect(paths.filter((p) => p.startsWith("/.well-known") || p === "/llms-full.txt")).toEqual([]);
+    });
+  });
+
   it("flags AI search crawlers blocked in robots.txt and fills the AI policy panel", async () => {
     await withSite({
       "/robots.txt": { headers: TEXT, body: "User-agent: *\nAllow: /\nContent-Signal: search=yes, ai-train=no\n\nUser-agent: OAI-SearchBot\nDisallow: /\n\nSitemap: {origin}/sitemap.xml\n" },
@@ -64,7 +113,7 @@ describe("v0.9 site-level wiring", () => {
       const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 6, seedSitemap: false });
       const v09 = ["SOFT_404_SITEWIDE", "AGENT_WELLKNOWN_INVALID", "AI_SEARCH_CRAWLERS_BLOCKED", "AI_PREFERENCE_CONFLICT",
         "BING_LEGACY_AI_DIRECTIVE", "SITE_TRUST_PAGES_MISSING", "ENTITY_ORG_SAMEAS_MISSING", "SCHEMA_PRODUCT_POLICY_MISSING",
-        "URL_REDIRECTS_OFFSITE", "ROBOTS_TXT_SERVER_ERROR", "SITEMAP_LASTMOD_UNRELIABLE", "LLMSTXT_MISSING",
+        "URL_REDIRECTS_OFFSITE", "ROBOTS_TXT_SERVER_ERROR", "SITEMAP_LASTMOD_UNRELIABLE",
         "AGENT_MARKDOWN_NEGOTIATION_FLAWED", "HEADER_SECURITY_BASELINE_MISSING"];
       expect(siteCodes(report).filter((c) => v09.includes(c))).toEqual([]);
     });

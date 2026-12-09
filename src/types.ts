@@ -364,6 +364,12 @@ export interface AgentReadinessReport {
     probes: AgentWellKnownProbe[];
     schemaCoverage: AgentSchemaCoverage;
   };
+  /**
+   * Present only when `probeAiUserAgents` (`--probe-ai-user-agents`) was set:
+   * requests were sent with these AI crawler user-agent strings to check for
+   * CDN/WAF blocks (AGENT_EDGE_BLOCKS_AI_UA).
+   */
+  aiUserAgentProbe?: { userAgents: string[]; urls: string[] };
   issues: Issue[];
 }
 
@@ -671,10 +677,16 @@ export interface AnalyzeOptions {
   renderTimeoutMs?: number;
   crux?: boolean;
   cruxApiKey?: string;
+  /**
+   * AI crawler policy, llms.txt depth and well-known agent endpoints. Default
+   * true; it stays within the per-origin probe budget. Set false to skip.
+   */
   agentReadiness?: boolean;
   gsc?: boolean;
   gscProperty?: string;
   gscDays?: number;
+  /** Row cap for the GSC Search Analytics query. Default 100,000; `report.gsc.truncated` is set when hit. */
+  gscMaxRows?: number;
   gscServiceAccountKey?: string;
   gscServiceAccountKeyFile?: string;
   ga4?: boolean;
@@ -703,6 +715,13 @@ export interface AnalyzeOptions {
    * At most 25 extra requests per origin. Default true; `--no-probes` sets false.
    */
   probes?: boolean;
+  /**
+   * Send a few requests identifying as AI crawlers (published OAI-SearchBot,
+   * Claude-SearchBot, PerplexityBot, ChatGPT-User user-agent strings) to check
+   * whether a CDN/WAF blocks them (AGENT_EDGE_BLOCKS_AI_UA). Use only on sites
+   * you own or are authorized to test. Default false.
+   */
+  probeAiUserAgents?: boolean;
 }
 
 /** Directives from one robots meta tag name or one X-Robots-Tag user-agent scope. */

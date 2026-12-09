@@ -111,6 +111,8 @@ export function auditOptionsEcho(options: AuditOptions): Record<string, unknown>
     linkGraph: !options.noLinkGraph,
     includeBodyText: options.includeBodyText,
     experimental: options.experimental,
+    probes: !options.noProbes,
+    probeAiUserAgents: options.probeAiUserAgents,
     keywords: options.keywords.length,
     format: options.format,
     failOn: options.failOnSeverity,
@@ -180,13 +182,12 @@ function analyzeOptionsFor(
     ...(options.hardMaxPages !== null ? { hardMaxPages: options.hardMaxPages } : {}),
     ...(options.maxBodyBytes !== null ? { maxBodyBytes: options.maxBodyBytes } : {}),
     ...(options.includeBodyText ? { includeBodyText: true } : {}),
-  };
-  // Options the crawl layer is adding in v0.9; passed through untyped until then.
-  const extra: Record<string, unknown> = {
     ...(options.gscMaxRows !== null ? { gscMaxRows: options.gscMaxRows } : {}),
     ...(options.experimental ? { experimental: true } : {}),
+    ...(options.noProbes ? { probes: false } : {}),
+    ...(options.probeAiUserAgents ? { probeAiUserAgents: true } : {}),
   };
-  return { ...base, ...extra } as AnalyzeOptions;
+  return base;
 }
 
 interface Audited {

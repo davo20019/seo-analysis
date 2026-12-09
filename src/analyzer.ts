@@ -21,10 +21,10 @@ import { probeFetch, type FetchOptions } from "./crawl/http.js";
 import { inspectInfrastructure, sampleSitemapSeeds } from "./crawl/infrastructure.js";
 import { analyzePage, type AnalyzeHtmlOptions } from "./crawl/page-analysis.js";
 import { getPageFacts } from "./crawl/page-facts.js";
-import { collectSiteFindings, runOriginProbes } from "./crawl/site-v09.js";
+import { budgetedFetcher, collectSiteFindings, ORIGIN_PROBE_BUDGET, runOriginProbes } from "./crawl/site-v09.js";
 import { sortIssues, sortPages } from "./crawl/ordering.js";
 import { checkLlmsTxtLinks, extractLlmsTxtLinks } from "./checks/agent-llms.js";
-import { probeEdgeBlocks, probeSoft404 } from "./checks/agent-probes.js";
+import { parseLinkHeader, probeEdgeBlocks, probeSoft404, safeFetch } from "./checks/agent-probes.js";
 import {
   applyDuplicateIssues,
   applyHreflangCrossChecks,
@@ -78,11 +78,20 @@ async function runAgentReadiness(args: {
   /** Default origin probes, when they ran; reused instead of probing again. */
   originProbes?: OriginProbeReport;
   homepageHeaders?: Record<string, string>;
+  /** False with `--no-probes`: no extra requests; only robots.txt and crawled pages are evaluated. */
+  probes: boolean;
+  /** Opt-in: requests sent with AI crawler user-agent strings (AGENT_EDGE_BLOCKS_AI_UA). */
+  probeAiUserAgents: boolean;
 }): Promise<import("./types.js").AgentReadinessReport> {
   const origin = new URL(args.startUrl).origin;
   const llmsFullTxtUrl = `${origin}/llms-full.txt`;
-  const fetcher: ProbeFetcher = (url, init) => probeFetch(url, init ?? {}, args.fetchOptions);
+  const inner: ProbeFetcher = (url, init) => probeFetch(url, init ?? {}, args.fetchOptions);
   const reuse = args.originProbes;
+  // Agent-readiness requests share the per-origin probe budget with the default origin probes.
+  const fetcher = budgetedFetcher(
+    args.probes ? inner : () => Promise.reject(new Error("probes disabled")),
+    args.probes ? Math.max(0, ORIGIN_PROBE_BUDGET - (reuse?.requests ?? 0)) : 0,
+  );
 
   const [
     llmsFullResult,
@@ -91,32 +100,42 @@ async function runAgentReadiness(args: {
     markdownNegotiation,
     linkHeader
   ] = await Promise.all([
-    probeFetch(llmsFullTxtUrl, { method: "GET" }, args.fetchOptions).catch(() => null),
-    reuse
-      ? Promise.resolve(reuse.wellKnown)
-      : probeSoft404(origin, fetcher).then((baseline) => probeWellKnownEndpoints(origin, fetcher, baseline)),
+    safeFetch(fetcher, llmsFullTxtUrl, { method: "GET" }),
+    !args.probes
+      ? Promise.resolve([])
+      : reuse
+        ? Promise.resolve(reuse.wellKnown)
+        : probeSoft404(origin, fetcher).then((baseline) => probeWellKnownEndpoints(origin, fetcher, baseline)),
     probeWebBotAuth(origin, fetcher),
     reuse?.markdownNegotiation
       ? Promise.resolve(reuse.markdownNegotiation)
       : probeMarkdownNegotiation(args.startUrl, fetcher),
-    probeLinkHeader(args.startUrl, fetcher)
+    args.homepageHeaders
+      ? Promise.resolve(linkHeaderFrom(args.homepageHeaders))
+      : probeLinkHeader(args.startUrl, fetcher)
   ]);
 
-  // Async checks that need the network: llms.txt links and edge blocks (spoofed AI UAs; only here).
+  // Async checks that need the network: llms.txt links (within the remaining budget).
   const extraIssues = [];
   if (args.llmsText) {
     extraIssues.push(...await checkLlmsTxtLinks(extractLlmsTxtLinks(args.llmsText, origin), fetcher, 20));
   }
-  const allowedSearchTokens = ["OAI-SearchBot", "Claude-SearchBot", "PerplexityBot", "ChatGPT-User"].filter((token) =>
-    isAllowed(args.robotsGroups ?? [], token, "/"));
-  const articleUrl = args.pages.find((p) => p.finalUrl !== args.pages[0]?.finalUrl && p.status === 200)?.finalUrl;
-  extraIssues.push(...await probeEdgeBlocks([args.startUrl, ...(articleUrl ? [articleUrl] : [])], fetcher, allowedSearchTokens));
+  // Opt-in only: requests that identify as AI crawlers (spoofed user agents).
+  let aiUserAgentProbe: import("./types.js").AgentReadinessReport["aiUserAgentProbe"];
+  if (args.probes && args.probeAiUserAgents) {
+    const allowedSearchTokens = ["OAI-SearchBot", "Claude-SearchBot", "PerplexityBot", "ChatGPT-User"].filter((token) =>
+      isAllowed(args.robotsGroups ?? [], token, "/"));
+    const articleUrl = args.pages.find((p) => p.finalUrl !== args.pages[0]?.finalUrl && p.status === 200)?.finalUrl;
+    const urls = [args.startUrl, ...(articleUrl ? [articleUrl] : [])];
+    extraIssues.push(...await probeEdgeBlocks(urls, inner, allowedSearchTokens));
+    aiUserAgentProbe = { userAgents: allowedSearchTokens, urls };
+  }
   const headerValues = (name: string) => args.homepageHeaders?.[name] ? [args.homepageHeaders[name]] : undefined;
 
   const llmsFullTxtPresent =
     !!llmsFullResult && llmsFullResult.status >= 200 && llmsFullResult.status < 300;
 
-  return buildAgentReadinessReport({
+  const report = buildAgentReadinessReport({
     startUrl: args.startUrl,
     pages: args.pages,
     robotsTxtPresent: args.infrastructure.robotsTxt.present,
@@ -137,6 +156,15 @@ async function runAgentReadiness(args: {
     webBotAuthAdvertised,
     wellKnownProbes
   });
+  return aiUserAgentProbe ? { ...report, aiUserAgentProbe } : report;
+}
+
+function linkHeaderFrom(headers: Record<string, string>): { present: boolean; rels: string[] } {
+  const value = headers.link ?? "";
+  if (!value) return { present: false, rels: [] };
+  const rels = new Set<string>();
+  for (const link of parseLinkHeader(value)) for (const rel of link.rels) rels.add(rel);
+  return { present: true, rels: [...rels] };
 }
 
 async function runGscEnrichment(args: {
@@ -144,6 +172,7 @@ async function runGscEnrichment(args: {
   pages: PageReport[];
   property?: string;
   days?: number;
+  maxRows?: number;
   serviceAccount: ServiceAccountSource | null;
 }): Promise<import("./types.js").GscEnrichmentReport> {
   if (!args.serviceAccount) {
@@ -162,6 +191,7 @@ async function runGscEnrichment(args: {
   const gscSource = new GscEnrichmentSource({
     property: args.property,
     days: args.days,
+    ...(args.maxRows !== undefined ? { maxRows: args.maxRows } : {}),
     auth: new GoogleServiceAccountAuth(args.serviceAccount),
   });
 
@@ -178,6 +208,7 @@ async function runGscEnrichment(args: {
       matchedPages: matched,
       unmatchedRows: Math.max(0, (result?.totalRows ?? 0) - matched),
       error: null,
+      truncated: result?.truncated ?? false,
     };
   } catch (err) {
     return {
@@ -320,6 +351,8 @@ export async function analyzeSite(
   const extractionFailedRules = new Set<string>();
   const pageOptions: AnalyzeHtmlOptions = { experimental: rawOptions.experimental ?? false };
   const runProbes = rawOptions.probes !== false;
+  // Agent readiness (robots.txt AI policy, llms.txt depth, well-known probes) is on by default.
+  const runAgentReadinessChecks = rawOptions.agentReadiness !== false;
 
   if (rawOptions.render) {
     const { launchRenderBrowser } = await import("./render.js");
@@ -422,7 +455,7 @@ export async function analyzeSite(
     fetchOptions,
     true,
     fullSitemap || sampleSitemap ? Number.POSITIVE_INFINITY : maxQueueSize,
-    { agentReadiness: rawOptions.agentReadiness ?? false }
+    { agentReadiness: runAgentReadinessChecks }
   );
   emitProgress({ phase: "crawl-start", url: startPageUrl });
   emitProgress({ phase: "page-start", url: startPageUrl, activePages: 1 });
@@ -722,7 +755,7 @@ export async function analyzeSite(
   const originProbes = await originProbesPromise;
 
   let agentReadiness;
-  if (rawOptions.agentReadiness) {
+  if (runAgentReadinessChecks) {
     emitProgress({ phase: "analysis-start", stage: "agent-readiness" });
     agentReadiness = await runAgentReadiness({
       startUrl: startPageUrl,
@@ -733,7 +766,9 @@ export async function analyzeSite(
       llmsText: infrastructureResult.llmsText,
       fetchOptions,
       ...(originProbes ? { originProbes: originProbes.report } : {}),
-      homepageHeaders: homepageHeaders
+      homepageHeaders: homepageHeaders,
+      probes: runProbes,
+      probeAiUserAgents: rawOptions.probeAiUserAgents === true
     });
     emitProgress({ phase: "analysis-complete", stage: "agent-readiness" });
   }
@@ -792,6 +827,7 @@ export async function analyzeSite(
       pages,
       property: rawOptions.gscProperty,
       days: rawOptions.gscDays,
+      ...(rawOptions.gscMaxRows !== undefined ? { maxRows: rawOptions.gscMaxRows } : {}),
       serviceAccount
     });
     emitProgress({ phase: "analysis-complete", stage: "gsc" });

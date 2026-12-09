@@ -48,6 +48,14 @@ describe("audit: v0.9 flags", () => {
     ).options;
     expect(o).toMatchObject({ includeBodyText: true, hardMaxPages: 500, maxBodyBytes: 1_000_000, gscMaxRows: 5000, experimental: true });
   });
+
+  it("parses --no-probes and the opt-in --probe-ai-user-agents; they conflict", () => {
+    expect(opts(["https://x.test"], "audit").options).toMatchObject({ noProbes: false, probeAiUserAgents: false, agentReadiness: true });
+    expect(opts(["https://x.test", "--no-probes"], "audit").options.noProbes).toBe(true);
+    expect(opts(["https://x.test", "--probe-ai-user-agents"], "audit").options.probeAiUserAgents).toBe(true);
+    expect(opts(["https://x.test", "--agent-readiness"], "audit").options.agentReadiness).toBe(true);
+    expect(usage(["https://x.test", "--no-probes", "--probe-ai-user-agents"])).toMatch(/cannot be combined/);
+  });
 });
 
 describe("logs: --log-format and output formats", () => {

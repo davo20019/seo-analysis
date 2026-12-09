@@ -44,7 +44,8 @@ Audit options:
                              (requires the optional peer dependency: npm i lighthouse)
   --lighthouse-pages <n>     Number of crawled pages to send through Lighthouse (1-100). Default: 1
   --crux                     Query Google's CrUX API for real-user Core Web Vitals (requires CRUX_API_KEY env var)
-  --agent-readiness          Score how prepared the site is for AI agent crawlers (llms.txt depth, AI-bot rules, well-known endpoints)
+  --agent-readiness          (On by default since v0.9; accepted for compatibility.) AI crawler policy from robots.txt,
+                             llms.txt depth and well-known agent endpoints, within the 25-request probe budget
   --gsc                      Enrich crawled pages with Google Search Console clicks/impressions/CTR/position (service-account auth)
   --gsc-property <url>       Override GSC property auto-detection (URL-prefix or sc-domain:example.com)
   --gsc-days <n>             Days of GSC data to query (1-486). Default: 90
@@ -70,8 +71,12 @@ Audit options:
   --include-body-text        Keep each page's extracted body text in the JSON report (large)
   --hard-max-pages <n>       Absolute page cap, even with --full-sitemap
   --max-body-bytes <n>       Stop reading a response body after <n> bytes
-  --gsc-max-rows <n>         Cap on GSC rows fetched; a warning goes to stderr when it is hit
+  --gsc-max-rows <n>         Cap on GSC rows fetched (default 100000); when hit, report.gsc.truncated is true
   --experimental             Run checks marked experimental (results may change between versions)
+  --no-probes                Skip the default origin probes (soft-404 baseline, well-known agent endpoints,
+                             markdown negotiation; at most 25 extra requests per origin)
+  --probe-ai-user-agents     Opt-in. Sends a few requests identifying as AI crawlers to check whether your
+                             CDN/WAF blocks them. Use only on sites you own or are authorized to test.
   --no-progress              Disable the interactive stderr crawl progress line
   --no-persist               Skip saving the crawl to the seo-audit config directory
                              (~/.config/seo-audit, or %LOCALAPPDATA%\\seo-audit on Windows;

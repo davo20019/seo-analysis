@@ -22,6 +22,7 @@ import {
 export type RenderMode = "off" | "on" | "auto";
 
 export interface AuditOptions {
+  /** Always true since v0.9 (agent readiness is on by default); `--agent-readiness` is accepted for compatibility. */
   agentReadiness: boolean;
   concurrency: number | null;
   crux: boolean;
@@ -65,6 +66,10 @@ export interface AuditOptions {
   maxBodyBytes: number | null;
   gscMaxRows: number | null;
   experimental: boolean;
+  /** --no-probes: skip the default origin probes (soft-404 baseline, well-known endpoints, markdown negotiation). */
+  noProbes: boolean;
+  /** --probe-ai-user-agents: opt-in requests that identify as AI crawlers (AGENT_EDGE_BLOCKS_AI_UA). */
+  probeAiUserAgents: boolean;
   retries: number;
   sampleSitemap: boolean;
   seedSitemap: boolean;
@@ -192,6 +197,8 @@ export const AUDIT_TABLE: OptionTable = {
   "max-body-bytes": { type: "string", int: { min: 1024, max: 1_000_000_000 } },
   "gsc-max-rows": { type: "string", int: { min: 1, max: 10_000_000 } },
   experimental: { type: "boolean" },
+  "no-probes": { type: "boolean" },
+  "probe-ai-user-agents": { type: "boolean" },
   "render-timeout-ms": { type: "string", int: { min: 100, max: 600_000 } },
   keyword: { type: "string", multiple: true },
   "keyword-file": { type: "string" },
@@ -515,7 +522,7 @@ function parseAudit(argv: string[]): Command {
   }
 
   const options: AuditOptions = {
-    agentReadiness: bool(values, "agent-readiness"),
+    agentReadiness: true,
     concurrency: int(values, "concurrency"),
     crux: bool(values, "crux"),
     debug: bool(values, "debug"),
@@ -556,6 +563,8 @@ function parseAudit(argv: string[]): Command {
     maxBodyBytes: int(values, "max-body-bytes"),
     gscMaxRows: int(values, "gsc-max-rows"),
     experimental: bool(values, "experimental"),
+    noProbes: bool(values, "no-probes"),
+    probeAiUserAgents: bool(values, "probe-ai-user-agents"),
     retries: int(values, "retries") ?? 2,
     sampleSitemap: bool(values, "sample-sitemap"),
     seedSitemap: !bool(values, "no-sitemap-seed"),
@@ -590,6 +599,10 @@ function parseAudit(argv: string[]): Command {
   }
   if (options.pdfReportPath && options.urls.length > 1) {
     throw new UsageError(`--pdf-report requires exactly one URL (got ${options.urls.length}).`);
+  }
+
+  if (options.noProbes && options.probeAiUserAgents) {
+    throw new UsageError("--probe-ai-user-agents cannot be combined with --no-probes.");
   }
 
   validatePatterns(options.includePathPatterns, "--include-path");

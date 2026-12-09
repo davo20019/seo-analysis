@@ -100,7 +100,13 @@ const auditSite: ToolDef = {
         description: "true renders every page with headless Chromium (needs Playwright); \"auto\" renders only if pages look client-rendered.",
         oneOf: [{ type: "boolean" }, { type: "string", enum: ["auto"] }],
       },
-      agentReadiness: { type: "boolean", default: false, description: "Also probe AI-bot policy, llms.txt depth and well-known agent endpoints." },
+      agentReadiness: { type: "boolean", default: true, description: "AI-bot policy, llms.txt depth and well-known agent endpoints (on by default; stays within the 25-request probe budget)." },
+      probes: { type: "boolean", default: true, description: "Default origin probes (soft-404 baseline, well-known endpoints, markdown negotiation). false = --no-probes." },
+      probeAiUserAgents: {
+        type: "boolean",
+        default: false,
+        description: "Sends a few requests identifying as AI crawlers to check whether the CDN/WAF blocks them. Use only on sites you own or are authorized to test.",
+      },
       includePaths: { type: "array", items: { type: "string" }, description: "Only crawl paths matching these regexes." },
       excludePaths: { type: "array", items: { type: "string" }, description: "Skip paths matching these regexes." },
       sampleSitemap: { type: "boolean", default: false, description: "Sample representative sitemap URLs up to maxPages." },
@@ -121,7 +127,9 @@ const auditSite: ToolDef = {
     const options = (render: boolean): AnalyzeOptions => ({
       maxPages,
       render,
-      agentReadiness: args.agentReadiness === true,
+      agentReadiness: args.agentReadiness !== false,
+      probes: args.probes !== false,
+      probeAiUserAgents: args.probes !== false && args.probeAiUserAgents === true,
       includePathPatterns,
       excludePathPatterns,
       sampleSitemap: args.sampleSitemap === true,
@@ -149,7 +157,7 @@ const auditSite: ToolDef = {
       }
     }
     const assessment = assessReport(report, { maxPages, render: rendered, spaMarkerUrls });
-    return renderResults(fmt, [{ url, report, assessment }], ctxFor({ url, maxPages, render: renderMode, agentReadiness: args.agentReadiness === true }));
+    return renderResults(fmt, [{ url, report, assessment }], ctxFor({ url, maxPages, render: renderMode, agentReadiness: args.agentReadiness !== false, probes: args.probes !== false, probeAiUserAgents: args.probeAiUserAgents === true }));
   },
 };
 
