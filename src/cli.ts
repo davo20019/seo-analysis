@@ -29,6 +29,26 @@ async function dispatch(command: Command): Promise<number> {
       const { runLogs } = await import("./commands/logs.js");
       return runLogs(command.options);
     }
+    case "issues": {
+      const { runIssues } = await import("./commands/issues.js");
+      return runIssues(command.options);
+    }
+    case "explain": {
+      const { runExplain } = await import("./commands/catalog.js");
+      return runExplain(command.code, command.format);
+    }
+    case "codes": {
+      const { runCodes } = await import("./commands/catalog.js");
+      return runCodes(command.format, command.pillar);
+    }
+    case "report": {
+      const { runReport } = await import("./commands/report.js");
+      return runReport(command.options);
+    }
+    case "mcp": {
+      const { runMcpServer } = await import("./mcp/server.js");
+      return runMcpServer();
+    }
     case "audit": {
       const { runAudit } = await import("./commands/audit.js");
       return runAudit(command.options);

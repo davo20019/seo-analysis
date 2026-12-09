@@ -232,7 +232,10 @@ function formatAgentReadiness(readiness: AgentReadinessReport): string[] {
   } else {
     lines.push(
       `  AI bot policy: ${explicitBots
-        .map((b) => `${b.userAgent}=${b.status}`)
+        .map((b) => {
+          const tags = [b.category, b.source === "wildcard" ? "via *" : b.source === "specific" ? "own group" : null].filter(Boolean);
+          return `${b.userAgent}=${b.status}${tags.length ? ` [${tags.join(", ")}]` : ""}`;
+        })
         .join(", ")}`
     );
   }
@@ -435,11 +438,33 @@ export function formatLogAnalysisReport(r: LogAnalysisReport): string {
   lines.push(`Total lines:     ${r.totalLines} (parse errors: ${r.parseErrors})`);
   lines.push(`Spoofed hits:    ${r.spoofedHits}`);
   lines.push(`Unverified hits: ${r.unverifiedBotHits}`);
+  if (r.aiTraffic) {
+    const a = r.aiTraffic;
+    lines.push(`AI traffic:      crawlers=${a.crawlerHits} (verified ${a.crawlerVerifiedHits}), user fetches=${a.userFetchHits} (verified ${a.userFetchVerifiedHits})`);
+  }
   lines.push("");
   lines.push("Bots:");
   if (r.bots.length === 0) lines.push("  (none)");
   for (const b of r.bots) {
-    lines.push(`  ${b.name.padEnd(16)} hits=${b.hits} urls=${b.uniqueUrls} ips=${b.uniqueIps}`);
+    const extra =
+      (b.category ? ` category=${b.category}` : "") +
+      (b.verifiedHits !== undefined ? ` verified=${b.verifiedHits}` : "") +
+      (b.unverifiedHits !== undefined ? ` unverified=${b.unverifiedHits}` : "");
+    lines.push(`  ${b.name.padEnd(16)} hits=${b.hits} urls=${b.uniqueUrls} ips=${b.uniqueIps}${extra}`);
+  }
+  if (r.botVerification && r.botVerification.length > 0) {
+    lines.push("", "Bot verification:");
+    for (const v of r.botVerification) {
+      lines.push(`  ${v.name.padEnd(16)} ${v.vendor} method=${v.method} verified=${v.verifiedHits} spoofed=${v.spoofedHits} unverifiable=${v.unverifiableHits}`);
+    }
+  }
+  if (r.parseErrorSamples && r.parseErrorSamples.length > 0) {
+    lines.push("", "Unparsed line samples (check --log-format):");
+    for (const sample of r.parseErrorSamples) lines.push(`  ${sample}`);
+  }
+  if (r.issues.length > 0) {
+    lines.push("", `Findings (${r.issues.length}):`);
+    for (const i of r.issues) lines.push(`  [${i.severity}] ${i.code}: ${i.message}`);
   }
   if (r.orphans.length > 0) {
     lines.push("", `Orphan pages (${r.orphans.length}):`);

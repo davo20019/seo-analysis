@@ -5,6 +5,8 @@ import {
   list,
   OUTPUT_FORMATS,
   parseWithTable,
+  PILLARS,
+  REPORT_FORMATS,
   SEVERITIES,
   str,
   UsageError,
@@ -13,7 +15,11 @@ import {
   type OptionTable,
   type OutputFormat,
   type ParsedValue,
+  type Pillar,
+  type ReportFormat,
 } from "./args.js";
+
+export type RenderMode = "off" | "on" | "auto";
 
 export interface AuditOptions {
   agentReadiness: boolean;
@@ -49,8 +55,16 @@ export interface AuditOptions {
   extractTerms: boolean;
   topTerms: number;
   fromDirectory: string | null;
+  /** True when pages are rendered from the start (--render). */
   render: boolean;
+  /** off | on (--render) | auto (--render auto: static crawl, then render if pages look client-rendered). */
+  renderMode: RenderMode;
   renderTimeoutMs: number | null;
+  includeBodyText: boolean;
+  hardMaxPages: number | null;
+  maxBodyBytes: number | null;
+  gscMaxRows: number | null;
+  experimental: boolean;
   retries: number;
   sampleSitemap: boolean;
   seedSitemap: boolean;
@@ -76,11 +90,15 @@ export interface LogsOptions {
   debug: boolean;
   path: string;
   site: string;
-  format: LogFormat;
+  /** Input log format (--log-format; --format <logfmt> is the deprecated spelling). */
+  logFormat: LogFormat;
+  outputFormat: OutputFormat;
   verifyBots: boolean;
+  verifyConcurrency: number | null;
   since: string | null;
   until: string | null;
-  json: boolean;
+  /** Deprecation notes to print on stderr. */
+  deprecations: string[];
   outputPath: string | null;
   htmlReportPath: string | null;
   pdfReportPath: string | null;
@@ -88,8 +106,36 @@ export interface LogsOptions {
   failOnSeverity: FailOnSeverity | null;
 }
 
+export interface SavedCrawlSource {
+  /** Report JSON (seo-audit --format json output, or a persisted crawl file). */
+  from: string | null;
+  /** Use the newest persisted crawl for this URL. */
+  last: string | null;
+}
+
+export interface IssuesOptions extends SavedCrawlSource {
+  debug: boolean;
+  codes: string[];
+  url: string | null;
+  severity: FailOnSeverity | "info" | null;
+  pillar: Pillar | null;
+  format: OutputFormat;
+  outputPath: string | null;
+}
+
+export interface ReportOptions extends SavedCrawlSource {
+  debug: boolean;
+  format: ReportFormat;
+  outputPath: string | null;
+}
+
 export type Command =
   | { kind: "help" }
+  | { kind: "issues"; options: IssuesOptions }
+  | { kind: "explain"; code: string; format: OutputFormat }
+  | { kind: "codes"; format: OutputFormat; pillar: Pillar | null }
+  | { kind: "report"; options: ReportOptions }
+  | { kind: "mcp"; debug: boolean }
   | { kind: "version" }
   | { kind: "gsc-setup"; url: string | undefined; debug: boolean }
   | { kind: "audit"; options: AuditOptions }
@@ -139,6 +185,13 @@ export const AUDIT_TABLE: OptionTable = {
   "ga4-days": { type: "string", int: { min: 1, max: 3650 } },
   "ga4-service-account-key-file": { type: "string" },
   render: { type: "boolean" },
+  // Internal: `--render auto` / `--render=auto` are rewritten to this before parsing.
+  "render-mode": { type: "string", choices: ["auto"] },
+  "include-body-text": { type: "boolean" },
+  "hard-max-pages": { type: "string", int: { min: 1, max: 10_000_000 } },
+  "max-body-bytes": { type: "string", int: { min: 1024, max: 1_000_000_000 } },
+  "gsc-max-rows": { type: "string", int: { min: 1, max: 10_000_000 } },
+  experimental: { type: "boolean" },
   "render-timeout-ms": { type: "string", int: { min: 100, max: 600_000 } },
   keyword: { type: "string", multiple: true },
   "keyword-file": { type: "string" },
@@ -161,12 +214,16 @@ export const DIFF_TABLE: OptionTable = {
   ...OUTPUT,
 };
 
+const LOGS_FORMAT_CHOICES = [...new Set<string>([...LOG_FORMATS, ...OUTPUT_FORMATS])];
+
 export const LOGS_TABLE: OptionTable = {
   ...COMMON,
   site: { type: "string" },
-  // NOTE: for `logs`, --format selects the *input* log format (historical).
-  format: { type: "string", choices: LOG_FORMATS },
+  "log-format": { type: "string", choices: LOG_FORMATS },
+  // Output format. For one version a log format here still selects the input (deprecated).
+  format: { type: "string", choices: LOGS_FORMAT_CHOICES },
   "no-verify-bots": { type: "boolean" },
+  "verify-concurrency": { type: "string", int: { min: 1, max: 1024 } },
   since: { type: "string" },
   until: { type: "string" },
   json: { type: "boolean" },
@@ -176,6 +233,40 @@ export const LOGS_TABLE: OptionTable = {
   "no-progress": { type: "boolean" },
   "fail-on": { type: "string", choices: SEVERITIES },
 };
+
+const SAVED: OptionTable = {
+  from: { type: "string" },
+  last: { type: "string" },
+};
+
+export const ISSUES_TABLE: OptionTable = {
+  ...COMMON,
+  ...SAVED,
+  json: { type: "boolean" },
+  format: { type: "string", choices: OUTPUT_FORMATS },
+  output: { type: "string" },
+  code: { type: "string", multiple: true },
+  url: { type: "string" },
+  severity: { type: "string", choices: [...SEVERITIES, "info"] },
+  pillar: { type: "string", choices: PILLARS },
+};
+
+export const REPORT_TABLE: OptionTable = {
+  ...COMMON,
+  ...SAVED,
+  json: { type: "boolean" },
+  format: { type: "string", choices: REPORT_FORMATS },
+  output: { type: "string" },
+};
+
+export const CATALOG_TABLE: OptionTable = {
+  ...COMMON,
+  json: { type: "boolean" },
+  format: { type: "string", choices: ["text", "json"] },
+  pillar: { type: "string", choices: PILLARS },
+};
+
+export const MCP_TABLE: OptionTable = { ...COMMON };
 
 // ---------------------------------------------------------------------------
 
@@ -218,7 +309,105 @@ export function parseCommandLine(argv: string[]): Command {
   const sub = argv[0];
   if (sub === "diff") return parseDiff(argv.slice(1));
   if (sub === "logs") return parseLogs(argv.slice(1));
+  if (sub === "issues") return parseIssues(argv.slice(1));
+  if (sub === "explain") return parseExplain(argv.slice(1));
+  if (sub === "codes") return parseCodes(argv.slice(1));
+  if (sub === "report") return parseReport(argv.slice(1));
+  if (sub === "mcp") return parseMcp(argv.slice(1));
   return parseAudit(argv);
+}
+
+function savedSource(values: Record<string, ParsedValue>, positionals: string[], command: string): SavedCrawlSource {
+  const from = str(values, "from");
+  const last = str(values, "last");
+  if (positionals.length > 0) {
+    throw new UsageError(`${command} takes no positional arguments (got "${positionals.join(" ")}"); use --from <report.json> or --last <url>.`);
+  }
+  if (from && last) throw new UsageError(`${command}: use --from or --last, not both.`);
+  if (!from && !last) throw new UsageError(`${command} needs a saved crawl: --from <report.json> or --last <url>.`);
+  if (last && !isHttpUrl(last)) throw new UsageError(`--last must be an http(s) URL (got "${last}").`);
+  return { from, last };
+}
+
+function parseIssues(argv: string[]): Command {
+  const { values, positionals } = parseWithTable(argv, ISSUES_TABLE);
+  const early = helpOrVersion(values);
+  if (early) return early;
+  return {
+    kind: "issues",
+    options: {
+      ...savedSource(values, positionals, "issues"),
+      debug: bool(values, "debug"),
+      codes: list(values, "code").map((c) => c.toUpperCase()),
+      url: str(values, "url"),
+      severity: str(values, "severity") as IssuesOptions["severity"],
+      pillar: str(values, "pillar") as Pillar | null,
+      format: outputFormat(values),
+      outputPath: str(values, "output"),
+    },
+  };
+}
+
+function catalogFormat(values: Record<string, ParsedValue>): OutputFormat {
+  return outputFormat(values) === "json" ? "json" : "text";
+}
+
+function parseExplain(argv: string[]): Command {
+  const { values, positionals } = parseWithTable(argv, CATALOG_TABLE);
+  const early = helpOrVersion(values);
+  if (early) return early;
+  if (positionals.length !== 1) throw new UsageError("explain takes exactly one issue code, e.g. seo-audit explain TITLE_MISSING.");
+  return { kind: "explain", code: positionals[0].toUpperCase(), format: catalogFormat(values) };
+}
+
+function parseCodes(argv: string[]): Command {
+  const { values, positionals } = parseWithTable(argv, CATALOG_TABLE);
+  const early = helpOrVersion(values);
+  if (early) return early;
+  if (positionals.length > 0) throw new UsageError(`codes takes no positional arguments (got "${positionals.join(" ")}").`);
+  return { kind: "codes", format: catalogFormat(values), pillar: str(values, "pillar") as Pillar | null };
+}
+
+function parseReport(argv: string[]): Command {
+  const { values, positionals } = parseWithTable(argv, REPORT_TABLE);
+  const early = helpOrVersion(values);
+  if (early) return early;
+  const source = savedSource(values, positionals, "report");
+  const explicit = str(values, "format") as ReportFormat | null;
+  if (bool(values, "json") && explicit && explicit !== "json") throw new UsageError(`--json conflicts with --format ${explicit}.`);
+  const format: ReportFormat = bool(values, "json") ? "json" : (explicit ?? "markdown");
+  const outputPath = str(values, "output");
+  if (format === "pdf" && !outputPath) throw new UsageError("--format pdf needs --output <file.pdf> (PDF is binary).");
+  return { kind: "report", options: { ...source, debug: bool(values, "debug"), format, outputPath } };
+}
+
+function parseMcp(argv: string[]): Command {
+  const { values, positionals } = parseWithTable(argv, MCP_TABLE);
+  const early = helpOrVersion(values);
+  if (early) return early;
+  if (positionals.length > 0) throw new UsageError(`mcp takes no arguments (got "${positionals.join(" ")}"); it speaks MCP over stdio.`);
+  return { kind: "mcp", debug: bool(values, "debug") };
+}
+
+/** `--render auto` / `--render=auto` become `--render-mode=auto` (parseArgs booleans can't take values). */
+function normalizeRenderFlag(argv: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === "--") {
+      out.push(...argv.slice(i));
+      break;
+    }
+    if (a === "--render" && argv[i + 1] === "auto") {
+      out.push("--render-mode=auto");
+      i += 1;
+    } else if (a === "--render=auto") {
+      out.push("--render-mode=auto");
+    } else {
+      out.push(a);
+    }
+  }
+  return out;
 }
 
 function helpOrVersion(values: Record<string, ParsedValue>): Command | null {
@@ -270,17 +459,41 @@ function parseLogs(argv: string[]): Command {
     throw new UsageError(`--site must be an http(s) URL (got "${site}").`);
   }
 
+  const deprecations: string[] = [];
+  let logFormat = str(values, "log-format") as LogFormat | null;
+  const formatValue = str(values, "format");
+  let output: OutputFormat | null = null;
+  if (formatValue !== null) {
+    if ((LOG_FORMATS as readonly string[]).includes(formatValue)) {
+      if (logFormat !== null) {
+        throw new UsageError(`--format ${formatValue} conflicts with --log-format ${logFormat}; use --format for the output format.`);
+      }
+      logFormat = formatValue as LogFormat;
+      deprecations.push(
+        `--format ${formatValue} selects the input log format for one more version; use --log-format ${formatValue}. --format now selects the output format (text, json, agent, markdown, ndjson).`,
+      );
+    } else {
+      output = formatValue as OutputFormat;
+    }
+  }
+  if (bool(values, "json")) {
+    if (output !== null && output !== "json") throw new UsageError(`--json conflicts with --format ${output}.`);
+    output = "json";
+  }
+
   return {
     kind: "logs",
     options: {
       debug: bool(values, "debug"),
       path: positionals[0],
       site,
-      format: (str(values, "format") as LogFormat | null) ?? "auto",
+      logFormat: logFormat ?? "auto",
+      outputFormat: output ?? "text",
       verifyBots: !bool(values, "no-verify-bots"),
+      verifyConcurrency: int(values, "verify-concurrency"),
       since: str(values, "since"),
       until: str(values, "until"),
-      json: bool(values, "json"),
+      deprecations,
       outputPath: str(values, "output"),
       htmlReportPath: str(values, "html-report"),
       pdfReportPath: str(values, "pdf-report"),
@@ -291,7 +504,7 @@ function parseLogs(argv: string[]): Command {
 }
 
 function parseAudit(argv: string[]): Command {
-  const { values, positionals } = parseWithTable(argv, AUDIT_TABLE);
+  const { values, positionals } = parseWithTable(normalizeRenderFlag(argv), AUDIT_TABLE);
   const early = helpOrVersion(values);
   if (early) return early;
 
@@ -335,7 +548,13 @@ function parseAudit(argv: string[]): Command {
     topTerms: int(values, "top-terms") ?? 20,
     fromDirectory: str(values, "from-directory"),
     render: bool(values, "render"),
+    renderMode: str(values, "render-mode") === "auto" ? "auto" : bool(values, "render") ? "on" : "off",
     renderTimeoutMs: int(values, "render-timeout-ms"),
+    includeBodyText: bool(values, "include-body-text"),
+    hardMaxPages: int(values, "hard-max-pages"),
+    maxBodyBytes: int(values, "max-body-bytes"),
+    gscMaxRows: int(values, "gsc-max-rows"),
+    experimental: bool(values, "experimental"),
     retries: int(values, "retries") ?? 2,
     sampleSitemap: bool(values, "sample-sitemap"),
     seedSitemap: !bool(values, "no-sitemap-seed"),

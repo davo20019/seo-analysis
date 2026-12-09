@@ -26,8 +26,15 @@ export type FailOnSeverity = (typeof SEVERITIES)[number];
  * renderer in the command) to support a new format; `--json` stays an alias
  * for `--format json`.
  */
-export const OUTPUT_FORMATS = ["text", "json"] as const;
+export const OUTPUT_FORMATS = ["text", "json", "agent", "markdown", "ndjson"] as const;
 export type OutputFormat = (typeof OUTPUT_FORMATS)[number];
+
+/** Formats `seo-audit report` can re-render a saved crawl into. */
+export const REPORT_FORMATS = [...OUTPUT_FORMATS, "html", "pdf"] as const;
+export type ReportFormat = (typeof REPORT_FORMATS)[number];
+
+export const PILLARS = ["seo", "aeo", "agentic", "performance", "accessibility", "security"] as const;
+export type Pillar = (typeof PILLARS)[number];
 
 export const LOG_FORMATS = ["auto", "combined", "json", "cloudflare", "fastly"] as const;
 export type LogFormat = (typeof LOG_FORMATS)[number];

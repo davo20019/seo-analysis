@@ -149,8 +149,8 @@ describe("parseCommandLine: logs", () => {
       "--since", "2026-01-01", "--json", "--output", "o.json", "--fail-on", "low",
     ]);
     expect(o).toMatchObject({
-      path: "access.log", site: "https://x.test", format: "cloudflare", verifyBots: false,
-      since: "2026-01-01", json: true, outputPath: "o.json", failOnSeverity: "low",
+      path: "access.log", site: "https://x.test", logFormat: "cloudflare", verifyBots: false,
+      since: "2026-01-01", outputFormat: "json", outputPath: "o.json", failOnSeverity: "low",
     });
   });
 
