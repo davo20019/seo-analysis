@@ -1,5 +1,5 @@
 name: "SEO Audit"
-description: "Crawl-based SEO audit (technical, schema, sitemap, CrUX, JS rendering). Fails CI on regressions."
+description: "Crawl-based SEO audit (technical, schema, sitemap, CrUX, JS rendering). Fails CI on issues or regressions."
 branding:
   icon: "search"
   color: "purple"
@@ -8,6 +8,10 @@ inputs:
   url:
     description: "URL to crawl (required)."
     required: true
+  node-version:
+    description: "Node.js version used to run the audit (>= 20.18.1). Default 22."
+    required: false
+    default: "22"
   max-pages:
     description: "Maximum pages to crawl. Default 50."
     required: false
@@ -17,11 +21,19 @@ inputs:
     required: false
     default: ""
   render:
-    description: "Render pages with headless Chromium (true|false). Default false."
+    description: "Render pages with headless Chromium (true|false). Installs Playwright Chromium when true. Default false."
     required: false
     default: "false"
   fail-on:
-    description: "Exit non-zero if issues at this severity exist after the audit. One of: high, medium, low. Empty = never fail."
+    description: "Absolute gate: fail if ANY issue at this severity or above exists in this audit (high, medium or low). Empty = never fail."
+    required: false
+    default: ""
+  fail-on-regression:
+    description: "Regression gate: fail only if NEW issues at this severity or above appeared since the previous persisted crawl of the same URL and scope (CLI --fail-on). Needs crawl history: persist crawls-dir between runs (e.g. actions/cache). Empty = off."
+    required: false
+    default: ""
+  crawls-dir:
+    description: "Directory for persisted crawls (SEO_AUDIT_CRAWLS_DIR), used by fail-on-regression. Default ~/.config/seo-audit/crawls."
     required: false
     default: ""
   crux:
@@ -73,11 +85,11 @@ inputs:
     required: false
     default: ""
   include-paths:
-    description: "Comma-separated regex patterns; only crawl URLs matching at least one."
+    description: "Regex patterns, ONE PER LINE (use a YAML block scalar); only crawl URLs matching at least one. Comma-separated is accepted only when there is no newline (and then a pattern cannot contain a comma)."
     required: false
     default: ""
   exclude-paths:
-    description: "Comma-separated regex patterns; skip URLs matching any."
+    description: "Regex patterns, ONE PER LINE (use a YAML block scalar); skip URLs matching any. Comma-separated is accepted only when there is no newline."
     required: false
     default: ""
   output-json:
@@ -88,23 +100,30 @@ inputs:
     description: "Optional path to write an HTML report."
     required: false
     default: ""
+  output-pdf:
+    description: "Optional path to write a PDF report (installs Playwright Chromium)."
+    required: false
+    default: ""
 
 outputs:
   high-issues:
     description: "Total high-severity issues across all pages."
-    value: ${{ steps.parse.outputs.high }}
+    value: ${{ steps.run.outputs.high }}
   medium-issues:
     description: "Total medium-severity issues across all pages."
-    value: ${{ steps.parse.outputs.medium }}
+    value: ${{ steps.run.outputs.medium }}
   low-issues:
     description: "Total low-severity issues across all pages."
-    value: ${{ steps.parse.outputs.low }}
+    value: ${{ steps.run.outputs.low }}
   pages-crawled:
     description: "Number of pages successfully crawled."
-    value: ${{ steps.parse.outputs.pages }}
+    value: ${{ steps.run.outputs.pages }}
   report-path:
     description: "Path to the JSON report (relative to the consumer's workspace)."
     value: ${{ steps.run.outputs.report-path }}
+  exit-code:
+    description: "Exit code of the seo-audit CLI (0 ok, 1 regression gate tripped, 2 usage error, 3 runtime error)."
+    value: ${{ steps.run.outputs.exit-code }}
 
 runs:
   using: composite
@@ -112,17 +131,39 @@ runs:
     - name: Set up Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: "20"
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+        cache-dependency-path: ${{ github.action_path }}/package-lock.json
+
+    - name: Validate inputs
+      shell: bash
+      env:
+        SEO_INPUT_URL: ${{ inputs.url }}
+        SEO_INPUT_MAX_PAGES: ${{ inputs.max-pages }}
+        SEO_INPUT_CONCURRENCY: ${{ inputs.concurrency }}
+        SEO_INPUT_GSC_DAYS: ${{ inputs.gsc-days }}
+        SEO_INPUT_GA4_DAYS: ${{ inputs.ga4-days }}
+        SEO_INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        SEO_INPUT_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+        SEO_INPUT_INCLUDE_PATHS: ${{ inputs.include-paths }}
+        SEO_INPUT_EXCLUDE_PATHS: ${{ inputs.exclude-paths }}
+      run: node "$GITHUB_ACTION_PATH/scripts/action/run-audit.cjs" --validate-only
 
     - name: Install action dependencies
       shell: bash
       working-directory: ${{ github.action_path }}
-      run: npm ci || npm install
+      run: npm ci
 
     - name: Build CLI
       shell: bash
       working-directory: ${{ github.action_path }}
       run: npm run build
+
+    - name: Install Playwright Chromium
+      if: ${{ inputs.render == 'true' || inputs.output-pdf != '' }}
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npx playwright install --with-deps chromium
 
     - name: Run audit
       id: run
@@ -137,110 +178,19 @@ runs:
         SEO_INPUT_GSC: ${{ inputs.gsc }}
         SEO_INPUT_GSC_PROPERTY: ${{ inputs.gsc-property }}
         SEO_INPUT_GSC_DAYS: ${{ inputs.gsc-days }}
+        SEO_INPUT_GSC_KEY: ${{ inputs.gsc-service-account-key }}
         SEO_INPUT_GA4: ${{ inputs.ga4 }}
         SEO_INPUT_GA4_PROPERTY: ${{ inputs.ga4-property }}
         SEO_INPUT_GA4_DAYS: ${{ inputs.ga4-days }}
-        GOOGLE_APPLICATION_CREDENTIALS_JSON: ${{ inputs.ga4-service-account-key != '' && inputs.ga4-service-account-key || inputs.gsc-service-account-key }}
+        SEO_INPUT_GA4_KEY: ${{ inputs.ga4-service-account-key }}
         SEO_INPUT_USER_AGENT: ${{ inputs.user-agent }}
         SEO_INPUT_INCLUDE_PATHS: ${{ inputs.include-paths }}
         SEO_INPUT_EXCLUDE_PATHS: ${{ inputs.exclude-paths }}
         SEO_INPUT_OUTPUT_JSON: ${{ inputs.output-json }}
         SEO_INPUT_OUTPUT_HTML: ${{ inputs.output-html }}
+        SEO_INPUT_OUTPUT_PDF: ${{ inputs.output-pdf }}
+        SEO_INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        SEO_INPUT_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+        SEO_AUDIT_CRAWLS_DIR: ${{ inputs.crawls-dir }}
         CRUX_API_KEY: ${{ inputs.crux-api-key }}
-      run: |
-        set -euo pipefail
-        ARGS=("$SEO_INPUT_URL" "--json" "--output" "$SEO_INPUT_OUTPUT_JSON")
-
-        if [ -n "$SEO_INPUT_MAX_PAGES" ]; then
-          ARGS+=("--max-pages" "$SEO_INPUT_MAX_PAGES")
-        fi
-        if [ -n "$SEO_INPUT_CONCURRENCY" ]; then
-          ARGS+=("--concurrency" "$SEO_INPUT_CONCURRENCY")
-        fi
-        if [ "$SEO_INPUT_RENDER" = "true" ]; then
-          ARGS+=("--render")
-        fi
-        if [ "$SEO_INPUT_CRUX" = "true" ]; then
-          ARGS+=("--crux")
-        fi
-        if [ "$SEO_INPUT_AGENT_READINESS" = "true" ]; then
-          ARGS+=("--agent-readiness")
-        fi
-        if [ "$SEO_INPUT_GSC" = "true" ]; then
-          ARGS+=("--gsc")
-        fi
-        if [ -n "$SEO_INPUT_GSC_PROPERTY" ]; then
-          ARGS+=("--gsc-property" "$SEO_INPUT_GSC_PROPERTY")
-        fi
-        if [ -n "$SEO_INPUT_GSC_DAYS" ]; then
-          ARGS+=("--gsc-days" "$SEO_INPUT_GSC_DAYS")
-        fi
-        if [ "$SEO_INPUT_GA4" = "true" ]; then
-          ARGS+=("--ga4")
-        fi
-        if [ -n "$SEO_INPUT_GA4_PROPERTY" ]; then
-          ARGS+=("--ga4-property" "$SEO_INPUT_GA4_PROPERTY")
-        fi
-        if [ -n "$SEO_INPUT_GA4_DAYS" ]; then
-          ARGS+=("--ga4-days" "$SEO_INPUT_GA4_DAYS")
-        fi
-        if [ -n "$SEO_INPUT_USER_AGENT" ]; then
-          ARGS+=("--user-agent" "$SEO_INPUT_USER_AGENT")
-        fi
-        if [ -n "$SEO_INPUT_OUTPUT_HTML" ]; then
-          ARGS+=("--html-report" "$SEO_INPUT_OUTPUT_HTML")
-        fi
-
-        IFS=',' read -ra INCLUDES <<< "$SEO_INPUT_INCLUDE_PATHS"
-        for p in "${INCLUDES[@]}"; do
-          if [ -n "$p" ]; then ARGS+=("--include-path" "$p"); fi
-        done
-
-        IFS=',' read -ra EXCLUDES <<< "$SEO_INPUT_EXCLUDE_PATHS"
-        for p in "${EXCLUDES[@]}"; do
-          if [ -n "$p" ]; then ARGS+=("--exclude-path" "$p"); fi
-        done
-
-        node "${{ github.action_path }}/dist/cli.js" "${ARGS[@]}"
-        echo "report-path=$SEO_INPUT_OUTPUT_JSON" >> "$GITHUB_OUTPUT"
-
-    - name: Parse summary
-      id: parse
-      shell: bash
-      env:
-        REPORT_PATH: ${{ inputs.output-json }}
-      run: |
-        set -euo pipefail
-        node -e "
-          const fs = require('node:fs');
-          const raw = JSON.parse(fs.readFileSync(process.env.REPORT_PATH, 'utf8'));
-          const r = Array.isArray(raw) ? raw[0] : raw;
-          const t = r.summary.issueTotals;
-          const out = process.env.GITHUB_OUTPUT;
-          fs.appendFileSync(out, 'high=' + t.high + '\n');
-          fs.appendFileSync(out, 'medium=' + t.medium + '\n');
-          fs.appendFileSync(out, 'low=' + t.low + '\n');
-          fs.appendFileSync(out, 'pages=' + r.summary.crawledPages + '\n');
-        "
-
-    - name: Apply fail-on gate
-      if: ${{ inputs.fail-on != '' }}
-      shell: bash
-      env:
-        FAIL_ON: ${{ inputs.fail-on }}
-        HIGH: ${{ steps.parse.outputs.high }}
-        MEDIUM: ${{ steps.parse.outputs.medium }}
-        LOW: ${{ steps.parse.outputs.low }}
-      run: |
-        set -euo pipefail
-        case "$FAIL_ON" in
-          high) COUNT="$HIGH" ;;
-          medium) COUNT="$MEDIUM" ;;
-          low) COUNT="$LOW" ;;
-          *) echo "Invalid fail-on: $FAIL_ON (must be high|medium|low)"; exit 2 ;;
-        esac
-        if [ "$COUNT" -gt 0 ]; then
-          echo "::error::SEO audit failed: $COUNT $FAIL_ON-severity issue(s) detected."
-          exit 1
-        fi
-        echo "fail-on $FAIL_ON: 0 issues — passing."
+      run: node "$GITHUB_ACTION_PATH/scripts/action/run-audit.cjs"

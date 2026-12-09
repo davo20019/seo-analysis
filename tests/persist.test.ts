@@ -215,3 +215,105 @@ describe("listCrawls + recentCrawlsForUrl", () => {
     expect(recent).toHaveLength(1);
   });
 });
+
+describe("crawl scope keys", () => {
+  let tmp: string;
+  const ORIGINAL_ENV = process.env.SEO_AUDIT_CRAWLS_DIR;
+
+  beforeEach(async () => {
+    tmp = await mkdtemp(join(tmpdir(), "seo-audit-test-"));
+    process.env.SEO_AUDIT_CRAWLS_DIR = tmp;
+  });
+
+  afterEach(async () => {
+    if (ORIGINAL_ENV === undefined) delete process.env.SEO_AUDIT_CRAWLS_DIR;
+    else process.env.SEO_AUDIT_CRAWLS_DIR = ORIGINAL_ENV;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  const at = (s: string) => () => new Date(`2026-04-${s}T12:00:00.000Z`);
+
+  it("normalizeStartUrl ignores scheme, www, default port, trailing slash and fragment", async () => {
+    const { normalizeStartUrl } = await import("../src/persist.js");
+    expect(normalizeStartUrl("https://www.Example.com/blog/#x")).toBe("example.com/blog");
+    expect(normalizeStartUrl("http://example.com:80/blog")).toBe("example.com/blog");
+    expect(normalizeStartUrl("https://example.com/?a=1")).toBe("example.com/?a=1");
+  });
+
+  it("different start URLs on the same host do not compare against each other", async () => {
+    await persistCrawl(fixtureReport("https://example.com/a"), { now: at("01") });
+    const b = await persistCrawl(fixtureReport("https://example.com/b"), { now: at("02") });
+    expect(b.previousPath).toBeNull();
+    expect(b.isFirstForHost).toBe(false);
+  });
+
+  it("different scope options do not compare; same scope does", async () => {
+    const report = fixtureReport("https://example.com/");
+    const first = await persistCrawl(report, { now: at("01"), scope: { maxPages: 10 } });
+    const other = await persistCrawl(report, { now: at("02"), scope: { maxPages: 10, excludePathPatterns: ["/tag/"] } });
+    expect(other.previousPath).toBeNull();
+    const rendered = await persistCrawl(report, { now: at("03"), scope: { maxPages: 10, render: true } });
+    expect(rendered.previousPath).toBeNull();
+    const again = await persistCrawl(report, { now: at("04"), scope: { maxPages: 10 } });
+    expect(again.previousPath).toBe(first.path);
+    expect(again.scopeKey).toBe(first.scopeKey);
+  });
+
+  it("saves the scope in the file; loadCrawl strips it, loadCrawlWithScope returns it", async () => {
+    const { loadCrawlWithScope } = await import("../src/persist.js");
+    const report = fixtureReport("https://example.com/");
+    const r = await persistCrawl(report, { scope: { maxPages: 25, includePathPatterns: ["^/blog"] } });
+    expect(await loadCrawl(r.path)).toEqual(report);
+    const { scope } = await loadCrawlWithScope(r.path);
+    expect(scope).toMatchObject({ startUrl: "example.com/", maxPages: 25, includePathPatterns: ["^/blog"], render: false });
+  });
+
+  it("lists legacy <timestamp>.json files (scopeKey null) but never uses them as previous", async () => {
+    const { listCrawls, recentCrawlsForUrl } = await import("../src/persist.js");
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await mkdir(join(tmp, "example.com"), { recursive: true });
+    await writeFile(join(tmp, "example.com", "2026-03-01T12-00-00-000Z.json"), JSON.stringify(fixtureReport("https://example.com/")));
+    const entries = await listCrawls("example.com");
+    expect(entries[0]).toMatchObject({ timestamp: "2026-03-01T12-00-00-000Z", scopeKey: null });
+    const r = await persistCrawl(fixtureReport("https://example.com/"), { now: at("01") });
+    expect(r.previousPath).toBeNull();
+    // host-level lookups (log analysis baseline) still see everything, newest first
+    const recent = await recentCrawlsForUrl("https://example.com/", 5);
+    expect(recent.map((e) => e.timestamp)).toEqual(["2026-04-01T12-00-00-000Z", "2026-03-01T12-00-00-000Z"]);
+  });
+
+  it("recentCrawlsForScope filters by start URL + scope", async () => {
+    const { recentCrawlsForScope } = await import("../src/persist.js");
+    const report = fixtureReport("https://example.com/");
+    await persistCrawl(report, { now: at("01"), scope: { maxPages: 10 } });
+    await persistCrawl(report, { now: at("02"), scope: { maxPages: 50 } });
+    const hits = await recentCrawlsForScope("https://example.com/", { maxPages: 10 }, 5);
+    expect(hits.map((e) => e.timestamp)).toEqual(["2026-04-01T12-00-00-000Z"]);
+  });
+
+  it("selectDiffPair compares the newest crawl with the newest same-scope one", async () => {
+    const { selectDiffPair } = await import("../src/persist.js");
+    const report = fixtureReport("https://example.com/");
+    const a = await persistCrawl(report, { now: at("01"), scope: { maxPages: 10 } });
+    await persistCrawl(report, { now: at("02"), scope: { maxPages: 99 } });
+    await persistCrawl(fixtureReport("https://example.com/other"), { now: at("03") });
+    const c = await persistCrawl(report, { now: at("04"), scope: { maxPages: 10 } });
+    const pair = await selectDiffPair("https://example.com/");
+    expect(pair?.newer.path).toBe(c.path);
+    expect(pair?.older.path).toBe(a.path);
+    expect(pair?.warnings.join(" ")).toMatch(/different scope/);
+  });
+
+  it("selectDiffPair falls back to the host's two newest crawls with a warning", async () => {
+    const { selectDiffPair } = await import("../src/persist.js");
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await mkdir(join(tmp, "example.com"), { recursive: true });
+    await writeFile(join(tmp, "example.com", "2026-03-01T12-00-00-000Z.json"), JSON.stringify(fixtureReport("https://example.com/")));
+    const n = await persistCrawl(fixtureReport("https://example.com/"), { now: at("01") });
+    const pair = await selectDiffPair("https://example.com/");
+    expect(pair?.newer.path).toBe(n.path);
+    expect(pair?.older.timestamp).toBe("2026-03-01T12-00-00-000Z");
+    expect(pair?.warnings[0]).toMatch(/Not enough crawls/);
+    expect(await selectDiffPair("https://nothing.example/")).toBeNull();
+  });
+});
