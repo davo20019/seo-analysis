@@ -47,6 +47,7 @@ describe("analyzeLogs integration", () => {
       site: SITE,
       format: "combined",
       dnsResolver: googleResolver(),
+      ipRangeFetcher: async () => { throw new Error("offline in tests"); },
     });
     expect(r.bots.find((b) => b.name === "googlebot")?.hits).toBe(3);
     expect(r.baselineCrawl).toBeNull();
@@ -92,6 +93,7 @@ describe("analyzeLogs integration", () => {
       site: SITE,
       format: "combined",
       dnsResolver: googleResolver(),
+      ipRangeFetcher: async () => { throw new Error("offline in tests"); },
     });
     expect(r.baselineCrawl).not.toBeNull();
     // After URL normalization, agg keys are full URLs.
@@ -113,9 +115,52 @@ describe("analyzeLogs integration", () => {
       site: SITE,
       format: "combined",
       dnsResolver: failingResolver,
+      ipRangeFetcher: async () => { throw new Error("offline in tests"); },
     });
     expect(r.issues.find((i) => i.code === "LOG_DNS_UNAVAILABLE")).toBeDefined();
     expect(r.unverifiedBotHits).toBeGreaterThan(0);
     expect(r.spoofedHits).toBe(0);
+  });
+
+  it("counts every non-empty line and every unparseable line", async () => {
+    const log = [
+      "garbage line one",
+      FIXTURE_LOG.split("\n")[0],
+      "",
+      "garbage line two",
+      `1.2.3.4 - - [25/Apr/2026:10:15:23 +0000] "-" 408 0 "-" "-"`,
+      ""
+    ].join("\n");
+    const r = await analyzeLogs(streamFrom(log), {
+      site: SITE,
+      format: "combined",
+      verifyBots: false,
+    });
+    expect(r.totalLines).toBe(4);
+    expect(r.parseErrors).toBe(2);
+    expect(r.parseErrorSamples).toEqual(["garbage line one", "garbage line two"]);
+  });
+
+  it("joins log paths to a trailing-slash-stripped crawl (and vice versa)", async () => {
+    const page = (url: string, pageRank?: number) => ({
+      url, finalUrl: url, status: 200, contentType: "text/html", redirectChain: [],
+      checks: {} as never, issues: [], discoveredLinks: [],
+      ...(pageRank !== undefined ? { linkGraph: { pageRank, incomingInternalLinks: 0, outgoingInternalLinks: 0, wordCount: 1 } } : {}),
+    });
+    await persistCrawl({
+      startUrl: SITE,
+      pages: [page("https://example.com/about", 0.9), page("https://example.com/blog/", 0.8)],
+      summary: {} as never, infrastructure: {} as never, lighthouse: [],
+    } as never);
+    const ua = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+    const log = [
+      `66.249.66.1 - - [25/Apr/2026:10:15:23 +0000] "GET /about/ HTTP/1.1" 200 1 "-" "${ua}"`,
+      `66.249.66.1 - - [25/Apr/2026:10:15:24 +0000] "GET /blog HTTP/1.1" 200 1 "-" "${ua}"`,
+      `66.249.66.1 - - [25/Apr/2026:10:15:25 +0000] "GET /about/?utm_source=x HTTP/1.1" 200 1 "-" "${ua}"`,
+      "",
+    ].join("\n");
+    const r = await analyzeLogs(streamFrom(log), { site: SITE, format: "combined", verifyBots: false });
+    expect(r.orphans).toEqual([]);
+    expect(r.stalePriorities).toEqual([]);
   });
 });

@@ -130,6 +130,8 @@ export interface GscEnrichmentReport {
   matchedPages: number;
   unmatchedRows: number;
   error: string | null;
+  /** True when the GSC row cap was hit and some pages got no data. */
+  truncated?: boolean;
 }
 
 export interface PrioritySummaryEntry {
@@ -376,19 +378,71 @@ export interface LogTimeWindow {
   durationHours: number;
 }
 
+export type BotName =
+  | "googlebot"
+  | "google-inspectiontool"
+  | "googleother"
+  | "bingbot"
+  | "applebot"
+  | "duckduckbot"
+  | "yandexbot"
+  | "baiduspider"
+  | "gptbot"
+  | "oai-searchbot"
+  | "chatgpt-user"
+  | "claudebot"
+  | "claude-searchbot"
+  | "claude-user"
+  | "perplexitybot"
+  | "perplexity-user"
+  | "meta-externalagent"
+  | "meta-externalfetcher"
+  | "bytespider"
+  | "ccbot"
+  | "amazonbot"
+  | "mistralai-user"
+  | "cohere-ai"
+  | "other";
+
+/**
+ * search: search-engine crawler. ai-crawler: AI training/index crawler.
+ * ai-user: on-demand fetch triggered by a person using an AI assistant.
+ */
+export type BotCategory = "search" | "ai-crawler" | "ai-user" | "other";
+
+export type BotVerificationMethod = "ip-ranges" | "ip-ranges+reverse-dns" | "reverse-dns" | "none";
+
 export interface VerifiedBot {
-  name:
-    | "googlebot"
-    | "bingbot"
-    | "applebot"
-    | "duckduckbot"
-    | "claudebot"
-    | "gptbot"
-    | "perplexitybot"
-    | "other";
+  name: BotName;
   hits: number;
   uniqueUrls: number;
   uniqueIps: number;
+  category?: BotCategory;
+  /** Hits whose source IP was verified as the claimed bot. */
+  verifiedHits?: number;
+  /** Hits kept but not verified (no published method, DNS/range lookup failed, or verification off). */
+  unverifiedHits?: number;
+}
+
+export interface BotVerificationStats {
+  name: BotName;
+  vendor: string;
+  category: BotCategory;
+  method: BotVerificationMethod;
+  verifiedHits: number;
+  /** Claimed this UA but the IP is definitively not the vendor's. Excluded from findings. */
+  spoofedHits: number;
+  /** Could not be checked (no published method, transient DNS failure, IP list unavailable). */
+  unverifiableHits: number;
+}
+
+export interface AiTrafficSplit {
+  /** AI training/index crawlers (GPTBot, ClaudeBot, PerplexityBot, ...), spoofed hits excluded. */
+  crawlerHits: number;
+  crawlerVerifiedHits: number;
+  /** On-demand fetches for a user's AI prompt (ChatGPT-User, Claude-User, Perplexity-User, ...). */
+  userFetchHits: number;
+  userFetchVerifiedHits: number;
 }
 
 export interface OrphanFinding {
@@ -425,10 +479,16 @@ export interface LogAnalysisReport {
   format: string;
   totalLines: number;
   parseErrors: number;
+  /** First few unparseable lines (truncated), to help pick the right --format. */
+  parseErrorSamples?: string[];
   timeWindow: LogTimeWindow;
   bots: VerifiedBot[];
   spoofedHits: number;
   unverifiedBotHits: number;
+  /** Per-bot verified / spoofed / unverifiable counts. */
+  botVerification?: BotVerificationStats[];
+  /** AI crawler vs AI on-demand user fetch split (matters differently for AEO). */
+  aiTraffic?: AiTrafficSplit;
   baselineCrawl: LogAnalysisBaseline | null;
   orphans: OrphanFinding[];
   stalePriorities: StaleFinding[];
@@ -448,7 +508,12 @@ export interface DnsResolver {
   reverse: (ip: string) => Promise<string[]>;
   resolve4: (host: string) => Promise<string[]>;
   resolve6: (host: string) => Promise<string[]>;
+  /** Cancel outstanding queries (node:dns Resolver#cancel). Called when analysis ends. */
+  cancel?: () => void;
 }
+
+/** Fetches a vendor's published IP-range JSON (Google-style prefixes list). */
+export type IpRangeFetcher = (url: string) => Promise<unknown>;
 
 export interface AnalyzeLogsOptions {
   site: string;
@@ -458,6 +523,10 @@ export interface AnalyzeLogsOptions {
   until?: string;
   onProgress?: (event: LogAnalysisProgressEvent) => void;
   dnsResolver?: DnsResolver;
+  /** Fetcher for published bot IP ranges (OpenAI, Perplexity, Anthropic, Google). Default: fetch, 5s timeout. */
+  ipRangeFetcher?: IpRangeFetcher;
+  /** Max concurrent bot verifications (DNS / range checks). Default 32. */
+  verifyConcurrency?: number;
 }
 
 export type AnalyzeProgressPhase =

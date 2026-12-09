@@ -55,8 +55,8 @@ describe("createAggregator", () => {
     agg.add(entry({ url: "/c", ip: "2.2.2.2", bot: "bingbot" }));
     const out = agg.finish();
     expect(out.bots).toEqual([
-      { name: "googlebot", hits: 2, uniqueUrls: 2, uniqueIps: 1 },
-      { name: "bingbot", hits: 1, uniqueUrls: 1, uniqueIps: 1 },
+      { name: "googlebot", hits: 2, uniqueUrls: 2, uniqueIps: 1, verifiedHits: 2, unverifiedHits: 0 },
+      { name: "bingbot", hits: 1, uniqueUrls: 1, uniqueIps: 1, verifiedHits: 1, unverifiedHits: 0 },
     ]);
   });
 
@@ -75,5 +75,19 @@ describe("createAggregator", () => {
     expect(out.urls.size).toBe(0);
     expect(out.bots).toEqual([]);
     expect(out.timeWindow.durationHours).toBe(0);
+  });
+
+  it("orders timestamps by instant, not by string, across mixed UTC offsets", () => {
+    const agg = createAggregator();
+    // 10:00-07:00 == 17:00Z (later); 12:00+02:00 == 10:00Z (earlier)
+    agg.add(entry({ url: "/a", timestamp: "2026-11-01T10:00:00-07:00" }));
+    agg.add(entry({ url: "/a", timestamp: "2026-11-01T12:00:00+02:00" }));
+    const out = agg.finish();
+    const a = [...out.urls.values()][0];
+    expect(a.firstSeen).toBe("2026-11-01T12:00:00+02:00");
+    expect(a.lastSeen).toBe("2026-11-01T10:00:00-07:00");
+    expect(out.timeWindow.earliest).toBe("2026-11-01T12:00:00+02:00");
+    expect(out.timeWindow.latest).toBe("2026-11-01T10:00:00-07:00");
+    expect(out.timeWindow.durationHours).toBe(7);
   });
 });

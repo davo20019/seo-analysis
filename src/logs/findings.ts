@@ -5,32 +5,96 @@ import type {
   StaleFinding,
   StatusMismatchFinding,
 } from "../types.js";
-import type { AggResult } from "./aggregate.js";
+import type { AggResult, UrlAgg } from "./aggregate.js";
+import { isPageLikeUrl, urlJoinKey, urlJoinKeyWithoutQuery } from "./url-key.js";
 
 const ORPHAN_CAP = 200;
 const MISMATCH_CAP = 200;
 const STALE_DAYS = 30;
 const STALE_TOP_N = 100;
 
+interface KeyedAgg {
+  url: string;
+  agg: UrlAgg;
+  pageHits: number;
+}
+
+function pageHitsOf(u: UrlAgg): number {
+  if (u.pageHits !== undefined) return u.pageHits;
+  let n = 0;
+  for (const [code, count] of u.statusCounts) if (code >= 200 && code < 300) n += count;
+  return n;
+}
+
+function mergeUrlAgg(a: UrlAgg, b: UrlAgg): UrlAgg {
+  const statusCounts = new Map(a.statusCounts);
+  for (const [code, count] of b.statusCounts) statusCounts.set(code, (statusCounts.get(code) ?? 0) + count);
+  const firstA = a.firstSeenMs ?? Date.parse(a.firstSeen);
+  const firstB = b.firstSeenMs ?? Date.parse(b.firstSeen);
+  const lastA = a.lastSeenMs ?? Date.parse(a.lastSeen);
+  const lastB = b.lastSeenMs ?? Date.parse(b.lastSeen);
+  return {
+    url: a.url,
+    hits: a.hits + b.hits,
+    pageHits: pageHitsOf(a) + pageHitsOf(b),
+    bots: new Set([...a.bots, ...b.bots]),
+    statusCounts,
+    firstSeen: firstB < firstA ? b.firstSeen : a.firstSeen,
+    lastSeen: lastB > lastA ? b.lastSeen : a.lastSeen,
+    firstSeenMs: Math.min(firstA, firstB),
+    lastSeenMs: Math.max(lastA, lastB),
+  };
+}
+
+/**
+ * Re-key aggregated URLs on the normalized join key, merging variants
+ * (trailing slash, tracking params, www) and preferring the plainest URL for display.
+ */
+function indexAggByKey(agg: AggResult): Map<string, KeyedAgg> {
+  const out = new Map<string, KeyedAgg>();
+  for (const [mapKey, u] of agg.urls) {
+    const display = u.url ?? mapKey;
+    const key = urlJoinKey(display);
+    const prev = out.get(key);
+    if (prev === undefined) {
+      out.set(key, { url: display, agg: u, pageHits: pageHitsOf(u) });
+      continue;
+    }
+    const merged = mergeUrlAgg(prev.agg, u);
+    const preferNew = display.length < prev.url.length;
+    out.set(key, { url: preferNew ? display : prev.url, agg: merged, pageHits: pageHitsOf(merged) });
+  }
+  return out;
+}
+
+function crawlKeys(crawl: SiteReport): Set<string> {
+  const keys = new Set<string>();
+  for (const p of crawl.pages) {
+    keys.add(urlJoinKey(p.url));
+    if (p.finalUrl && p.finalUrl !== p.url) keys.add(urlJoinKey(p.finalUrl));
+  }
+  return keys;
+}
+
 export function findOrphans(
   agg: AggResult,
   crawl: SiteReport,
   dnsAvailable: boolean
 ): { findings: OrphanFinding[]; issues: Issue[] } {
-  const crawlUrls = new Set<string>();
-  for (const p of crawl.pages) {
-    crawlUrls.add(p.url);
-    if (p.finalUrl !== p.url) crawlUrls.add(p.finalUrl);
-  }
+  const crawled = crawlKeys(crawl);
   const findings: OrphanFinding[] = [];
-  for (const [url, u] of agg.urls) {
-    if (crawlUrls.has(url)) continue;
+  for (const [key, k] of indexAggByKey(agg)) {
+    // Only 2xx GET/HEAD hits on HTML-ish URLs can be orphan *pages*.
+    if (k.pageHits === 0) continue;
+    if (!isPageLikeUrl(k.url)) continue;
+    if (crawled.has(key)) continue;
+    if (crawled.has(urlJoinKeyWithoutQuery(k.url))) continue;
     findings.push({
-      url,
-      hits: u.hits,
-      bots: [...u.bots].sort(),
-      firstSeen: u.firstSeen,
-      lastSeen: u.lastSeen
+      url: k.url,
+      hits: k.pageHits,
+      bots: [...k.agg.bots].sort(),
+      firstSeen: k.agg.firstSeen,
+      lastSeen: k.agg.lastSeen
     });
   }
   findings.sort((a, b) => b.hits - a.hits);
@@ -58,9 +122,10 @@ export function findStalePriorities(
     .slice(0, STALE_TOP_N);
 
   const endMs = Date.parse(windowEnd);
+  const byKey = indexAggByKey(agg);
   const findings: StaleFinding[] = [];
   for (const p of ranked) {
-    const u = agg.urls.get(p.url);
+    const u = byKey.get(urlJoinKey(p.url))?.agg ?? byKey.get(urlJoinKey(p.finalUrl))?.agg;
     if (u === undefined) {
       findings.push({
         url: p.url,
@@ -70,7 +135,7 @@ export function findStalePriorities(
       });
       continue;
     }
-    const lastMs = Date.parse(u.lastSeen);
+    const lastMs = u.lastSeenMs ?? Date.parse(u.lastSeen);
     const days = Math.round((endMs - lastMs) / 86_400_000);
     if (days > STALE_DAYS) {
       findings.push({
@@ -98,11 +163,18 @@ export function findStatusMismatches(
   agg: AggResult,
   crawl: SiteReport
 ): { findings: StatusMismatchFinding[]; issues: Issue[] } {
-  const crawlByUrl = new Map<string, number>();
-  for (const p of crawl.pages) crawlByUrl.set(p.url, p.status);
+  const crawlByKey = new Map<string, number>();
+  for (const p of crawl.pages) {
+    crawlByKey.set(urlJoinKey(p.url), p.status);
+    if (p.finalUrl && p.finalUrl !== p.url && !crawlByKey.has(urlJoinKey(p.finalUrl))) {
+      crawlByKey.set(urlJoinKey(p.finalUrl), p.status);
+    }
+  }
   const findings: StatusMismatchFinding[] = [];
-  for (const [url, u] of agg.urls) {
-    const crawlStatus = crawlByUrl.get(url);
+  for (const [key, k] of indexAggByKey(agg)) {
+    const url = k.url;
+    const u = k.agg;
+    const crawlStatus = crawlByKey.get(key);
     if (crawlStatus !== 200) continue;
     const errorStatuses = new Map<number, number>();
     for (const [code, count] of u.statusCounts) {

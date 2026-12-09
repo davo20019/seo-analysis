@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, readFile, writeFile, chmod } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 
 import { GoogleServiceAccountAuth } from "./enrichment/google-auth.js";
@@ -125,12 +125,72 @@ async function detectGcloud(): Promise<GcloudInfo> {
   return { available: true, account, project };
 }
 
-async function runAutomatedSetup(project: string): Promise<string> {
+export interface SetupDeps {
+  exec: (cmd: string, args: string[]) => Promise<{ stdout: string; stderr: string }>;
+  keyDir: string;
+  keyPath: string;
+  log: (line: string) => void;
+}
+
+function defaultDeps(): SetupDeps {
+  return {
+    exec: async (cmd, args) => {
+      const { stdout, stderr } = await execFileAsync(cmd, args);
+      return { stdout: String(stdout), stderr: String(stderr) };
+    },
+    keyDir: KEY_DIR,
+    keyPath: KEY_PATH,
+    log: (line) => console.log(line),
+  };
+}
+
+function errText(err: unknown): string {
+  return ((err as { stderr?: string }).stderr || (err as Error).message || String(err)).trim();
+}
+
+interface LocalKey {
+  privateKeyId: string;
+}
+
+/** A local key is reusable when it's a well-formed key for this exact service account. */
+async function readReusableKey(keyPath: string, email: string): Promise<LocalKey | null> {
+  try {
+    const parsed = JSON.parse(await readFile(keyPath, "utf8")) as Record<string, unknown>;
+    if (
+      parsed.type === "service_account" &&
+      parsed.client_email === email &&
+      typeof parsed.private_key_id === "string" &&
+      typeof parsed.private_key === "string" &&
+      parsed.private_key.includes("PRIVATE KEY")
+    ) {
+      return { privateKeyId: parsed.private_key_id };
+    }
+  } catch {
+    // missing or malformed: not reusable
+  }
+  return null;
+}
+
+/** Returns the active user-managed key ids, or null if gcloud couldn't list them. */
+async function listActiveKeyIds(deps: SetupDeps, email: string, project: string): Promise<Set<string> | null> {
+  try {
+    const { stdout } = await deps.exec("gcloud", [
+      "iam", "service-accounts", "keys", "list",
+      `--iam-account=${email}`, `--project=${project}`, "--managed-by=user", "--format=value(name)",
+    ]);
+    const ids = stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => l.slice(l.lastIndexOf("/") + 1));
+    return new Set(ids);
+  } catch {
+    return null;
+  }
+}
+
+export async function runAutomatedSetup(project: string, deps: SetupDeps = defaultDeps()): Promise<string> {
   const fullEmail = `${SA_NAME}@${project}.iam.gserviceaccount.com`;
 
-  process.stdout.write(`Creating service account ${SA_NAME}… `);
+  deps.log(`Creating service account ${SA_NAME}…`);
   try {
-    await execFileAsync("gcloud", [
+    await deps.exec("gcloud", [
       "iam",
       "service-accounts",
       "create",
@@ -138,37 +198,72 @@ async function runAutomatedSetup(project: string): Promise<string> {
       `--display-name=${SA_DISPLAY}`,
       `--project=${project}`,
     ]);
-    console.log("✓");
+    deps.log("  ✓ created");
   } catch (err) {
-    const message = (err as { stderr?: string }).stderr ?? (err as Error).message;
+    const message = errText(err);
     if (/already exists/i.test(message)) {
-      console.log("(already exists, reusing)");
+      deps.log("  (already exists, reusing)");
     } else {
-      throw new Error(`gcloud iam service-accounts create failed: ${message.trim()}`);
+      throw new Error(`gcloud iam service-accounts create failed: ${message}`);
     }
   }
 
-  await mkdir(KEY_DIR, { recursive: true });
+  // Private directory for the key: 0700 even if it already existed with wider perms.
+  await mkdir(deps.keyDir, { recursive: true, mode: 0o700 });
+  await chmod(deps.keyDir, 0o700);
 
-  process.stdout.write(`Downloading key to ${KEY_PATH}… `);
-  try {
-    await execFileAsync("gcloud", [
-      "iam",
-      "service-accounts",
-      "keys",
-      "create",
-      KEY_PATH,
-      `--iam-account=${fullEmail}`,
-      `--project=${project}`,
-    ]);
-    console.log("✓");
-  } catch (err) {
-    const message = (err as { stderr?: string }).stderr ?? (err as Error).message;
-    throw new Error(`gcloud iam service-accounts keys create failed: ${message.trim()}`);
+  // Every `keys create` mints a new key (10 per account max, none ever revoked), so
+  // reuse the local key when it is still valid.
+  let keyId: string | null = null;
+  const existing = await readReusableKey(deps.keyPath, fullEmail);
+  if (existing !== null) {
+    const active = await listActiveKeyIds(deps, fullEmail, project);
+    if (active === null || active.has(existing.privateKeyId)) {
+      await chmod(deps.keyPath, 0o600);
+      deps.log(`Reusing existing key ${existing.privateKeyId} at ${deps.keyPath}`);
+      keyId = existing.privateKeyId;
+    } else {
+      deps.log(`Existing key ${existing.privateKeyId} is no longer active; creating a new one.`);
+    }
   }
 
-  await chmod(KEY_PATH, 0o600);
-  return KEY_PATH;
+  if (keyId === null) {
+    deps.log(`Downloading key to ${deps.keyPath}…`);
+    // gcloud writes into a fresh 0700 temp dir next to the target; the file is
+    // locked down to 0600 there and then atomically renamed into place, so the
+    // key is never readable by others and never half-written at the final path.
+    const tmpDir = await mkdtemp(join(deps.keyDir, ".key-"));
+    const tmpKey = join(tmpDir, "key.json");
+    try {
+      try {
+        await deps.exec("gcloud", [
+          "iam",
+          "service-accounts",
+          "keys",
+          "create",
+          tmpKey,
+          `--iam-account=${fullEmail}`,
+          `--project=${project}`,
+        ]);
+      } catch (err) {
+        throw new Error(`gcloud iam service-accounts keys create failed: ${errText(err)}`);
+      }
+      await chmod(tmpKey, 0o600);
+      await rename(tmpKey, deps.keyPath);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+    keyId = (await readReusableKey(deps.keyPath, fullEmail))?.privateKeyId ?? "(unknown)";
+    deps.log(`  ✓ key ${keyId}`);
+  }
+
+  deps.log("");
+  deps.log("Older runs may have left unused keys on this service account (max 10 per account).");
+  deps.log("List them:");
+  deps.log(`  gcloud iam service-accounts keys list --iam-account=${fullEmail} --project=${project} --managed-by=user`);
+  deps.log(`Delete any key other than the current one (${keyId}):`);
+  deps.log(`  gcloud iam service-accounts keys delete KEY_ID --iam-account=${fullEmail} --project=${project}`);
+  return deps.keyPath;
 }
 
 function printManualInstructions(): void {
@@ -182,8 +277,8 @@ function printManualInstructions(): void {
   console.log("  4. Skip the \"Grant access\" step (no GCP roles needed).");
   console.log("  5. Open the new service account → \"Keys\" tab → \"Add key\" → \"JSON\".");
   console.log(`  6. Save the downloaded JSON to ${KEY_PATH}`);
-  console.log("     (mkdir -p ~/.config/seo-audit && mv ~/Downloads/*.json ~/.config/seo-audit/gsc-key.json)");
-  console.log("  7. chmod 600 the file.");
+  console.log("     (mkdir -p -m 700 ~/.config/seo-audit && mv ~/Downloads/*.json ~/.config/seo-audit/gsc-key.json)");
+  console.log("  7. chmod 700 ~/.config/seo-audit && chmod 600 ~/.config/seo-audit/gsc-key.json");
   console.log("");
   console.log("Then grant the service-account email Restricted access in Search Console:");
   console.log(`  ${GSC_USERS_URL}`);
@@ -227,5 +322,5 @@ export const _internal = {
   detectGcloud,
   readClientEmail,
   printManualInstructions,
-  ensureDir: () => mkdir(dirname(KEY_PATH), { recursive: true }).then(() => writeFile),
+  ensureDir: () => mkdir(KEY_DIR, { recursive: true, mode: 0o700 }),
 };

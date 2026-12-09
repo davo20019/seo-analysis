@@ -24,8 +24,13 @@ export interface GscFetchResult {
   startDate: string;
   endDate: string;
   totalRows: number;
+  /** True when more rows existed than `maxRows`; the extra pages got no GSC data. */
+  truncated: boolean;
+  maxRows: number;
   metrics: Map<string, GscPageMetrics>;
 }
+
+export const DEFAULT_GSC_MAX_ROWS = 100_000;
 
 export interface GscOptions {
   property?: string;
@@ -37,6 +42,10 @@ export interface GscOptions {
    */
   auth: GoogleAccessTokenProvider;
   fetcher?: typeof fetch;
+  /** Row cap across all pages of searchAnalytics.query. Default 100,000. */
+  maxRows?: number;
+  /** Receives non-fatal warnings (e.g. truncation). Default: write to stderr. */
+  onWarning?: (message: string) => void;
 }
 
 export class GscEnrichmentSource implements EnrichmentSource<GscPageMetrics> {
@@ -63,13 +72,23 @@ export class GscEnrichmentSource implements EnrichmentSource<GscPageMetrics> {
     const endDate = formatDate(new Date());
     const startDate = formatDate(new Date(Date.now() - days * 24 * 60 * 60 * 1000));
 
-    const rows = await queryAllPages(property, startDate, endDate, accessToken, fetcher);
+    const maxRows = Math.max(1, Math.floor(this.opts.maxRows ?? DEFAULT_GSC_MAX_ROWS));
+    const { rows, truncated } = await queryAllPages(property, startDate, endDate, accessToken, fetcher, maxRows);
     const metrics = buildMetricsMap(rows);
+    if (truncated) {
+      const warn = this.opts.onWarning ?? ((m: string) => process.stderr.write(`Warning: ${m}\n`));
+      warn(
+        `GSC data for ${property} was truncated at ${maxRows} rows; pages beyond the cap have no GSC metrics. ` +
+          "Raise the row cap or shorten the date range to get complete data.",
+      );
+    }
     this.lastResult = {
       property,
       startDate,
       endDate,
       totalRows: rows.length,
+      truncated,
+      maxRows,
       metrics,
     };
     return metrics;
@@ -135,13 +154,14 @@ async function queryAllPages(
   endDate: string,
   accessToken: string,
   fetcher: typeof fetch,
-): Promise<SearchAnalyticsRow[]> {
+  maxRows: number,
+): Promise<{ rows: SearchAnalyticsRow[]; truncated: boolean }> {
   const PAGE_SIZE = 25_000;
-  const MAX_TOTAL_ROWS = 100_000;
   const allRows: SearchAnalyticsRow[] = [];
   let startRow = 0;
+  let lastPageFull = false;
 
-  while (allRows.length < MAX_TOTAL_ROWS) {
+  const query = async (rowStart: number, rowLimit: number): Promise<SearchAnalyticsRow[]> => {
     const url = `${GSC_API_BASE}/sites/${encodeURIComponent(property)}/searchAnalytics/query`;
     const response = await fetcher(url, {
       method: "POST",
@@ -153,8 +173,8 @@ async function queryAllPages(
         startDate,
         endDate,
         dimensions: ["page"],
-        rowLimit: PAGE_SIZE,
-        startRow,
+        rowLimit,
+        startRow: rowStart,
       }),
     });
     if (!response.ok) {
@@ -162,13 +182,25 @@ async function queryAllPages(
       throw new Error(`GSC searchAnalytics.query failed (${response.status}): ${text}`);
     }
     const body = (await response.json()) as { rows?: SearchAnalyticsRow[] };
-    const rows = body.rows ?? [];
-    allRows.push(...rows);
-    if (rows.length < PAGE_SIZE) break;
+    return body.rows ?? [];
+  };
+
+  while (allRows.length < maxRows) {
+    const limit = Math.min(PAGE_SIZE, maxRows - allRows.length);
+    const rows = await query(startRow, limit);
+    allRows.push(...rows.slice(0, limit));
+    lastPageFull = rows.length >= limit;
+    if (!lastPageFull) break;
     startRow += rows.length;
   }
 
-  return allRows;
+  let truncated = false;
+  if (allRows.length >= maxRows && lastPageFull) {
+    // Cap reached on a full page: probe one row past the cap to tell "exactly
+    // maxRows rows" apart from "more rows were left behind".
+    truncated = (await query(startRow, 1)).length > 0;
+  }
+  return { rows: allRows, truncated };
 }
 
 function buildMetricsMap(rows: SearchAnalyticsRow[]): Map<string, GscPageMetrics> {
@@ -186,7 +218,25 @@ function buildMetricsMap(rows: SearchAnalyticsRow[]): Map<string, GscPageMetrics
       },
     ]);
   }
-  return indexByCanonicalUrl(entries);
+  return indexByCanonicalUrl(entries, mergeGscMetrics);
+}
+
+/**
+ * Combine two GSC rows for the same page: clicks/impressions add up, CTR is
+ * recomputed, position is the impression-weighted average.
+ */
+export function mergeGscMetrics(a: GscPageMetrics, b: GscPageMetrics): GscPageMetrics {
+  const clicks = a.clicks + b.clicks;
+  const impressions = a.impressions + b.impressions;
+  return {
+    clicks,
+    impressions,
+    ctr: impressions > 0 ? clicks / impressions : 0,
+    position:
+      impressions > 0
+        ? (a.position * a.impressions + b.position * b.impressions) / impressions
+        : (a.position + b.position) / 2,
+  };
 }
 
 function formatDate(date: Date): string {

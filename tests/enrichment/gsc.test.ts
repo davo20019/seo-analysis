@@ -139,6 +139,62 @@ describe("GscEnrichmentSource", () => {
   });
 });
 
+describe("GscEnrichmentSource row cap", () => {
+  function pagingMock(totalRows: number, seen: Array<{ startRow: number; rowLimit: number }>): typeof fetch {
+    return async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("https://oauth2.googleapis.com/token")) {
+        return new Response(JSON.stringify({ access_token: "t", expires_in: 3600 }), { status: 200 });
+      }
+      if (url.endsWith("/searchAnalytics/query")) {
+        const body = JSON.parse(String(init?.body)) as { startRow: number; rowLimit: number };
+        seen.push(body);
+        const n = Math.max(0, Math.min(body.rowLimit, totalRows - body.startRow));
+        const rows = Array.from({ length: n }, (_, i) => ({
+          keys: [`https://example.com/p${body.startRow + i}`], clicks: 1, impressions: 2, ctr: 0.5, position: 3,
+        }));
+        return new Response(JSON.stringify({ rows }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    };
+  }
+
+  it("warns and flags truncation when the row cap is hit", async () => {
+    const seen: Array<{ startRow: number; rowLimit: number }> = [];
+    const warnings: string[] = [];
+    const mock = pagingMock(10, seen);
+    const source = new GscEnrichmentSource({
+      property: "sc-domain:example.com",
+      auth: new GoogleServiceAccountAuth({ json: testServiceAccountJson() }, mock),
+      fetcher: mock,
+      maxRows: 4,
+      onWarning: (m) => warnings.push(m),
+    });
+    const map = await source.fetch("https://example.com", "https://example.com/");
+    expect(source.lastResult?.totalRows).toBe(4);
+    expect(source.lastResult?.truncated).toBe(true);
+    expect(map.size).toBeGreaterThan(0);
+    expect(warnings.join("\n")).toMatch(/4 rows/);
+    expect(seen.every((s) => s.rowLimit <= 4)).toBe(true);
+  });
+
+  it("does not flag truncation when the data fits exactly", async () => {
+    const seen: Array<{ startRow: number; rowLimit: number }> = [];
+    const warnings: string[] = [];
+    const mock = pagingMock(4, seen);
+    const source = new GscEnrichmentSource({
+      property: "sc-domain:example.com",
+      auth: new GoogleServiceAccountAuth({ json: testServiceAccountJson() }, mock),
+      fetcher: mock,
+      maxRows: 4,
+      onWarning: (m) => warnings.push(m),
+    });
+    await source.fetch("https://example.com", "https://example.com/");
+    expect(source.lastResult?.truncated).toBe(false);
+    expect(warnings).toEqual([]);
+  });
+});
+
 function mockFetchWithRows(rows: unknown[]): typeof fetch {
   return async (input) => {
     const url = typeof input === "string" ? input : input.toString();
