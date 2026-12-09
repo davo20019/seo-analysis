@@ -8,6 +8,29 @@ export function originOf(url: string): string {
   }
 }
 
+/**
+ * The origin most crawled pages live on (the start URL's origin wins ties).
+ * When https://example.com redirects to https://www.example.com, paths in the
+ * reports are relative to the www origin instead of every URL being absolute.
+ */
+export function primaryOrigin(startUrl: string, pageUrls: string[]): string {
+  const start = originOf(startUrl);
+  const counts = new Map<string, number>();
+  for (const u of pageUrls) {
+    const o = originOf(u);
+    if (o) counts.set(o, (counts.get(o) ?? 0) + 1);
+  }
+  let best = start;
+  let bestCount = counts.get(start) ?? 0;
+  for (const [o, n] of [...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (n > bestCount) {
+      best = o;
+      bestCount = n;
+    }
+  }
+  return best;
+}
+
 /** Path segments without empty parts ("/blog/a/" → ["blog", "a"]). */
 export function segments(url: string): string[] {
   try {

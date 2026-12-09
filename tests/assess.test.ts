@@ -192,3 +192,12 @@ describe("assessReport: plan, policy, protocols", () => {
     expect(x.nextCommands.some((c) => c.includes("--render"))).toBe(true);
   });
 });
+
+describe("primaryOrigin", () => {
+  it("uses the origin most pages were served from after a redirect", async () => {
+    const { primaryOrigin } = await import("../src/assess/urls.js");
+    expect(primaryOrigin("https://example.com/", ["https://www.example.com/", "https://www.example.com/a"])).toBe("https://www.example.com");
+    expect(primaryOrigin("https://example.com/", ["https://example.com/", "https://www.example.com/a"])).toBe("https://example.com");
+    expect(primaryOrigin("https://example.com/", [])).toBe("https://example.com");
+  });
+});

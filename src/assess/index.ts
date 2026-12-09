@@ -24,7 +24,7 @@ import type {
   RenderOnlyCheck,
   RootCauseGroup,
 } from "./types.js";
-import { originOf } from "./urls.js";
+import { primaryOrigin } from "./urls.js";
 
 export * from "./types.js";
 export { collectIssueInstances, htmlPageUrls } from "./collect.js";
@@ -224,7 +224,7 @@ export function assessReport(report: SiteReport, opts: AssessOptions = {}): Asse
 
   return {
     site: report.startUrl,
-    origin: originOf(report.startUrl),
+    origin: primaryOrigin(report.startUrl, report.pages.map((p) => p.finalUrl)),
     platform: platform
       ? {
           id: platform.id,
