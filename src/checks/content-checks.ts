@@ -331,7 +331,7 @@ export function checkByline(ctx: ArticleContext): Issue[] {
   if (bylineElement) return [];
   return [{
     code: "CONTENT_BYLINE_MISSING",
-    severity: "medium",
+    severity: hasArticleSchema(ctx.nodes) ? "medium" : "low",
     message: "This article-like page has no author information (no visible byline, author meta, rel=author or schema author).",
     recommendation:
       "Add a visible byline that links to an author page. Google encourages accurate authorship information, and readers and AI systems use it to judge who stands behind the content.",
@@ -360,10 +360,15 @@ export function checkContentDate(ctx: ArticleContext): Issue[] {
   if ($('meta[property="article:published_time" i], meta[property="article:modified_time" i]').attr("content")?.trim()) return [];
   const head = ctx.mainText.slice(0, Math.max(200, Math.ceil(ctx.mainText.length * 0.3)));
   if (VISIBLE_DATE_PATTERNS.some((re) => re.test(head))) return [];
+  // Pages that declare Article/BlogPosting/NewsArticle schema claim to be dated
+  // articles; og:type=article or a /blog/ path alone is a weak signal, often
+  // set on evergreen lesson or landing pages, so those get low severity.
   return [{
     code: "CONTENT_DATE_MISSING",
-    severity: "medium",
-    message: "This article-like page shows no published or updated date (none visible near the top, no <time>, no article date meta, no schema date).",
+    severity: hasArticleSchema(ctx.nodes) ? "medium" : "low",
+    message: hasArticleSchema(ctx.nodes)
+      ? "This page declares Article schema but shows no published or updated date (none visible near the top, no <time>, no article date meta, no schema date)."
+      : "This article-like page (og:type=article or a blog/news URL) shows no published or updated date. Ignore if it is evergreen content.",
     recommendation:
       "Show a visible, labeled published or updated date and mirror it in datePublished and dateModified. Studies report that AI assistants, ChatGPT especially, favor fresher content.",
   }];

@@ -311,10 +311,10 @@ export const V09_DEFINITIONS: IssueDefinition[] = [
   },
   {
     code: "CONTENT_DATE_MISSING",
-    severity: "medium",
+    severity: "low",
     pillar: "aeo",
     title: "Article without a visible date",
-    why: "Google uses visible dates and structured dates to show when content was published or updated. Studies report that AI assistants favor fresher content.",
+    why: "Google reads visible and structured dates to understand when a page was published or updated, and its docs explain how to specify them; a date is not required. Studies report that AI assistants favor fresher content. Medium when the page declares Article schema, low otherwise.",
     fix: "Show a labelled published or updated date near the top, and mirror it in datePublished and dateModified.",
     platformFixes: {
       wordpress: "Enable post dates in the theme (Customizer or theme settings); many themes hide them by default.",
@@ -325,7 +325,7 @@ export const V09_DEFINITIONS: IssueDefinition[] = [
       wix: "Wix Blog settings → Display → show the publish date.",
       drupal: "Show the 'Authored on' field in the content type's display settings.",
     },
-    evidence: "official",
+    evidence: "practitioner",
     sources: [SRC.publicationDates, SRC.freshContent],
     scope: "page",
   },

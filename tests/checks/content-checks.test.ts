@@ -167,6 +167,12 @@ describe("article-like content checks", () => {
     expect(checkContentDate({ ...c, mainText: `Posted 12 March 2026. ${words(50)}` })).toEqual([]);
     expect(checkContentDate({ ...c, mainText: `Publicado el 5 de marzo de 2026. ${words(50)}` })).toEqual([]);
   });
+  it("CONTENT_DATE_MISSING: medium with Article schema, low on og:type/path signals alone", () => {
+    const withSchema = checkContentDate(ctx("<html></html>", undefined, [{ "@type": "BlogPosting", headline: "x" }]));
+    expect(withSchema.map((i) => i.severity)).toEqual(["medium"]);
+    const ogOnly = checkContentDate(ctx(`<html><head><meta property="og:type" content="article"></head></html>`, "https://a.test/en/capsules/01-x"));
+    expect(ogOnly.map((i) => i.severity)).toEqual(["low"]);
+  });
   it("CONTENT_DATE_MISSING: skips evergreen paths without Article schema", () => {
     expect(checkContentDate(ctx("<html></html>", "https://a.test/docs/blog/setup"))).toEqual([]);
   });
