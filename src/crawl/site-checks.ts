@@ -2,6 +2,7 @@ import { matchKeywordsOnPage } from "../keywords.js";
 import type { PageTextContent } from "../keywords.js";
 import type { DuplicateGroup, InfrastructureReport, PageReport, Severity, SiteSummary } from "../types.js";
 import {
+  buildPageLookup,
   getPrimaryLangTag,
   isHtmlContentType,
   isIndexableHtmlPage,
@@ -92,8 +93,7 @@ export function applyDuplicateIssues(
 }
 
 export function applyInternalLinkIssues(pages: PageReport[]): void {
-  const requestedPages = new Map(pages.map((page) => [page.url, page]));
-  const finalPages = new Map(pages.map((page) => [page.finalUrl, page]));
+  const lookupPage = buildPageLookup(pages);
 
   for (const page of pages) {
     const brokenTargets = new Set<string>();
@@ -101,7 +101,7 @@ export function applyInternalLinkIssues(pages: PageReport[]): void {
     const redirectChainTargets = new Set<string>();
 
     for (const targetUrl of page.discoveredLinks) {
-      const targetPage = requestedPages.get(targetUrl) ?? finalPages.get(targetUrl);
+      const targetPage = lookupPage(targetUrl);
 
       if (!targetPage) {
         continue;
@@ -162,8 +162,7 @@ export function applyInternalLinkIssues(pages: PageReport[]): void {
 }
 
 export function applyHreflangCrossChecks(pages: PageReport[]): void {
-  const requestedPages = new Map(pages.map((page) => [page.url, page]));
-  const finalPages = new Map(pages.map((page) => [page.finalUrl, page]));
+  const lookupPage = buildPageLookup(pages);
 
   for (const page of pages) {
     if (page.checks.hreflang.length === 0) {
@@ -180,7 +179,7 @@ export function applyHreflangCrossChecks(pages: PageReport[]): void {
         continue;
       }
 
-      const targetPage = requestedPages.get(alternate.url) ?? finalPages.get(alternate.url);
+      const targetPage = lookupPage(alternate.url);
 
       if (!targetPage) {
         continue;
@@ -254,15 +253,14 @@ export function applySitemapAndLinkArchitectureIssues(
   sitemapCoverageLimited: boolean,
   linkGraphCoverageLimited: boolean
 ): void {
-  const normalizedStartUrl = normalizeUrl(startUrl);
-  const requestedPages = new Map(pages.map((page) => [page.url, page]));
-  const finalPages = new Map(pages.map((page) => [page.finalUrl, page]));
+  const startKey = normalizeUrl(startUrl);
+  const lookupPage = buildPageLookup(pages);
   const incomingInternalLinks = new Map<string, number>();
   const knownSitemapUrls = new Set(sitemapUrls.map(normalizeUrl));
 
   for (const page of pages) {
     for (const targetUrl of page.discoveredLinks) {
-      const targetPage = requestedPages.get(targetUrl) ?? finalPages.get(targetUrl);
+      const targetPage = lookupPage(targetUrl);
 
       if (!targetPage || targetPage.finalUrl === page.finalUrl) {
         continue;
@@ -277,8 +275,9 @@ export function applySitemapAndLinkArchitectureIssues(
 
   for (const page of pages) {
     const incomingCount = incomingInternalLinks.get(page.finalUrl) ?? 0;
-    const inSitemap = knownSitemapUrls.has(page.url) || knownSitemapUrls.has(page.finalUrl);
-    const isStartPage = page.finalUrl === normalizedStartUrl || page.url === normalizedStartUrl;
+    const inSitemap =
+      knownSitemapUrls.has(normalizeUrl(page.url)) || knownSitemapUrls.has(normalizeUrl(page.finalUrl));
+    const isStartPage = normalizeUrl(page.finalUrl) === startKey || normalizeUrl(page.url) === startKey;
     const canonicalDiffers =
       page.checks.canonical !== null && page.checks.canonical !== page.finalUrl;
     const selfCanonicalOrMissing =

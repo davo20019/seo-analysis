@@ -41,8 +41,11 @@ import {
   compilePatterns,
   makeIssue,
   matchesPathFilters,
+  DEFAULT_HARD_MAX_PAGES,
+  hostVariants,
   normalizeUrl,
   pushIssue,
+  stripHash,
   type PathFilters,
 } from "./crawl/util.js";
 import type {
@@ -272,7 +275,8 @@ export async function analyzeSite(
     timeoutMs: rawOptions.render
       ? rawOptions.renderTimeoutMs ?? rawOptions.timeoutMs ?? DEFAULT_TIMEOUT_MS
       : rawOptions.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    userAgent: rawOptions.userAgent ?? DEFAULT_USER_AGENT
+    userAgent: rawOptions.userAgent ?? DEFAULT_USER_AGENT,
+    ...(rawOptions.maxBodyBytes !== undefined ? { maxBodyBytes: rawOptions.maxBodyBytes } : {})
   };
 
   const keywords = rawOptions.keywords ?? [];
@@ -314,17 +318,32 @@ export async function analyzeSite(
     exclude: compilePatterns(rawOptions.excludePathPatterns, "exclude-path"),
     include: compilePatterns(rawOptions.includePathPatterns, "include-path")
   };
-  const normalizedStartUrl = normalizeUrl(startUrl);
+  const normalizedStartUrl = stripHash(startUrl);
+  const hardMaxPages = rawOptions.hardMaxPages ?? DEFAULT_HARD_MAX_PAGES;
+  if (!Number.isFinite(hardMaxPages) || hardMaxPages < 1) {
+    throw new Error("hardMaxPages must be a positive integer.");
+  }
+  // --full-sitemap has no user page limit; the hard cap stops crawl traps.
+  const pageLimit = fullSitemap ? hardMaxPages : maxPages;
   const maxQueueSize =
-    fullSitemap || sampleSitemap
-      ? Number.POSITIVE_INFINITY
-      : Math.max(maxPages * MAX_QUEUE_FACTOR, maxPages + concurrency);
-  const allowedHosts = new Set<string>([new URL(normalizedStartUrl).hostname]);
-  const visitedRequestedUrls = new Set<string>();
-  const queuedUrls = new Set<string>();
+    fullSitemap
+      ? hardMaxPages * MAX_QUEUE_FACTOR
+      : sampleSitemap
+        ? Number.POSITIVE_INFINITY
+        : Math.max(maxPages * MAX_QUEUE_FACTOR, maxPages + concurrency);
+  // Scope: the start host and its www twin (plus wherever the start URL itself
+  // redirects, added by analyzePage via trustFinalHost). Redirects of other
+  // pages never widen it.
+  const allowedHosts = new Set<string>(hostVariants(new URL(normalizedStartUrl).hostname));
+  // Dedup keys (trailing-slash-insensitive) for URLs taken from the queue.
+  const visitedKeys = new Set<string>();
+  const queuedKeys = new Set<string>();
   const seenFinalUrls = new Set<string>();
   const queue: string[] = [];
   const pages: PageReport[] = [];
+  const discoveryOrder = new Map<PageReport, number>();
+  let nextDiscoveryIndex = 0;
+  let droppedByQueueLimit = false;
   const progressMaxPages = Number.isFinite(maxPages) ? maxPages : null;
   const emitProgress = (
     event: Omit<AnalyzeProgressEvent, "crawledPages" | "maxPages" | "queuedUrls" | "activePages"> & {
@@ -345,19 +364,22 @@ export async function analyzeSite(
   };
 
   const enqueueUrl = (url: string): void => {
-    if (queue.length >= maxQueueSize) {
-      return;
-    }
-
     if (!matchesPathFilters(url, filters)) {
       return;
     }
 
-    if (visitedRequestedUrls.has(url) || queuedUrls.has(url)) {
+    const key = normalizeUrl(url);
+
+    if (visitedKeys.has(key) || queuedKeys.has(key)) {
       return;
     }
 
-    queuedUrls.add(url);
+    if (queue.length >= maxQueueSize) {
+      droppedByQueueLimit = true;
+      return;
+    }
+
+    queuedKeys.add(key);
     queue.push(url);
   };
 
@@ -369,18 +391,22 @@ export async function analyzeSite(
   );
   emitProgress({ phase: "crawl-start", url: normalizedStartUrl });
   emitProgress({ phase: "page-start", url: normalizedStartUrl, activePages: 1 });
-  const startPage = await analyzePage(normalizedStartUrl, allowedHosts, fetchOptions, {}, renderBrowser, extractionRules, extractionFailedRules);
-  visitedRequestedUrls.add(normalizedStartUrl);
-  visitedRequestedUrls.add(startPage.finalUrl);
-
-  try {
-    allowedHosts.add(new URL(startPage.finalUrl).hostname);
-  } catch {
-    // Ignore invalid final URLs in failed fetch reports.
-  }
+  const startPage = await analyzePage(
+    normalizedStartUrl,
+    allowedHosts,
+    fetchOptions,
+    [],
+    renderBrowser,
+    extractionRules,
+    extractionFailedRules,
+    { trustFinalHost: true }
+  );
+  visitedKeys.add(normalizeUrl(normalizedStartUrl));
+  visitedKeys.add(normalizeUrl(startPage.finalUrl));
 
   seenFinalUrls.add(startPage.finalUrl);
   pages.push(startPage);
+  discoveryOrder.set(startPage, nextDiscoveryIndex++);
   applyKeywordMatches(startPage, keywords);
   emitProgress({
     phase: "page-complete",
@@ -432,13 +458,22 @@ export async function analyzeSite(
     }
   }
 
+  const isInScope = (url: string): boolean => {
+    try {
+      return allowedHosts.has(new URL(url).hostname);
+    } catch {
+      return false;
+    }
+  };
+  const sitemapSeeds = infrastructureResult.crawlSeeds.filter(isInScope);
+
   if (sampleSitemap) {
-    const remainingPageBudget = Math.max(0, maxPages - pages.length);
+    const remainingPageBudget = Math.max(0, pageLimit - pages.length);
     const sampledUrls = sampleSitemapSeeds(
-      infrastructureResult.crawlSeeds,
+      sitemapSeeds,
       remainingPageBudget + Math.max(concurrency, Math.ceil(remainingPageBudget * 0.25)),
       filters,
-      new Set([normalizedStartUrl, startPage.finalUrl])
+      new Set([normalizeUrl(normalizedStartUrl), normalizeUrl(startPage.finalUrl)])
     );
 
     for (const sampledUrl of sampledUrls) {
@@ -455,89 +490,116 @@ export async function analyzeSite(
       enqueueUrl(link);
     }
 
-    for (const sitemapSeed of infrastructureResult.crawlSeeds) {
-      enqueueUrl(sitemapSeed);
+    if (seedSitemap) {
+      for (const sitemapSeed of sitemapSeeds) {
+        enqueueUrl(sitemapSeed);
+      }
     }
   }
 
-  while (queue.length > 0 && pages.length < maxPages) {
-    const batchUrls: string[] = [];
+  // Bounded worker pool: a slow page only occupies its own slot.
+  const inFlight = new Set<Promise<void>>();
 
-    while (
-      queue.length > 0 &&
-      batchUrls.length < concurrency &&
-      pages.length + batchUrls.length < maxPages
-    ) {
-      const nextUrl = queue.shift();
+  const takeNextUrl = (): string | null => {
+    while (queue.length > 0) {
+      const nextUrl = queue.shift() as string;
+      const key = normalizeUrl(nextUrl);
+      queuedKeys.delete(key);
 
-      if (!nextUrl) {
+      if (visitedKeys.has(key)) {
         continue;
       }
 
-      queuedUrls.delete(nextUrl);
-
-      if (visitedRequestedUrls.has(nextUrl)) {
-        continue;
-      }
-
-      visitedRequestedUrls.add(nextUrl);
-      batchUrls.push(nextUrl);
+      visitedKeys.add(key);
+      return nextUrl;
     }
 
-    if (batchUrls.length === 0) {
-      break;
-    }
+    return null;
+  };
 
-    for (const url of batchUrls) {
-      emitProgress({ phase: "page-start", url, activePages: batchUrls.length });
-    }
+  const handlePage = (page: PageReport, order: number): void => {
+    visitedKeys.add(normalizeUrl(page.finalUrl));
 
-    const batchPages = await Promise.all(
-      batchUrls.map((url) => analyzePage(url, allowedHosts, fetchOptions, robotsRules, renderBrowser, extractionRules, extractionFailedRules))
-    );
-
-    let activePages = batchPages.length;
-    for (const page of batchPages) {
-      visitedRequestedUrls.add(page.finalUrl);
-
-      try {
-        allowedHosts.add(new URL(page.finalUrl).hostname);
-      } catch {
-        // Ignore invalid final URLs in failed fetch reports.
-      }
-
-      if (seenFinalUrls.has(page.finalUrl)) {
-        activePages -= 1;
-        emitProgress({
-          phase: "page-complete",
-          url: page.url,
-          finalUrl: page.finalUrl,
-          status: page.status,
-          activePages
-        });
-        continue;
-      }
-
-      seenFinalUrls.add(page.finalUrl);
-      pages.push(page);
-      applyKeywordMatches(page, keywords);
-      activePages -= 1;
+    if (seenFinalUrls.has(page.finalUrl)) {
       emitProgress({
         phase: "page-complete",
         url: page.url,
         finalUrl: page.finalUrl,
         status: page.status,
-        activePages
+        activePages: inFlight.size - 1
       });
-
-      if (pages.length >= maxPages || sampleSitemap) {
-        continue;
-      }
-
-      for (const link of page.discoveredLinks) {
-        enqueueUrl(link);
-      }
+      return;
     }
+
+    seenFinalUrls.add(page.finalUrl);
+    pages.push(page);
+    discoveryOrder.set(page, order);
+    applyKeywordMatches(page, keywords);
+    emitProgress({
+      phase: "page-complete",
+      url: page.url,
+      finalUrl: page.finalUrl,
+      status: page.status,
+      activePages: inFlight.size - 1
+    });
+
+    if (sampleSitemap) {
+      return;
+    }
+
+    // Links are queued even at the page limit so a capped crawl is detectable.
+    for (const link of page.discoveredLinks) {
+      enqueueUrl(link);
+    }
+  };
+
+  while (true) {
+    while (inFlight.size < concurrency && pages.length + inFlight.size < pageLimit) {
+      const url = takeNextUrl();
+
+      if (url === null) {
+        break;
+      }
+
+      const order = nextDiscoveryIndex++;
+      emitProgress({ phase: "page-start", url, activePages: inFlight.size + 1 });
+      const task: Promise<void> = analyzePage(
+        url,
+        allowedHosts,
+        fetchOptions,
+        robotsRules,
+        renderBrowser,
+        extractionRules,
+        extractionFailedRules
+      ).then((page) => {
+        handlePage(page, order);
+        inFlight.delete(task);
+      });
+      inFlight.add(task);
+    }
+
+    if (inFlight.size === 0) {
+      break;
+    }
+
+    await Promise.race(inFlight);
+  }
+
+  // Deterministic output: discovery order, regardless of completion order.
+  pages.sort((left, right) => (discoveryOrder.get(left) ?? 0) - (discoveryOrder.get(right) ?? 0));
+
+  const crawlStoppedEarly = (queue.length > 0 || droppedByQueueLimit) && pages.length >= pageLimit;
+
+  if (fullSitemap && crawlStoppedEarly) {
+    pushIssue(
+      infrastructureResult.report.issues,
+      makeIssue(
+        "CRAWL_CAP_REACHED",
+        "low",
+        `The crawl stopped at the safety cap of ${hardMaxPages} pages with URLs still queued.`,
+        "Raise hardMaxPages if the site really has more pages, or exclude crawl traps (calendars, faceted filters) with --exclude-path."
+      )
+    );
   }
 
   emitProgress({ phase: "crawl-complete" });
@@ -571,7 +633,7 @@ export async function analyzeSite(
     normalizedStartUrl,
     infrastructureResult.crawlSeeds,
     infrastructureResult.report.sitemap.coverageLimited,
-    sampleSitemap
+    sampleSitemap || crawlStoppedEarly
   );
 
   let lighthouse: LighthouseReport[] = [];

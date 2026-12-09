@@ -20,6 +20,7 @@ import {
   makeIssue,
   matchesPathFilters,
   normalizeUrl,
+  stripHash,
   pushIssue,
   shouldSkipUrl,
   type PathFilters,
@@ -69,7 +70,7 @@ export function extractSitemapLocations(text: string, baseUrl: string): string[]
     }
 
     try {
-      locations.add(normalizeUrl(new URL(rawLocation, baseUrl).toString()));
+      locations.add(stripHash(new URL(rawLocation, baseUrl).toString()));
     } catch {
       continue;
     }
@@ -83,7 +84,7 @@ export async function collectSitemapSeeds(
   options: FetchOptions,
   maxUrls: number
 ): Promise<CollectSitemapSeedsResult> {
-  const queue = [...new Set(sitemapUrls.map(normalizeUrl))];
+  const queue = [...new Set(sitemapUrls.map(stripHash))];
   const visitedSitemaps = new Set<string>();
   const seedUrls = new Set<string>();
   let coverageLimited = false;
@@ -229,8 +230,16 @@ export function sampleSitemapSeeds(
     return [];
   }
 
-  const candidateUrls = [...new Set(seedUrls.map(normalizeUrl))]
-    .filter((url) => !excludedUrls.has(url))
+  const seenKeys = new Set<string>();
+  const candidateUrls = seedUrls
+    .map(stripHash)
+    .filter((url) => {
+      const key = normalizeUrl(url);
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
+      return true;
+    })
+    .filter((url) => !excludedUrls.has(normalizeUrl(url)))
     .filter((url) => matchesPathFilters(url, filters));
 
   if (candidateUrls.length <= sampleSize) {

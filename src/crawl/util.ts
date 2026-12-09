@@ -50,7 +50,9 @@ export const NON_DESCRIPTIVE_ANCHOR_TEXTS = new Set([
   "website"
 ]);
 export const SKIP_FILE_PATTERN =
-  /\.(?:avif|css|gif|ico|jpe?g|js|json|map|mp3|mp4|pdf|png|svg|txt|webm|webp|woff2?|xml|zip)$/i;
+  /\.(?:7z|aac|apk|avi|avif|bin|bmp|bz2|css|csv|dmg|docx?|eot|epub|exe|flac|flv|gif|gz|heic|ico|iso|jar|jpe?g|js|json|m4a|m4v|map|mid|mkv|mov|mp3|mp4|mpe?g|msi|odp|ods|odt|ogg|ogv|otf|pdf|pkg|png|pptx?|psd|rar|rss|rtf|svg|swf|tar|tgz|tiff?|ttf|txt|wasm|wav|webm|webp|wma|wmv|woff2?|xlsx?|xml|xz|zip)$/i;
+export const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024;
+export const DEFAULT_HARD_MAX_PAGES = 10_000;
 
 export interface PathFilters {
   exclude: RegExp[];
@@ -94,6 +96,23 @@ export function createEmptyChecks(): PageChecks {
   };
 }
 
+/** A host plus its www/non-www twin. */
+export function hostVariants(host: string): string[] {
+  const lower = host.toLowerCase();
+  return lower.startsWith("www.") ? [lower, lower.slice(4)] : [lower, `www.${lower}`];
+}
+
+/** Exact URL identity: only the fragment is removed. */
+export function stripHash(rawUrl: string): string {
+  const parsed = new URL(rawUrl);
+  parsed.hash = "";
+  return parsed.toString();
+}
+
+/**
+ * Dedup key for the crawl queue: drops the fragment and trailing slashes.
+ * Never use it as a request URL or for redirect detection.
+ */
 export function normalizeUrl(rawUrl: string): string {
   const parsed = new URL(rawUrl);
   parsed.hash = "";
@@ -261,6 +280,43 @@ export function isIndexableHtmlPage(page: PageReport): boolean {
     page.status >= 200 &&
     page.status < 400 &&
     isHtmlContentType(page.contentType) &&
-    !pageHasIssue(page, "ROBOTS_NOINDEX")
+    !pageHasIssue(page, "ROBOTS_NOINDEX") &&
+    !pageHasIssue(page, "URL_REDIRECTS_OFFSITE")
   );
+}
+
+/**
+ * Resolves a URL to a crawled page: exact requested URL, then exact final
+ * URL, then the trailing-slash-insensitive dedup key of either.
+ */
+export function buildPageLookup(pages: PageReport[]): (url: string) => PageReport | undefined {
+  const requested = new Map<string, PageReport>();
+  const final = new Map<string, PageReport>();
+  const loose = new Map<string, PageReport>();
+
+  const safeKey = (url: string): string | null => {
+    try {
+      return normalizeUrl(url);
+    } catch {
+      return null;
+    }
+  };
+
+  for (const page of pages) {
+    if (!requested.has(page.url)) requested.set(page.url, page);
+    if (!final.has(page.finalUrl)) final.set(page.finalUrl, page);
+  }
+  for (const page of pages) {
+    for (const url of [page.finalUrl, page.url]) {
+      const key = safeKey(url);
+      if (key && !loose.has(key)) loose.set(key, page);
+    }
+  }
+
+  return (url: string) => {
+    const exact = requested.get(url) ?? final.get(url);
+    if (exact) return exact;
+    const key = safeKey(url);
+    return key ? loose.get(key) : undefined;
+  };
 }

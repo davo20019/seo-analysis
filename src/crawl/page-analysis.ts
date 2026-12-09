@@ -29,7 +29,8 @@ import {
   isNonDescriptiveAnchorText,
   makeIssue,
   normalizeLangTag,
-  normalizeUrl,
+  hostVariants,
+  stripHash,
   pushIssue,
   shouldSkipUrl,
   summarizeValues,
@@ -84,7 +85,7 @@ export function resolveCanonical(rawCanonical: string | undefined, baseUrl: stri
   }
 
   try {
-    return normalizeUrl(new URL(rawCanonical.trim(), baseUrl).toString());
+    return stripHash(new URL(rawCanonical.trim(), baseUrl).toString());
   } catch {
     return rawCanonical.trim();
   }
@@ -115,7 +116,7 @@ export function extractHreflangData($: ReturnType<typeof load>, baseUrl: string)
     }
 
     try {
-      const url = normalizeUrl(new URL(rawHref, baseUrl).toString());
+      const url = stripHash(new URL(rawHref, baseUrl).toString());
       links.push({ lang: rawLang, url });
       langCounts.set(rawLang, (langCounts.get(rawLang) ?? 0) + 1);
     } catch {
@@ -148,9 +149,8 @@ export function analyzeHtml(
     ? runExtractions($, extractionRules, extractionFailedRules)
     : null;
   const issues: Issue[] = [];
-  const finalUrl = normalizeUrl(response.finalUrl);
-  const effectiveHosts = new Set(allowedHosts);
-  effectiveHosts.add(new URL(finalUrl).hostname);
+  const finalUrl = stripHash(response.finalUrl);
+  const effectiveHosts = allowedHosts;
 
   const title = $("title").first().text().replace(/\s+/g, " ").trim() || null;
   const titleCount = $("title").length;
@@ -215,11 +215,11 @@ export function analyzeHtml(
         return;
       }
 
-      const normalizedHref = normalizeUrl(resolved.toString());
+      const linkUrl = stripHash(resolved.toString());
 
       if (effectiveHosts.has(resolved.hostname)) {
         internalLinks += 1;
-        discoveredLinks.add(normalizedHref);
+        discoveredLinks.add(linkUrl);
 
         const anchorText =
           $(element).text().replace(/\s+/g, " ").trim() ||
@@ -668,7 +668,7 @@ export function analyzeHtml(
   }
 
   return {
-    url: normalizeUrl(requestedUrl),
+    url: stripHash(requestedUrl),
     finalUrl,
     status: response.status,
     contentType: response.contentType,
@@ -703,6 +703,32 @@ export function analyzeHtml(
   };
 }
 
+export interface AnalyzePageScope {
+  /**
+   * Treat the final host as in scope (and add it plus its www twin to
+   * `allowedHosts`). Only used for the start URL.
+   */
+  trustFinalHost?: boolean;
+}
+
+function emptyPage(
+  url: string,
+  finalUrl: string,
+  response: Pick<FetchResult, "status" | "contentType" | "redirectChain">,
+  issue: Issue
+): PageReport {
+  return {
+    url: stripHash(url),
+    finalUrl: stripHash(finalUrl),
+    status: response.status,
+    contentType: response.contentType,
+    redirectChain: response.redirectChain,
+    checks: createEmptyChecks(),
+    issues: [issue],
+    discoveredLinks: []
+  };
+}
+
 export async function analyzePage(
   url: string,
   allowedHosts: Set<string>,
@@ -710,7 +736,8 @@ export async function analyzePage(
   robotsRules: RobotsRules | RobotsGroup[] = [],
   renderBrowser: import("playwright").Browser | null = null,
   extractionRules: Record<string, ExtractionRule> = {},
-  extractionFailedRules: Set<string> = new Set()
+  extractionFailedRules: Set<string> = new Set(),
+  scope: AnalyzePageScope = {}
 ): Promise<PageReport> {
   try {
     let response: FetchResult;
@@ -731,69 +758,71 @@ export async function analyzePage(
         await context.close();
       }
     } else {
-      response = await fetchTextWithRetry(url, options);
+      response = await fetchTextWithRetry(url, options, { htmlOnly: true });
+    }
+
+    const finalHost = new URL(response.finalUrl).hostname;
+
+    if (scope.trustFinalHost) {
+      for (const host of hostVariants(finalHost)) {
+        allowedHosts.add(host);
+      }
+    } else if (!allowedHosts.has(finalHost)) {
+      return emptyPage(
+        url,
+        response.finalUrl,
+        response,
+        makeIssue(
+          "URL_REDIRECTS_OFFSITE",
+          "low",
+          `The URL redirects to another host (${finalHost}); the target was recorded but not crawled.`,
+          "Link directly to external destinations, or fix the redirect if the page should stay on this site."
+        )
+      );
     }
 
     if (response.status >= 400) {
-      return {
-        url: normalizeUrl(url),
-        finalUrl: normalizeUrl(response.finalUrl),
-        status: response.status,
-        contentType: response.contentType,
-        redirectChain: response.redirectChain,
-        checks: createEmptyChecks(),
-        issues: [
-          makeIssue(
-            "HTTP_ERROR",
-            "high",
-            `The page returned HTTP ${response.status}.`,
-            "Fix the error response or remove the URL from internal links and sitemaps."
-          )
-        ],
-        discoveredLinks: []
-      };
+      return emptyPage(
+        url,
+        response.finalUrl,
+        response,
+        makeIssue(
+          "HTTP_ERROR",
+          "high",
+          `The page returned HTTP ${response.status}.`,
+          "Fix the error response or remove the URL from internal links and sitemaps."
+        )
+      );
     }
 
     if (!isHtmlContentType(response.contentType)) {
-      return {
-        url: normalizeUrl(url),
-        finalUrl: normalizeUrl(response.finalUrl),
-        status: response.status,
-        contentType: response.contentType,
-        redirectChain: response.redirectChain,
-        checks: createEmptyChecks(),
-        issues: [
-          makeIssue(
-            "NON_HTML_CONTENT",
-            "low",
-            "The URL does not return an HTML document.",
-            "Keep crawl seeds focused on canonical HTML pages intended for search traffic."
-          )
-        ],
-        discoveredLinks: []
-      };
+      return emptyPage(
+        url,
+        response.finalUrl,
+        response,
+        makeIssue(
+          "NON_HTML_CONTENT",
+          "low",
+          "The URL does not return an HTML document.",
+          "Keep crawl seeds focused on canonical HTML pages intended for search traffic."
+        )
+      );
     }
 
     return analyzeHtml(url, response, response.text, allowedHosts, robotsRules, options.userAgent, extractionRules, extractionFailedRules);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown fetch error";
 
-    return {
-      url: normalizeUrl(url),
-      finalUrl: normalizeUrl(url),
-      status: 0,
-      contentType: null,
-      redirectChain: [],
-      checks: createEmptyChecks(),
-      issues: [
-        makeIssue(
-          "FETCH_FAILED",
-          "high",
-          `The page could not be fetched after ${options.retries + 1} attempt(s): ${message}.`,
-          "Verify that the site is reachable and increase the timeout or retry count if the server is slow."
-        )
-      ],
-      discoveredLinks: []
-    };
+    return emptyPage(
+      url,
+      url,
+      { status: 0, contentType: null, redirectChain: [] },
+      makeIssue(
+        "FETCH_FAILED",
+        "high",
+        `The page could not be fetched after ${options.retries + 1} attempt(s): ${message}.`,
+        "Verify that the site is reachable and increase the timeout or retry count if the server is slow."
+      )
+    );
   }
 }
