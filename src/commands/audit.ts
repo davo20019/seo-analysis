@@ -8,6 +8,8 @@ import { createCliProgressReporter } from "../cli/progress.js";
 import { evaluateFailOn } from "../diff.js";
 import { scanDirectory } from "../directory-scanner.js";
 import { parseExtractionRules } from "../extract.js";
+import { lighthouseUnavailableReason } from "../lighthouse.js";
+import { loadChromium, MissingDependencyError } from "../playwright-loader.js";
 import {
   loadCrawlWithScope,
   persistCrawl,
@@ -68,6 +70,20 @@ async function loadExtractRules(options: AuditOptions): Promise<Record<string, E
   return undefined;
 }
 
+/**
+ * Fail before a long crawl when an optional dependency the flags need is
+ * missing (Lighthouse for --lighthouse, Playwright for --render/--pdf-report).
+ */
+async function preflightOptionalDependencies(options: AuditOptions): Promise<void> {
+  if (options.lighthouse) {
+    const reason = lighthouseUnavailableReason();
+    if (reason) throw new MissingDependencyError(reason);
+  }
+  if (options.render || options.pdfReportPath) {
+    await loadChromium();
+  }
+}
+
 function scopeOptions(options: AuditOptions): CrawlScopeOptions {
   return {
     includePathPatterns: options.includePathPatterns,
@@ -102,6 +118,7 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
   const analyzeSite = deps.analyzeSite ?? defaultAnalyzeSite;
   const keywords = await loadKeywords(options.keywords, options.keywordFile);
   const extractRules = await loadExtractRules(options);
+  if (!options.fromDirectory) await preflightOptionalDependencies(options);
   const results: SiteResult[] = [];
 
   if (options.fromDirectory) {

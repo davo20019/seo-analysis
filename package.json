@@ -45,7 +45,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20.18.1"
   },
   "scripts": {
     "dev": "tsx src/cli.ts",
@@ -56,12 +56,24 @@
     "prepublishOnly": "npm test && npm run build"
   },
   "dependencies": {
-    "cheerio": "^1.2.0",
+    "cheerio": "^1.2.0"
+  },
+  "peerDependencies": {
+    "lighthouse": "^12.8.2",
     "playwright": "^1.59.1"
+  },
+  "peerDependenciesMeta": {
+    "lighthouse": {
+      "optional": true
+    },
+    "playwright": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^25.6.0",
     "lighthouse": "^12.8.2",
+    "playwright": "^1.59.1",
     "tsx": "^4.21.0",
     "typescript": "^6.0.2",
     "vitest": "^4.1.5"
