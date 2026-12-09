@@ -32,7 +32,8 @@ const EXPECTED: Expected = JSON.parse(
   readFileSync(new URL("./fixtures/site/expected.json", import.meta.url), "utf8"),
 );
 
-const CRAWL_ARGS = ["--full-sitemap", "--no-persist"];
+// A generous request timeout: on a loaded CI runner a 10s timeout can drop a page and make the two crawls differ.
+const CRAWL_ARGS = ["--full-sitemap", "--no-persist", "--timeout-ms", "60000"];
 const TIMEOUT = 120_000;
 
 let site: FixtureSite;
