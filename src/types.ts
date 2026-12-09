@@ -130,6 +130,8 @@ export interface GscEnrichmentReport {
   matchedPages: number;
   unmatchedRows: number;
   error: string | null;
+  /** True when the GSC row cap was hit and some pages got no data. */
+  truncated?: boolean;
 }
 
 export interface PrioritySummaryEntry {
