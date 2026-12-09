@@ -1,0 +1,312 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/davo20019/seo-analysis/schema/report.schema.json",
+  "title": "seo-audit --format json output",
+  "description": "An array with one entry per requested site. A successful entry is the full SiteReport plus schemaVersion, tool, generatedAt, options and assessment. A failed site has startUrl and error instead. New optional fields may be added in minor versions; existing fields keep their meaning while schemaVersion stays 1.x.",
+  "type": "array",
+  "items": {
+    "oneOf": [
+      { "$ref": "#/definitions/siteEntry" },
+      { "$ref": "#/definitions/errorEntry" }
+    ]
+  },
+  "definitions": {
+    "severity": { "type": "string", "enum": ["high", "medium", "low", "info"] },
+    "pillar": { "type": "string", "enum": ["seo", "aeo", "agentic", "performance", "accessibility", "security"] },
+    "evidence": { "type": ["string", "null"], "enum": ["official", "emerging", "practitioner", null] },
+    "meta": {
+      "type": "object",
+      "required": ["schemaVersion", "tool", "generatedAt", "options"],
+      "properties": {
+        "schemaVersion": { "type": "string", "pattern": "^1\\.\\d+$" },
+        "tool": {
+          "type": "object",
+          "required": ["name", "version"],
+          "properties": { "name": { "type": "string" }, "version": { "type": "string" } }
+        },
+        "generatedAt": { "type": "string", "format": "date-time" },
+        "options": { "type": "object" }
+      }
+    },
+    "errorEntry": {
+      "allOf": [
+        { "$ref": "#/definitions/meta" },
+        {
+          "type": "object",
+          "required": ["startUrl", "error"],
+          "properties": { "startUrl": { "type": "string" }, "error": { "type": "string" } },
+          "not": { "required": ["pages"] }
+        }
+      ]
+    },
+    "issue": {
+      "type": "object",
+      "required": ["code", "severity", "message", "recommendation"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^[A-Z0-9_]+$" },
+        "severity": { "$ref": "#/definitions/severity" },
+        "message": { "type": "string" },
+        "recommendation": { "type": "string" }
+      }
+    },
+    "page": {
+      "type": "object",
+      "required": ["url", "finalUrl", "status", "redirectChain", "checks", "issues"],
+      "properties": {
+        "url": { "type": "string" },
+        "finalUrl": { "type": "string" },
+        "status": { "type": "integer" },
+        "contentType": { "type": ["string", "null"] },
+        "redirectChain": { "type": "array" },
+        "checks": {
+          "type": "object",
+          "required": ["title", "wordCount"],
+          "properties": {
+            "title": { "type": ["string", "null"] },
+            "wordCount": { "type": "number" },
+            "bodyText": { "type": ["string", "null"] }
+          }
+        },
+        "issues": { "type": "array", "items": { "$ref": "#/definitions/issue" } }
+      }
+    },
+    "scorecard": {
+      "type": "object",
+      "required": ["score", "caption", "deductions", "unscored"],
+      "properties": {
+        "score": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "caption": { "type": "string" },
+        "deductions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["code", "severity", "evidence", "ratio", "points"],
+            "properties": {
+              "code": { "type": "string" },
+              "severity": { "$ref": "#/definitions/severity" },
+              "evidence": { "$ref": "#/definitions/evidence" },
+              "ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+              "points": { "type": "number", "minimum": 0 }
+            }
+          }
+        },
+        "unscored": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["code", "severity", "pillar", "evidence", "cataloged", "title", "fix", "genericFix", "platformFix", "sources", "scope", "count", "urls", "messages", "siteWide"],
+      "properties": {
+        "code": { "type": "string" },
+        "severity": { "$ref": "#/definitions/severity" },
+        "pillar": { "$ref": "#/definitions/pillar" },
+        "evidence": { "$ref": "#/definitions/evidence" },
+        "cataloged": { "type": "boolean" },
+        "title": { "type": "string" },
+        "why": { "type": ["string", "null"] },
+        "fix": { "type": "string" },
+        "genericFix": { "type": "string" },
+        "platformFix": {
+          "type": ["object", "null"],
+          "required": ["platform", "text"],
+          "properties": { "platform": { "type": "string" }, "text": { "type": "string" } }
+        },
+        "sources": { "type": "array", "items": { "type": "string" } },
+        "scope": { "type": "string", "enum": ["page", "site"] },
+        "count": { "type": "integer", "minimum": 1 },
+        "urls": { "type": "array", "items": { "type": "string" } },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["message", "count", "urls"],
+            "properties": {
+              "message": { "type": "string" },
+              "count": { "type": "integer" },
+              "urls": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "siteWide": {
+          "type": ["object", "null"],
+          "required": ["htmlPages", "affectedHtmlPages", "exceptions", "message"],
+          "properties": {
+            "htmlPages": { "type": "integer" },
+            "affectedHtmlPages": { "type": "integer" },
+            "exceptions": { "type": "array", "items": { "type": "string" } },
+            "message": { "type": "string" }
+          }
+        }
+      }
+    },
+    "assessment": {
+      "type": "object",
+      "required": ["site", "origin", "platform", "coverage", "totals", "scorecards", "actionPlan", "rootCauses", "findings", "policy", "render", "blindSpots", "nextCommands"],
+      "properties": {
+        "site": { "type": "string" },
+        "origin": { "type": "string" },
+        "platform": {
+          "type": ["object", "null"],
+          "required": ["id", "confidence", "evidence", "alsoDetected"],
+          "properties": {
+            "id": { "type": "string" },
+            "confidence": { "type": "number" },
+            "evidence": { "type": "array", "items": { "type": "string" } },
+            "alsoDetected": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "coverage": {
+          "type": "object",
+          "required": ["pagesCrawled", "htmlPages", "maxPages", "capReached", "sitemapUrls", "sitemapCoverageLimited", "rendered", "notes"],
+          "properties": {
+            "pagesCrawled": { "type": "integer" },
+            "htmlPages": { "type": "integer" },
+            "maxPages": { "type": ["integer", "null"] },
+            "capReached": { "type": "boolean" },
+            "sitemapUrls": { "type": ["integer", "null"] },
+            "sitemapCoverageLimited": { "type": "boolean" },
+            "rendered": { "type": "boolean" },
+            "notes": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "totals": {
+          "type": "object",
+          "required": ["instances", "codes", "bySeverity"],
+          "properties": {
+            "instances": { "type": "integer" },
+            "codes": { "type": "integer" },
+            "bySeverity": {
+              "type": "object",
+              "required": ["high", "medium", "low", "info"],
+              "additionalProperties": { "type": "integer" }
+            }
+          }
+        },
+        "scorecards": {
+          "type": "object",
+          "required": ["seo", "aeo", "agent"],
+          "properties": {
+            "seo": { "$ref": "#/definitions/scorecard" },
+            "aeo": {
+              "allOf": [
+                { "$ref": "#/definitions/scorecard" },
+                {
+                  "type": "object",
+                  "required": ["status", "gates", "capped"],
+                  "properties": {
+                    "status": { "type": "string", "enum": ["accessible", "partially-blocked", "blocked"] },
+                    "capped": { "type": "boolean" },
+                    "gates": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "label", "status", "codes", "detail", "reach"],
+                        "properties": {
+                          "status": { "type": "string", "enum": ["pass", "fail", "not-checked"] },
+                          "reach": { "type": "string", "enum": ["site", "pages"] }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "agent": {
+              "allOf": [
+                { "$ref": "#/definitions/scorecard" },
+                {
+                  "type": "object",
+                  "required": ["protocols", "protocolsCaption"],
+                  "properties": {
+                    "protocolsCaption": { "type": "string" },
+                    "protocols": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "name", "state", "evidence", "consumers", "detail", "codes"],
+                        "properties": {
+                          "state": { "type": "string", "enum": ["adopted", "broken", "not-present", "not-checked"] },
+                          "evidence": { "type": "string", "enum": ["official", "emerging", "practitioner"] }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "actionPlan": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["rank", "bucket", "code", "title", "severity", "pillar", "evidence", "pages", "instances", "scope", "priority", "traffic", "fix", "fixSource", "rootCauses", "gate"],
+            "properties": {
+              "rank": { "type": "integer", "minimum": 1 },
+              "bucket": { "type": "string", "enum": ["fix-first", "next", "later"] },
+              "severity": { "$ref": "#/definitions/severity" },
+              "scope": { "type": "string", "enum": ["page", "site", "site-wide"] },
+              "fixSource": { "type": "string", "enum": ["platform", "catalog", "issue"] },
+              "rootCauses": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "rootCauses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "kind", "codes", "label", "cause", "fix", "urls", "count"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^RC\\d+$" },
+              "kind": { "type": "string", "enum": ["site-wide", "template", "same-value"] },
+              "codes": { "type": "array", "items": { "type": "string" } },
+              "urls": { "type": "array", "items": { "type": "string" } },
+              "exceptions": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "findings": { "type": "array", "items": { "$ref": "#/definitions/finding" } },
+        "policy": {
+          "type": "object",
+          "required": ["available", "rows", "contentSignals", "snippetOptOutPages", "notes"]
+        },
+        "render": {
+          "type": "object",
+          "required": ["rendered", "suggested", "candidates"]
+        },
+        "blindSpots": { "type": "array", "items": { "type": "string" } },
+        "nextCommands": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "siteEntry": {
+      "allOf": [
+        { "$ref": "#/definitions/meta" },
+        {
+          "type": "object",
+          "required": ["startUrl", "infrastructure", "summary", "pages", "lighthouse", "assessment"],
+          "properties": {
+            "startUrl": { "type": "string" },
+            "infrastructure": {
+              "type": "object",
+              "required": ["robotsTxt", "sitemap", "llmsTxt", "issues"],
+              "properties": { "issues": { "type": "array", "items": { "$ref": "#/definitions/issue" } } }
+            },
+            "summary": {
+              "type": "object",
+              "required": ["crawledPages", "issueTotals"],
+              "properties": { "crawledPages": { "type": "integer" } }
+            },
+            "pages": { "type": "array", "items": { "$ref": "#/definitions/page" } },
+            "lighthouse": { "type": "array" },
+            "agentReadiness": {
+              "type": "object",
+              "properties": { "issues": { "type": "array", "items": { "$ref": "#/definitions/issue" } } }
+            },
+            "platform": { "type": ["object", "null"] },
+            "assessment": { "$ref": "#/definitions/assessment" }
+          }
+        }
+      ]
+    }
+  }
+}
