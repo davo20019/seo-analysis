@@ -53,7 +53,8 @@
     "start": "node dist/cli.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "prepublishOnly": "npm test && npm run build"
+    "prepublishOnly": "npm test && npm run build && npm run check:pack",
+    "check:pack": "node scripts/check-pack.cjs"
   },
   "dependencies": {
     "cheerio": "^1.2.0"
