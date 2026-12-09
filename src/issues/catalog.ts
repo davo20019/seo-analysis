@@ -9,6 +9,7 @@ import type { Severity } from "../types.js";
 import { CORE_DEFINITIONS } from "./definitions/core.js";
 import { V09_DEFINITIONS } from "./definitions/v09.js";
 import { LIGHTHOUSE_DEFINITIONS } from "./definitions/lighthouse.js";
+import { GSC_INSPECTION_DEFINITIONS } from "./definitions/gsc-inspection.js";
 
 /** Which scorecard an issue counts toward. */
 export type IssuePillar =
@@ -77,7 +78,12 @@ export interface IssueDefinition {
   scope: "page" | "site";
 }
 
-const definitions: IssueDefinition[] = [...CORE_DEFINITIONS, ...V09_DEFINITIONS, ...LIGHTHOUSE_DEFINITIONS];
+const definitions: IssueDefinition[] = [
+  ...CORE_DEFINITIONS,
+  ...V09_DEFINITIONS,
+  ...LIGHTHOUSE_DEFINITIONS,
+  ...GSC_INSPECTION_DEFINITIONS,
+];
 
 export const ISSUE_CATALOG: ReadonlyMap<string, IssueDefinition> = new Map(
   definitions.map((d) => [d.code, d]),

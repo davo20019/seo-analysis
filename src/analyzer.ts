@@ -16,6 +16,7 @@ import { buildLinkGraphReport } from "./checks/link-graph.js";
 import { parseExtractionRules, summarizeExtractions } from "./extract.js";
 import { applyEnrichment } from "./enrichment/index.js";
 import { GscEnrichmentSource } from "./enrichment/gsc.js";
+import { DEFAULT_GSC_INSPECT_PAGES, MAX_GSC_INSPECT_PAGES, runGscInspection } from "./enrichment/gsc-inspect.js";
 import { Ga4EnrichmentSource } from "./enrichment/ga4.js";
 import { GoogleServiceAccountAuth, type ServiceAccountSource } from "./enrichment/google-auth.js";
 import { queryCrux, checkCruxMetrics } from "./crux.js";
@@ -399,6 +400,13 @@ export async function analyzeSite(
   if (rawOptions.lighthousePageCount !== undefined) {
     if (!Number.isFinite(rawOptions.lighthousePageCount) || rawOptions.lighthousePageCount < 1) {
       throw new Error("lighthousePageCount must be a positive integer.");
+    }
+  }
+
+  if (rawOptions.gscInspectPageCount !== undefined) {
+    const n = rawOptions.gscInspectPageCount;
+    if (!Number.isInteger(n) || n < 1 || n > MAX_GSC_INSPECT_PAGES) {
+      throw new Error(`gscInspectPageCount must be an integer from 1 to ${MAX_GSC_INSPECT_PAGES}.`);
     }
   }
 
@@ -926,6 +934,27 @@ export async function analyzeSite(
     emitProgress({ phase: "analysis-complete", stage: "ga4" });
   }
 
+  // After --gsc, so pages with clicks are inspected first and the property is reused.
+  let gscInspection;
+  if (rawOptions.gscInspect) {
+    emitProgress({ phase: "analysis-start", stage: "gsc-inspect" });
+    const serviceAccount: ServiceAccountSource | null = rawOptions.gscServiceAccountKey
+      ? { json: rawOptions.gscServiceAccountKey }
+      : rawOptions.gscServiceAccountKeyFile
+        ? { filePath: rawOptions.gscServiceAccountKeyFile }
+        : null;
+    const knownProperty = rawOptions.gscProperty ?? (gsc && !gsc.error && gsc.property ? gsc.property : undefined);
+    gscInspection = await runGscInspection({
+      startUrl: startPageUrl,
+      pages,
+      maxPages: rawOptions.gscInspectPageCount ?? DEFAULT_GSC_INSPECT_PAGES,
+      ...(knownProperty ? { property: knownProperty } : {}),
+      auth: serviceAccount ? new GoogleServiceAccountAuth(serviceAccount) : null,
+      now: new Date(),
+    });
+    emitProgress({ phase: "analysis-complete", stage: "gsc-inspect" });
+  }
+
   const summary = buildSummary(
     pages,
     infrastructureResult.report,
@@ -963,6 +992,7 @@ export async function analyzeSite(
     topTerms,
     ...(agentReadiness ? { agentReadiness } : {}),
     ...(gsc ? { gsc } : {}),
+    ...(gscInspection ? { gscInspection } : {}),
     ...(ga4 ? { ga4 } : {}),
     ...(contentDedup ? { contentDedup } : {}),
     ...(linkGraph ? { linkGraph } : {}),

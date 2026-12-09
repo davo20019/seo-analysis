@@ -84,6 +84,8 @@ function formatProgressStage(stage: AnalyzeProgressStage | undefined): string {
       return "comparing mobile and desktop";
     case "gsc":
       return "enriching from GSC";
+    case "gsc-inspect":
+      return "inspecting URLs in GSC";
     case "ga4":
       return "enriching from GA4";
     default:

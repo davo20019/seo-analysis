@@ -141,6 +141,67 @@ export interface GscEnrichmentReport {
   truncated?: boolean;
 }
 
+/** One rich result item from URL Inspection, with Google's issues for it. */
+export interface GscRichResultItem {
+  /** Rich result type as Google names it, e.g. Breadcrumbs, Product snippets. */
+  type: string;
+  /** Item name as Google reports it (often the schema type or "Unnamed item"). */
+  name: string;
+  issues: Array<{ message: string; severity: "error" | "warning" }>;
+}
+
+/**
+ * Google's URL Inspection result for one page (`--gsc-inspect`). Enum values
+ * are passed through as Google returns them; null when Google omitted the field.
+ */
+export interface GscUrlInspection {
+  url: string;
+  /** Index verdict: PASS (indexed), NEUTRAL (excluded), FAIL, PARTIAL or VERDICT_UNSPECIFIED. */
+  verdict: string | null;
+  /** Human-readable state, e.g. Submitted and indexed, Crawled - currently not indexed. */
+  coverageState: string | null;
+  /** ALLOWED or DISALLOWED. */
+  robotsTxtState: string | null;
+  /** INDEXING_ALLOWED, BLOCKED_BY_META_TAG, BLOCKED_BY_HTTP_HEADER or BLOCKED_BY_ROBOTS_TXT. */
+  indexingState: string | null;
+  /** RFC 3339 time of Google's last crawl; null when never crawled. */
+  lastCrawlTime: string | null;
+  /** SUCCESSFUL, SOFT_404, BLOCKED_ROBOTS_TXT, NOT_FOUND, ACCESS_DENIED, SERVER_ERROR, REDIRECT_ERROR, ACCESS_FORBIDDEN, BLOCKED_4XX, INTERNAL_CRAWL_ERROR or INVALID_URL. */
+  pageFetchState: string | null;
+  googleCanonical: string | null;
+  userCanonical: string | null;
+  /** DESKTOP or MOBILE. */
+  crawledAs: string | null;
+  sitemaps: string[];
+  referringUrls: string[];
+  /** Rich results verdict and detected items; null when Google reported none. */
+  richResults: { verdict: string | null; items: GscRichResultItem[] } | null;
+  /** Link to the URL Inspection report in Search Console. */
+  inspectionResultLink: string | null;
+  /**
+   * Set when Google reports the page as not indexed and the crawl already
+   * explains why (noindex, robots.txt, canonical elsewhere, non-200). No
+   * GSC_NOT_INDEXED finding is raised then; the crawl's own finding covers it.
+   */
+  crawlExplains?: string | null;
+}
+
+/** `--gsc-inspect`: Google's own index status for the most important crawled pages. */
+export interface GscInspectionReport {
+  /** Search Console property the URLs were inspected under ("" when none was found). */
+  property: string;
+  /** Page cap (`--gsc-inspect-pages`). */
+  maxPages: number;
+  /** Inspected pages, in selection order. */
+  inspected: GscUrlInspection[];
+  /** Selected pages that were not inspected, with the reason (quota, API error). */
+  notInspected: Array<{ url: string; reason: string }>;
+  /** True when Google answered HTTP 429; no further requests were sent. */
+  quotaExhausted: boolean;
+  /** Set when inspection could not run at all (no credentials, no property, no access). */
+  error: string | null;
+}
+
 export interface PrioritySummaryEntry {
   code: string;
   severity: Severity;
@@ -415,6 +476,8 @@ export interface SiteReport {
   topTerms?: TermFrequency[];
   agentReadiness?: AgentReadinessReport;
   gsc?: GscEnrichmentReport;
+  /** Present when `gscInspect` (`--gsc-inspect`) was set. */
+  gscInspection?: GscInspectionReport;
   ga4?: Ga4EnrichmentReport;
   contentDedup?: ContentDedupReport;
   linkGraph?: LinkGraphReport;
@@ -678,6 +741,7 @@ export type AnalyzeProgressStage =
   | "device-parity"
   | "agent-readiness"
   | "gsc"
+  | "gsc-inspect"
   | "ga4";
 
 export interface AnalyzeProgressEvent {
@@ -726,6 +790,14 @@ export interface AnalyzeOptions {
   gscMaxRows?: number;
   gscServiceAccountKey?: string;
   gscServiceAccountKeyFile?: string;
+  /**
+   * Inspect the most important crawled pages with Google Search Console's URL
+   * Inspection API (Google's own index status). Uses the GSC credentials and
+   * property. Default false.
+   */
+  gscInspect?: boolean;
+  /** Pages to inspect with `gscInspect` (1-2000). Default 20. Quota is about 2,000 per property per day. */
+  gscInspectPageCount?: number;
   ga4?: boolean;
   ga4Property?: string;
   ga4Days?: number;

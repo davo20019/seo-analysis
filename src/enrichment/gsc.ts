@@ -3,8 +3,8 @@ import type { EnrichmentSource } from "./index.js";
 import type { GoogleAccessTokenProvider } from "./google-auth.js";
 import { canonicalizeForMatch, indexByCanonicalUrl } from "./url-match.js";
 
-const GSC_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
-const GSC_API_BASE = "https://searchconsole.googleapis.com/v1";
+export const GSC_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
+export const GSC_API_BASE = "https://searchconsole.googleapis.com/v1";
 
 interface SiteEntry {
   siteUrl: string;
@@ -95,7 +95,8 @@ export class GscEnrichmentSource implements EnrichmentSource<GscPageMetrics> {
   }
 }
 
-async function resolveProperty(
+/** The accessible Search Console property that best matches `origin` (sites.list + pickBestProperty). */
+export async function resolveProperty(
   origin: string,
   accessToken: string,
   fetcher: typeof fetch,
