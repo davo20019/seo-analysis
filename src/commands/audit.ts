@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 
 import { analyzeSite } from "../analyzer.js";
 import { EXIT_FAILURE, EXIT_OK, UsageError } from "../cli/args.js";
+import { mapToGa4Creds, mapToGscCreds, resolveGoogleCredentialOptions } from "../cli/credentials.js";
 import type { AuditOptions } from "../cli/options.js";
 import { createCliProgressReporter } from "../cli/progress.js";
 import { evaluateFailOn } from "../diff.js";
@@ -27,41 +28,6 @@ async function loadKeywords(
   }
 
   return [...new Set(keywords)];
-}
-
-function resolveGoogleCredentialOptions(
-  cliFilePath: string | null,
-): { key?: string; keyFile?: string } {
-  const inlineJson =
-    process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON ?? process.env.GSC_SERVICE_ACCOUNT_KEY ?? null;
-  if (inlineJson && inlineJson.trim().length > 0) {
-    return { key: inlineJson.trim() };
-  }
-  const filePath = cliFilePath ?? process.env.GOOGLE_APPLICATION_CREDENTIALS ?? null;
-  if (filePath && filePath.trim().length > 0) {
-    return { keyFile: filePath.trim() };
-  }
-  return {};
-}
-
-function mapToGscCreds(creds: { key?: string; keyFile?: string }): {
-  gscServiceAccountKey?: string;
-  gscServiceAccountKeyFile?: string;
-} {
-  return {
-    ...(creds.key !== undefined ? { gscServiceAccountKey: creds.key } : {}),
-    ...(creds.keyFile !== undefined ? { gscServiceAccountKeyFile: creds.keyFile } : {}),
-  };
-}
-
-function mapToGa4Creds(creds: { key?: string; keyFile?: string }): {
-  ga4ServiceAccountKey?: string;
-  ga4ServiceAccountKeyFile?: string;
-} {
-  return {
-    ...(creds.key !== undefined ? { ga4ServiceAccountKey: creds.key } : {}),
-    ...(creds.keyFile !== undefined ? { ga4ServiceAccountKeyFile: creds.keyFile } : {}),
-  };
 }
 
 async function maybeWriteOutput(outputPath: string | null, contents: string): Promise<void> {
