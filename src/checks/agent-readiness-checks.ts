@@ -1,112 +1,81 @@
 import type {
+  AgentBotCategory,
   AgentBotPolicy,
   AgentContentSignals,
-  AgentContentSignalValue,
   AgentLlmsTxtAnalysis,
   AgentReadinessReport,
   AgentSchemaCoverage,
   AgentWellKnownProbe,
   Issue,
+  MarkdownNegotiationResult,
   PageReport,
 } from "../types.js";
-import { isUrlAllowed, type RobotsRules } from "./robots-checks.js";
+import { parseRobotsTxt, type RobotsGroup, type RobotsRules } from "./robots-checks.js";
+import { AI_USER_AGENTS } from "./agent-user-agents.js";
+import { evaluateAiBotPolicy, parseContentSignals, parseContentUsage } from "./agent-policy.js";
+import { evaluateLlmsTxt } from "./agent-llms.js";
+import { checkDiscoveryConformance, checkMarkdownNegotiation } from "./agent-probes.js";
 
-export const KNOWN_AI_USER_AGENTS = [
-  "GPTBot",
-  "ChatGPT-User",
-  "OAI-SearchBot",
-  "ClaudeBot",
-  "anthropic-ai",
-  "PerplexityBot",
-  "Google-Extended",
-  "CCBot",
-  "Bytespider",
-  "Applebot-Extended",
-  "cohere-ai",
-  "Meta-ExternalAgent",
-] as const;
+export {
+  AI_USER_AGENTS,
+  AI_SEARCH_TOKENS,
+  aiUserAgent,
+  type AiUserAgentInfo,
+  type AiUserAgentPurpose,
+} from "./agent-user-agents.js";
+export {
+  evaluateAiBotPolicy,
+  checkAiSearchCrawlersBlocked,
+  parseContentSignals,
+  parseContentUsage,
+  hasUsageAiTrainingGroup,
+  checkAiPreferenceConflict,
+} from "./agent-policy.js";
+export {
+  type ProbeFetcher,
+  type Soft404Probe,
+  probeSoft404,
+  checkSoft404Sitewide,
+  probeWellKnownEndpoints,
+  checkWellKnownValidity,
+  checkDiscoveryConformance,
+  parseAgentmap,
+  extractArdLinks,
+  probeWebBotAuth,
+  probeLinkHeader,
+  probeMarkdownNegotiation,
+  checkMarkdownNegotiation,
+  probeEdgeBlocks,
+} from "./agent-probes.js";
+export { evaluateLlmsTxt, extractLlmsTxtLinks, checkLlmsTxtLinks } from "./agent-llms.js";
 
-const WELL_KNOWN_PROBE_PATHS: Array<{ name: string; path: string }> = [
-  { name: "agent-skills", path: "/.well-known/agent-skills/index.json" },
-  { name: "api-catalog", path: "/.well-known/api-catalog" },
-  { name: "mcp-server-card", path: "/.well-known/mcp/server-card.json" },
-  { name: "oauth-authorization-server", path: "/.well-known/oauth-authorization-server" },
-  { name: "oauth-protected-resource", path: "/.well-known/oauth-protected-resource" },
-];
+/** @deprecated Use AI_USER_AGENTS. Kept for back-compat. */
+export interface AiBotInfo {
+  token: string;
+  operator: string;
+  category: AgentBotCategory;
+  /** Other robots.txt tokens the operator says this bot also honours. */
+  aliases?: string[];
+  note?: string;
+}
 
-const WEB_BOT_AUTH_PATH = "/.well-known/http-message-signatures-directory";
+/** @deprecated Use AI_USER_AGENTS. Derived view kept for back-compat. */
+export const AI_BOTS: AiBotInfo[] = AI_USER_AGENTS.map((a) => ({
+  token: a.token,
+  operator: a.vendor,
+  category: a.purpose,
+  ...(a.note ? { note: a.note } : {}),
+}));
+
+export const KNOWN_AI_USER_AGENTS: readonly string[] = AI_USER_AGENTS.map((a) => a.token);
+
+/** @deprecated Use parseRobotsTxt from robots-checks.ts. Thin wrapper kept for back-compat. */
+export function parseRobotsGroups(text: string): RobotsGroup[] {
+  return parseRobotsTxt(text).groups;
+}
 
 const ARTICLE_LIKE_SCHEMA_TYPES = new Set(["Article", "BlogPosting", "NewsArticle"]);
 const ARTICLE_LIKE_PATH_PATTERN = /\/(?:blog|post|posts|news|article|articles)(?:\/|$)/i;
-
-export function evaluateAiBotPolicy(rules: RobotsRules, origin: string): AgentBotPolicy[] {
-  return KNOWN_AI_USER_AGENTS.map((userAgent) => {
-    const ua = userAgent.toLowerCase();
-    const hasOwnBlock = Object.prototype.hasOwnProperty.call(rules, ua);
-    const probeUrl = `${origin}/`;
-
-    if (hasOwnBlock) {
-      const allowed = isUrlAllowed(probeUrl, userAgent, { [ua]: rules[ua] });
-      return {
-        userAgent,
-        status: allowed ? "allowed" : "blocked",
-        matchedRule: `User-agent: ${userAgent}`,
-      };
-    }
-
-    return { userAgent, status: "unspecified" };
-  });
-}
-
-export function parseContentSignals(robotsText: string): AgentContentSignals {
-  const signals: AgentContentSignals = {
-    search: "unspecified",
-    aiTrain: "unspecified",
-    aiInput: "unspecified",
-  };
-
-  const lines = robotsText.split(/\r?\n/);
-
-  for (const rawLine of lines) {
-    const line = rawLine.replace(/#.*$/, "").trim();
-    if (!line) continue;
-    const colon = line.indexOf(":");
-    if (colon < 0) continue;
-    const key = line.slice(0, colon).trim().toLowerCase();
-    if (key !== "content-signal" && key !== "content-signals") continue;
-
-    const value = line.slice(colon + 1).trim();
-    for (const part of value.split(",")) {
-      const eq = part.indexOf("=");
-      if (eq < 0) continue;
-      const name = part.slice(0, eq).trim().toLowerCase();
-      const raw = part.slice(eq + 1).trim().toLowerCase();
-      const normalized: AgentContentSignalValue =
-        raw === "yes" || raw === "allow" || raw === "true"
-          ? "yes"
-          : raw === "no" || raw === "disallow" || raw === "false"
-            ? "no"
-            : "unspecified";
-
-      if (normalized === "unspecified") continue;
-      if (name === "search") signals.search = normalized;
-      else if (name === "ai-train") signals.aiTrain = normalized;
-      else if (name === "ai-input") signals.aiInput = normalized;
-    }
-  }
-
-  return signals;
-}
-
-export function evaluateLlmsTxt(text: string): AgentLlmsTxtAnalysis {
-  const byteSize = Buffer.byteLength(text, "utf8");
-  const hasH1 = /^\s*#\s+\S/m.test(text);
-  const sectionMatches = text.match(/^\s*##\s+\S/gm);
-  const sectionCount = sectionMatches ? sectionMatches.length : 0;
-  const linkMatches = text.match(/\[[^\]]+\]\(([^)]+)\)/g);
-  const linkCount = linkMatches ? linkMatches.length : 0;
-  return { hasH1, sectionCount, linkCount, byteSize };
-}
 
 export function evaluateSchemaCoverage(
   pages: PageReport[],
@@ -150,99 +119,6 @@ export function evaluateSchemaCoverage(
   return { homepageHasOrgOrWebsite, articleLikePages, articleLikePagesWithSchema };
 }
 
-export interface ProbeFetcher {
-  (url: string, init?: { method?: "GET" | "HEAD"; headers?: Record<string, string> }): Promise<{
-    status: number;
-    headers: Record<string, string>;
-    text: string;
-  }>;
-}
-
-export async function probeWellKnownEndpoints(
-  origin: string,
-  fetcher: ProbeFetcher,
-): Promise<AgentWellKnownProbe[]> {
-  const results = await Promise.allSettled(
-    WELL_KNOWN_PROBE_PATHS.map(async ({ name, path }) => {
-      const url = `${origin}${path}`;
-      const res = await fetcher(url, { method: "GET" });
-      return {
-        name,
-        url,
-        status: res.status,
-        present: res.status >= 200 && res.status < 300,
-      } satisfies AgentWellKnownProbe;
-    }),
-  );
-
-  return results.map((r, idx) => {
-    if (r.status === "fulfilled") return r.value;
-    return {
-      name: WELL_KNOWN_PROBE_PATHS[idx].name,
-      url: `${origin}${WELL_KNOWN_PROBE_PATHS[idx].path}`,
-      status: null,
-      present: false,
-    };
-  });
-}
-
-export async function probeWebBotAuth(
-  origin: string,
-  fetcher: ProbeFetcher,
-): Promise<boolean> {
-  try {
-    const res = await fetcher(`${origin}${WEB_BOT_AUTH_PATH}`, { method: "GET" });
-    return res.status >= 200 && res.status < 300;
-  } catch {
-    return false;
-  }
-}
-
-export async function probeMarkdownNegotiation(
-  url: string,
-  fetcher: ProbeFetcher,
-): Promise<boolean> {
-  try {
-    const res = await fetcher(url, {
-      method: "GET",
-      headers: { Accept: "text/markdown" },
-    });
-    if (res.status < 200 || res.status >= 300) return false;
-    const contentType = (res.headers["content-type"] ?? "").toLowerCase();
-    return contentType.includes("text/markdown") || contentType.includes("application/markdown");
-  } catch {
-    return false;
-  }
-}
-
-export async function probeLinkHeader(
-  url: string,
-  fetcher: ProbeFetcher,
-): Promise<{ present: boolean; rels: string[] }> {
-  try {
-    const res = await fetcher(url, { method: "HEAD" });
-    const headerValue = res.headers["link"] ?? "";
-    if (!headerValue) return { present: false, rels: [] };
-    const rels = parseLinkHeaderRels(headerValue);
-    return { present: true, rels };
-  } catch {
-    return { present: false, rels: [] };
-  }
-}
-
-function parseLinkHeaderRels(value: string): string[] {
-  const rels = new Set<string>();
-  for (const part of value.split(",")) {
-    const match = part.match(/rel\s*=\s*"?([^";]+)"?/i);
-    if (match) {
-      for (const rel of match[1].split(/\s+/)) {
-        if (rel) rels.add(rel.toLowerCase());
-      }
-    }
-  }
-  return [...rels];
-}
-
 interface BuildArgs {
   startUrl: string;
   pages: PageReport[];
@@ -253,65 +129,84 @@ interface BuildArgs {
   llmsTxtPresent: boolean;
   llmsText: string | null;
   llmsFullTxtPresent: boolean;
-  markdownNegotiationSupported: boolean;
+  /** Ignored when `markdownNegotiation` is given (its `supported` wins). */
+  markdownNegotiationSupported?: boolean;
+  markdownNegotiation?: MarkdownNegotiationResult;
   linkHeaderPresent: boolean;
   linkHeaderRels: string[];
+  /** Informational only (C6); not scored. */
   webBotAuthAdvertised: boolean;
   wellKnownProbes: AgentWellKnownProbe[];
+  /** `Content-Signal` header values from the homepage response. */
+  contentSignalHeader?: string[];
+  /** `Content-Usage` header values from the homepage response. */
+  contentUsageHeader?: string[];
+  /** Issues computed elsewhere (e.g. async AGENT_LLMSTXT_LINKS_BROKEN, AGENT_EDGE_BLOCKS_AI_UA). */
+  extraIssues?: Issue[];
 }
 
 export function buildAgentReadinessReport(args: BuildArgs): AgentReadinessReport {
   const origin = new URL(args.startUrl).origin;
-  const aiBots = evaluateAiBotPolicy(args.robotsRules, origin);
-  const contentSignals = parseContentSignals(args.robotsText);
+  const robotsSource = args.robotsText.trim() ? args.robotsText : args.robotsRules;
+  const aiBots = evaluateAiBotPolicy(
+    robotsSource,
+    origin,
+    args.pages.map((p) => p.finalUrl),
+  );
+  const contentSignals = parseContentSignals(args.robotsText, args.contentSignalHeader);
+  const contentUsage = parseContentUsage(args.robotsText, args.contentUsageHeader);
   const llmsTxtAnalysis = args.llmsText !== null ? evaluateLlmsTxt(args.llmsText) : null;
   const schemaCoverage = evaluateSchemaCoverage(args.pages, args.startUrl);
+  const markdownNegotiationSupported =
+    args.markdownNegotiation?.supported ?? args.markdownNegotiationSupported ?? false;
 
   const issues: Issue[] = [];
+  const robotsControlled = aiBots.filter((b) => b.category !== "agent");
 
-  const allUnspecified = aiBots.every((b) => b.status === "unspecified");
-  if (allUnspecified) {
+  if (!robotsControlled.some((b) => b.source === "specific")) {
     issues.push({
       code: "AGENT_NO_EXPLICIT_AI_POLICY",
-      severity: "low",
+      severity: "info",
       message:
-        "robots.txt has no explicit rules for known AI crawlers (GPTBot, ClaudeBot, PerplexityBot, etc.).",
+        "robots.txt has no rules naming AI crawlers (GPTBot, ClaudeBot, OAI-SearchBot, PerplexityBot, etc.); they follow the `User-agent: *` group, if any. That's a valid choice.",
       recommendation:
-        "Decide whether AI crawlers should be allowed and add explicit User-agent blocks so the choice is intentional.",
+        "If you want different treatment per purpose, add explicit groups: training (GPTBot, ClaudeBot, Google-Extended), AI search (OAI-SearchBot, Claude-SearchBot, PerplexityBot), user fetchers (ChatGPT-User, Claude-User).",
     });
   }
+
+  issues.push(...userFetcherIssues(aiBots));
 
   if (args.llmsTxtPresent && llmsTxtAnalysis) {
     if (!llmsTxtAnalysis.hasH1) {
       issues.push({
         code: "AGENT_LLMSTXT_NO_H1",
         severity: "low",
-        message: "llms.txt does not start with a top-level `# Heading`.",
-        recommendation: "Open llms.txt with a single H1 naming the site so agents have an anchor for context.",
+        message: "llms.txt does not start with a top-level `# Heading`, the only required element in the llms.txt spec.",
+        recommendation: "Open llms.txt with a single H1 naming the site or project.",
       });
     }
     if (llmsTxtAnalysis.sectionCount === 0) {
       issues.push({
         code: "AGENT_LLMSTXT_NO_SECTIONS",
-        severity: "low",
-        message: "llms.txt has no `## Section` headings.",
+        severity: "info",
+        message: "llms.txt has no `## Section` headings (optional in the llms.txt spec).",
         recommendation:
-          "Group key resources under named sections (e.g. Docs, API, Examples) so agents can pick the right one.",
+          "If you list several resources, group them under named sections (e.g. Docs, API, Examples).",
       });
     }
     if (llmsTxtAnalysis.linkCount === 0) {
       issues.push({
         code: "AGENT_LLMSTXT_NO_LINKS",
-        severity: "low",
-        message: "llms.txt contains no markdown links.",
-        recommendation: "Link to your most important canonical documents so agents know what to read first.",
+        severity: "info",
+        message: "llms.txt contains no markdown links (optional in the llms.txt spec).",
+        recommendation: "Consider linking your most important documents so tools that read llms.txt know where to start.",
       });
     }
     if (llmsTxtAnalysis.byteSize > 0 && llmsTxtAnalysis.byteSize < 200) {
       issues.push({
         code: "AGENT_LLMSTXT_TOO_SMALL",
         severity: "low",
-        message: `llms.txt is only ${llmsTxtAnalysis.byteSize} bytes — likely too thin to be useful.`,
+        message: `llms.txt is only ${llmsTxtAnalysis.byteSize} bytes, likely too thin to be useful.`,
         recommendation: "Expand llms.txt to a meaningful summary plus links to key sections.",
       });
     }
@@ -322,7 +217,8 @@ export function buildAgentReadinessReport(args: BuildArgs): AgentReadinessReport
       code: "AGENT_ARTICLES_NO_SCHEMA",
       severity: "low",
       message: `${schemaCoverage.articleLikePages} article-like page(s) have no Article/BlogPosting/NewsArticle JSON-LD.`,
-      recommendation: "Add Article schema so agents can extract author, datePublished, and headline reliably.",
+      recommendation:
+        "Add Article schema with headline, author and dates. It makes pages eligible for article rich results and states authorship and dates unambiguously. Google says no special schema is needed for its AI features, so treat this as a search-appearance and clarity fix.",
     });
   }
 
@@ -336,9 +232,13 @@ export function buildAgentReadinessReport(args: BuildArgs): AgentReadinessReport
       severity: "low",
       message: "Homepage has no Organization or WebSite JSON-LD.",
       recommendation:
-        "Add Organization (and ideally WebSite) schema to the homepage so agents can identify the publisher.",
+        "Add Organization (and WebSite) schema to the homepage with your name, logo and sameAs profiles. It helps search engines resolve your brand as one entity and supports logo and site-name display. Google says no special schema is needed for its AI features.",
     });
   }
+
+  if (args.markdownNegotiation) issues.push(...checkMarkdownNegotiation(args.markdownNegotiation));
+  issues.push(...checkDiscoveryConformance(args.wellKnownProbes));
+  issues.push(...(args.extraIssues ?? []));
 
   const subscores = {
     discoverability: scoreDiscoverability({
@@ -347,16 +247,14 @@ export function buildAgentReadinessReport(args: BuildArgs): AgentReadinessReport
       linkHeaderPresent: args.linkHeaderPresent,
     }),
     contentAccessibility: scoreContentAccessibility({
+      robotsTxtPresent: args.robotsTxtPresent,
+      sitemapPresent: args.sitemapPresent,
       llmsTxtPresent: args.llmsTxtPresent,
       llmsTxtAnalysis,
       llmsFullTxtPresent: args.llmsFullTxtPresent,
-      markdownNegotiationSupported: args.markdownNegotiationSupported,
+      markdownNegotiationSupported,
     }),
-    botAccessControl: scoreBotAccessControl({
-      aiBots,
-      contentSignals,
-      webBotAuthAdvertised: args.webBotAuthAdvertised,
-    }),
+    botAccessControl: scoreBotAccessControl({ aiBots, contentSignals }),
     capabilities: scoreCapabilities({
       probes: args.wellKnownProbes,
       schemaCoverage,
@@ -384,11 +282,13 @@ export function buildAgentReadinessReport(args: BuildArgs): AgentReadinessReport
       llmsTxtPresent: args.llmsTxtPresent,
       llmsTxtAnalysis,
       llmsFullTxtPresent: args.llmsFullTxtPresent,
-      markdownNegotiationSupported: args.markdownNegotiationSupported,
+      markdownNegotiationSupported,
+      ...(args.markdownNegotiation ? { markdownNegotiation: args.markdownNegotiation } : {}),
     },
     botAccessControl: {
       aiBots,
       contentSignals,
+      contentUsage,
       webBotAuthAdvertised: args.webBotAuthAdvertised,
     },
     capabilities: {
@@ -397,6 +297,18 @@ export function buildAgentReadinessReport(args: BuildArgs): AgentReadinessReport
     },
     issues,
   };
+}
+
+/** Blocked user-triggered fetchers: informational (many ignore robots.txt anyway). */
+function userFetcherIssues(aiBots: AgentBotPolicy[]): Issue[] {
+  const blockedUser = aiBots.filter((b) => b.category === "user" && b.status === "blocked");
+  if (blockedUser.length === 0) return [];
+  return [{
+    code: "AGENT_AI_USER_FETCHERS_BLOCKED",
+    severity: "info",
+    message: `robots.txt blocks user-initiated AI fetchers: ${blockedUser.map((b) => b.userAgent).join(", ")}. Assistants may fail to open pages users ask about, though some of these fetchers don't follow robots.txt.`,
+    recommendation: "Allow user-initiated fetchers unless you deliberately don't want assistants to read pages on request.",
+  }];
 }
 
 function scoreDiscoverability(args: {
@@ -411,55 +323,55 @@ function scoreDiscoverability(args: {
   return score;
 }
 
+/** llms.txt + llms-full.txt ≤ 30, markdown negotiation ≤ 20, robots/sitemap 50. */
 function scoreContentAccessibility(args: {
+  robotsTxtPresent: boolean;
+  sitemapPresent: boolean;
   llmsTxtPresent: boolean;
   llmsTxtAnalysis: AgentLlmsTxtAnalysis | null;
   llmsFullTxtPresent: boolean;
   markdownNegotiationSupported: boolean;
 }): number {
   let score = 0;
-  if (args.llmsTxtPresent) score += 30;
-  if (args.llmsTxtAnalysis) {
-    if (args.llmsTxtAnalysis.hasH1) score += 10;
-    if (args.llmsTxtAnalysis.sectionCount >= 1) score += 10;
-    if (args.llmsTxtAnalysis.linkCount >= 1) score += 10;
-    if (args.llmsTxtAnalysis.byteSize >= 200) score += 10;
+  if (args.robotsTxtPresent) score += 25;
+  if (args.sitemapPresent) score += 25;
+  if (args.llmsTxtPresent) {
+    score += 10;
+    if (args.llmsTxtAnalysis?.hasH1) score += 5;
+    if ((args.llmsTxtAnalysis?.linkCount ?? 0) >= 1) score += 5;
   }
-  if (args.llmsFullTxtPresent) score += 15;
-  if (args.markdownNegotiationSupported) score += 15;
+  if (args.llmsFullTxtPresent) score += 10;
+  if (args.markdownNegotiationSupported) score += 20;
   return Math.min(100, score);
 }
 
+/** Explicit AI-crawler groups (70) and declared content signals (30). Web Bot Auth isn't scored. */
 function scoreBotAccessControl(args: {
   aiBots: AgentBotPolicy[];
   contentSignals: AgentContentSignals;
-  webBotAuthAdvertised: boolean;
 }): number {
   let score = 0;
-  const explicit = args.aiBots.filter((b) => b.status !== "unspecified").length;
-  const totalBots = args.aiBots.length;
-  if (totalBots > 0) {
-    score += Math.round((explicit / totalBots) * 60);
-  }
+  const evaluated = args.aiBots.filter((b) => b.category !== "agent");
+  const explicit = evaluated.filter((b) => b.source === "specific").length;
+  if (evaluated.length > 0) score += Math.round((explicit / evaluated.length) * 70);
 
   const signalsSet =
     (args.contentSignals.search !== "unspecified" ? 1 : 0) +
     (args.contentSignals.aiTrain !== "unspecified" ? 1 : 0) +
     (args.contentSignals.aiInput !== "unspecified" ? 1 : 0);
   score += signalsSet * 10;
-
-  if (args.webBotAuthAdvertised) score += 10;
   return Math.min(100, score);
 }
 
+/** Only validated well-known documents count. */
 function scoreCapabilities(args: {
   probes: AgentWellKnownProbe[];
   schemaCoverage: AgentSchemaCoverage;
 }): number {
   let score = 0;
-  const presentProbes = args.probes.filter((p) => p.present).length;
+  const validProbes = args.probes.filter((p) => p.present && p.valid !== false).length;
   if (args.probes.length > 0) {
-    score += Math.round((presentProbes / args.probes.length) * 50);
+    score += Math.round((validProbes / args.probes.length) * 50);
   }
 
   if (args.schemaCoverage.homepageHasOrgOrWebsite) score += 25;

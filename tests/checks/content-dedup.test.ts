@@ -3,6 +3,9 @@ import {
   buildContentDedupReport,
   tokenize,
   shingle,
+  minHashSignature,
+  fnv1a32,
+  MINHASH_INTERNALS,
   SHINGLE_SIZE,
   MIN_WORDS,
   SIMILARITY_THRESHOLD,
@@ -184,5 +187,123 @@ describe("buildContentDedupReport — empty / single-page", () => {
     const r = buildContentDedupReport([makePage("https://x/a", BODY_60)]);
     expect(r.clusters).toEqual([]);
     expect(r.pagesAnalyzed).toBe(1);
+  });
+});
+
+// Deterministic word generator (no Math.random) for perf / template tests.
+function words(seed: number, n: number, prefix = "w"): string {
+  let x = seed >>> 0 || 1;
+  const out: string[] = [];
+  for (let i = 0; i < n; i += 1) {
+    x ^= x << 13; x >>>= 0;
+    x ^= x >>> 17;
+    x ^= x << 5; x >>>= 0;
+    out.push(`${prefix}${x % 20000}`);
+  }
+  return out.join(" ");
+}
+
+describe("buildContentDedupReport — performance", () => {
+  it("handles 50 pages × 2,000 words in under 2 s", () => {
+    const pages = Array.from({ length: 50 }, (_, i) => makePage(`https://x/p${i}`, words(i + 1, 2000)));
+    const t0 = performance.now();
+    buildContentDedupReport(pages);
+    const elapsed = performance.now() - t0;
+    expect(elapsed).toBeLessThan(2000);
+  });
+});
+
+describe("minHashSignature", () => {
+  it("is deterministic and equal for equal shingle sets", () => {
+    const a = minHashSignature(shingle(tokenize(BODY_60), SHINGLE_SIZE));
+    const b = minHashSignature(shingle(tokenize(BODY_60), SHINGLE_SIZE));
+    expect(a).toEqual(b);
+    expect(a).toHaveLength(128);
+    for (const v of a) {
+      expect(Number.isInteger(v)).toBe(true);
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThan(2 ** 31 - 1);
+    }
+  });
+
+  it("matches a BigInt reference of (a*x + b) mod p exactly", () => {
+    const { a, b, p } = MINHASH_INTERNALS;
+    const set = new Set(["alpha beta gamma delta epsilon", "zeta eta theta iota kappa", "ünïcode wörds ñ 中文 x"]);
+    const P = BigInt(p);
+    const expected = Array.from({ length: 128 }, (_, i) => {
+      let min = P;
+      for (const s of set) {
+        const x = BigInt(fnv1a32(s)) % P;
+        const v = (BigInt(a[i]) * x + BigInt(b[i])) % P;
+        if (v < min) min = v;
+      }
+      return Number(min);
+    });
+    expect(minHashSignature(set)).toEqual(expected);
+  });
+
+  it("estimates Jaccard within ±0.1 of the true value", () => {
+    const base = Array.from({ length: 400 }, (_, i) => `t${i}`);
+    const other = [...base.slice(0, 300), ...Array.from({ length: 100 }, (_, i) => `u${i}`)];
+    const sa = shingle(base, SHINGLE_SIZE);
+    const sb = shingle(other, SHINGLE_SIZE);
+    let inter = 0;
+    for (const s of sa) if (sb.has(s)) inter += 1;
+    const truth = inter / (sa.size + sb.size - inter);
+    const ma = minHashSignature(sa);
+    const mb = minHashSignature(sb);
+    const est = ma.filter((v, i) => v === mb[i]).length / ma.length;
+    expect(Math.abs(est - truth)).toBeLessThan(0.1);
+  });
+});
+
+describe("buildContentDedupReport — canonicalized pairs", () => {
+  it("does not flag a page that canonicalizes to its near-duplicate", () => {
+    const a = makePage("https://x/a", BODY_60);
+    const b = makePage("https://x/a?ref=1", BODY_60);
+    b.checks.canonical = "https://x/a";
+    const r = buildContentDedupReport([a, b]);
+    expect(r.clusters).toEqual([]);
+    expect(a.issues).toEqual([]);
+    expect(b.issues).toEqual([]);
+  });
+
+  it("does not flag two variants that canonicalize to the same third URL (relative canonical)", () => {
+    const a = makePage("https://x/p?color=red", BODY_60);
+    const b = makePage("https://x/p?color=blue", BODY_60);
+    a.checks.canonical = "/p";
+    b.checks.canonical = "https://x/p";
+    expect(buildContentDedupReport([a, b]).clusters).toEqual([]);
+  });
+
+  it("still flags duplicates whose canonicals point at themselves", () => {
+    const a = makePage("https://x/a", BODY_60);
+    const b = makePage("https://x/b", BODY_60);
+    a.checks.canonical = "https://x/a";
+    b.checks.canonical = "https://x/b";
+    expect(buildContentDedupReport([a, b]).clusters).toHaveLength(1);
+  });
+});
+
+describe("buildContentDedupReport — site-wide boilerplate", () => {
+  const nav = words(999, 500, "nav");
+  const footer = words(998, 500, "foot");
+
+  it("ignores shared nav/footer on templated sites (≥5 pages)", () => {
+    const pages = Array.from({ length: 6 }, (_, i) =>
+      makePage(`https://x/p${i}`, `${nav} ${words(i + 10, 50, "body")} ${footer}`),
+    );
+    const r = buildContentDedupReport(pages);
+    expect(r.clusters).toEqual([]);
+  });
+
+  it("still finds real duplicates on a templated site", () => {
+    const shared = words(42, 80, "dup");
+    const pages = Array.from({ length: 6 }, (_, i) =>
+      makePage(`https://x/p${i}`, `${nav} ${i < 2 ? shared : words(i + 10, 80, "body")} ${footer}`),
+    );
+    const r = buildContentDedupReport(pages);
+    expect(r.clusters).toHaveLength(1);
+    expect(r.clusters[0].members.map((m) => m.url).sort()).toEqual(["https://x/p0", "https://x/p1"]);
   });
 });

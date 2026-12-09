@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>{{origin}}/blog/</loc><lastmod>{{recent:4}}</lastmod></url>
+  <url><loc>{{origin}}/blog/choosing-warm-white-bulbs/</loc><lastmod>{{recent:30}}</lastmod></url>
+  <url><loc>{{origin}}/blog/reading-nook-lighting/</loc><lastmod>{{recent:45}}</lastmod></url>
+  <url><loc>{{origin}}/blog/dimmer-switches/</loc><lastmod>{{recent:50}}</lastmod></url>
+  <url><loc>{{origin}}/blog/2019-lighting-trends/</loc><lastmod>{{recent:200}}</lastmod></url>
+  <url><loc>{{origin}}/blog/led-strip-guide/</loc><lastmod>{{recent:70}}</lastmod></url>
+  <url><loc>{{origin}}/blog/lamp-shade-sizes/</loc><lastmod>{{recent:80}}</lastmod></url>
+  <url><loc>{{origin}}/blog/smart-bulbs-video/</loc><lastmod>{{recent:35}}</lastmod></url>
+  <url><loc>{{origin}}/blog/winter-sale-recap/</loc><lastmod>{{recent:150}}</lastmod></url>
+  <url><loc>{{origin}}/blog/candle-safety/</loc><lastmod>{{recent:100}}</lastmod></url>
+  <url><loc>{{origin}}/blog/designer-interview/</loc><lastmod>{{recent:60}}</lastmod></url>
+  <url><loc>{{origin}}/blog/history-of-the-lightbulb/</loc><lastmod>{{recent:120}}</lastmod></url>
+  <url><loc>{{origin}}/blog/black-friday-2025/</loc><lastmod>{{recent:300}}</lastmod></url>
+  <url><loc>{{origin}}/blog/showroom-opening/</loc><lastmod>{{recent:14}}</lastmod></url>
+  <url><loc>{{origin}}/es/blog/iluminacion-calida/</loc><lastmod>{{recent:30}}</lastmod></url>
+</urlset>

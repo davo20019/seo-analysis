@@ -4,57 +4,200 @@ This project is a crawl-based SEO CLI for auditing websites.
 
 It focuses on technical SEO issues that can be derived from the crawl itself, with optional headless-Chromium rendering (`--render`), Google CrUX field data (`--crux`), and Lighthouse audits for a small set of pages. Optional traffic enrichment from Google Search Console (`--gsc`) and Google Analytics 4 (`--ga4`) ranks issues by real-world impact.
 
-Every successful audit is auto-persisted to `~/.config/seo-audit/crawls/`; `seo-audit diff <url>` compares the two most recent crawls of a host, and `--fail-on <severity>` gates CI/cron jobs against regressions vs. the previous persisted crawl. Opt out of persistence with `--no-persist` or `SEO_AUDIT_NO_PERSIST=1`.
+Every successful audit is auto-persisted to the seo-audit config directory (`~/.config/seo-audit`, or `%LOCALAPPDATA%\seo-audit` on Windows; override with `SEO_AUDIT_HOME`); `seo-audit diff <url>` compares the two most recent crawls of a host, and `--fail-on <severity>` gates CI/cron jobs against regressions vs. the previous persisted crawl. Opt out of persistence with `--no-persist` or `SEO_AUDIT_NO_PERSIST=1`.
+
+## Use with AI agents
+
+The tool does the analysis an agent would otherwise do by hand: it scores the
+site, groups repeated findings into root causes, ranks a fix-first plan and
+names the file or setting to change for the detected stack. Every finding and
+every affected URL is still in the output; nothing is sampled or truncated.
+
+```bash
+# Compact, line-tagged output for agents (complete, stable tags, no timestamps)
+npx -y @davo20019/seo-audit https://example.com --format agent
+
+# Drill into the saved crawl without crawling again
+seo-audit issues --last https://example.com --code TITLE_MISSING
+seo-audit explain HEADER_HSTS_MISSING
+seo-audit report --last https://example.com --format markdown > audit.md
+```
+
+**MCP server.** `seo-audit mcp` speaks the Model Context Protocol (revision
+2025-11-25) over stdio. Tools: `audit_site`, `list_issues`, `explain_issue`,
+`diff_crawls`, `analyze_logs`, `render_report`. `audit_site` returns the agent
+format by default (`format: "json"` or `"markdown"` on request) and sends
+progress notifications when the client asks for them.
+
+Claude Code:
+
+```bash
+claude mcp add seo-audit -- npx -y @davo20019/seo-audit mcp
+```
+
+Claude Desktop (`claude_desktop_config.json`) and Cursor (`.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "seo-audit": { "command": "npx", "args": ["-y", "@davo20019/seo-audit", "mcp"] }
+  }
+}
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.seo-audit]
+command = "npx"
+args = ["-y", "@davo20019/seo-audit", "mcp"]
+```
+
+On Windows, if `npx` is not found by the client, use `"command": "cmd"` with
+`"args": ["/c", "npx", "-y", "@davo20019/seo-audit", "mcp"]`.
+
+There is also an agent skill in [`skills/seo-audit/SKILL.md`](skills/seo-audit/SKILL.md)
+and a command reference for agents in [`AGENTS.md`](AGENTS.md).
+
+### Scores
+
+Each audit has three scorecards. They are separate on purpose.
+
+- **Search foundations (SEO), 0-100.** Deductions weighted by severity, by how
+  well the guidance is backed (official vendor docs count fully, emerging
+  guidance half, practitioner advice not at all), and by the share of pages
+  affected. A header missing site-wide counts once, as a site issue.
+- **AI search readiness (AEO).** First a set of gates (indexable, AI search
+  crawlers allowed, snippets allowed, content present without JavaScript,
+  robots.txt reachable), then an extractability score. Any failed gate caps
+  extractability at 40. This measures whether AI answer engines can access,
+  read and attribute your pages. It does not measure or predict how often you
+  are cited.
+- **Agent usability, 0-100.** Accessibility-tree and interaction issues that
+  stop browser agents from using the page. Protocol support (llms.txt, MCP,
+  OAuth discovery and so on) is listed as an inventory and is not scored.
+
+The report also has an AI usage policy panel (training / search / user-fetch
+per vendor, from robots.txt and Content-Signal; not scored), the action plan
+(fix first / next / later, boosted by GSC/GA4 traffic when available), root
+causes (template, shared value, site-wide) and a list of what an outside crawl
+cannot see.
 
 ## What It Checks
 
-- missing, short, long, duplicate, and multiple title tags
-- missing, short, long, and duplicate meta descriptions
-- suspicious metadata values like `[object Object]`, `undefined`, or `null`
-- canonical issues, including missing, invalid, cross-host, and URL-mismatch canonicals
-- HTTP pages instead of HTTPS
-- locale-aware `html lang` checks
-- hreflang extraction and validation
-- hreflang duplicate values, missing `x-default`, missing self-reference, missing return links, redirecting targets, and locale-target mismatches
-- missing and multiple H1 headings
-- `noindex` directives
-- images without alt text
-- exact missing Open Graph fields
-- missing or invalid JSON-LD structured data
-- low body word count
-- pages with no crawlable internal links
-- internal links with missing anchor text
-- internal links with generic anchor text like `read more` or `click here`
-- broken internal links, redirecting internal links, and redirect chains
-- weak internal-link support, including pages with only one incoming internal link
-- orphan candidates based on the crawled internal-link graph
-- sitemap inclusion checks for crawled pages
-- sitemap-vs-canonical mismatches
-- missing or blocking `robots.txt`
-- missing `sitemap.xml`
-- missing or empty `llms.txt`
-- optional Lighthouse audits for performance, accessibility, best practices, and SEO
-- images missing explicit width and height attributes
-- images without `loading="lazy"` hints
-- images served in legacy formats (jpg/png/gif) instead of webp/avif
-- missing or zoom-blocking viewport meta (mobile audit)
-- missing Strict-Transport-Security, missing Content-Type, or overly defensive Cache-Control on HTTP responses
-- `X-Robots-Tag` noindex/nofollow directives delivered via HTTP response headers
-- HTTP `Link: rel="canonical"` mismatches with the HTML `<link rel="canonical">`, multiple/invalid canonical Link values
-- HTML responses served without `Content-Encoding` (gzip/br/zstd) compression
-- compressed responses missing `Vary: Accept-Encoding` (shared-cache hazard)
-- URLs explicitly disallowed by `robots.txt` for the configured user agent
-- JSON-LD validation against rich-result requirements: Product, Article (BlogPosting/NewsArticle), FAQPage, BreadcrumbList, Organization, LocalBusiness
-- JSON-LD Product offers without `price` or `priceCurrency`
-- nested sitemap-index resolution (walks one level of nested sitemaps, capped at 50 children)
-- sitemap entries with `lastmod` older than 12 months
-- real-user Core Web Vitals from Google CrUX (LCP/INP/CLS p75) when `--crux` is enabled and `CRUX_API_KEY` is set
-- optional AI-agent readiness scoring (`--agent-readiness`) covering AI-bot rules, llms.txt depth, `llms-full.txt`, markdown content negotiation, well-known endpoints (`agent-skills`, `api-catalog`, `mcp/server-card`, OAuth discovery), Web Bot Auth, and `Link:` headers
-- optional Google Search Console enrichment (`--gsc`) merging clicks/impressions/CTR/avg-position per crawled URL, plus a "Priority issues" summary that ranks high/medium-severity issues by traffic exposure
-- optional Google Analytics 4 enrichment (`--ga4`) merging sessions/pageviews/users/engagement-rate per crawled URL; feeds the "Priority issues" summary as a fallback when GSC isn't available
-- crawl persistence + diffing: every audit auto-saves to `~/.config/seo-audit/crawls/<host>/<timestamp>.json`; `seo-audit diff <url>` auto-picks the two most recent crawls, and `--fail-on <severity>` gates CI/cron against regressions vs. the previous persisted crawl
-- near-duplicate content detection (MinHash, Jaccard ≥ 0.85 over 5-word shingles): clusters of pages with substantially similar body text get a "Content duplicates" summary section + medium-severity `CONTENT_NEAR_DUPLICATE` per-page issue. Skip with `--no-content-dedup`.
-- internal link equity (PageRank, damping 0.85, 20 iterations): per-page `pageRank` score plus an "underlinked important pages" highlight for high-content pages with below-median rank — the "your money page gets 1 internal link" insight. Skip with `--no-link-graph`.
+The catalog has 214 issue codes (`seo-audit codes` lists them; `seo-audit
+explain <CODE>` prints why it matters, the fix, stack-specific fixes and
+sources). Each code belongs to one pillar and carries an evidence level.
+
+**Evidence levels.** `official`: stated by the platform that consumes the
+signal (Google, Bing, OpenAI, Anthropic, W3C, an IETF RFC). `emerging`: a draft
+standard, pre-1.0 protocol or origin trial. `practitioner`: consensus or
+correlational studies. Scores weight official 1.0, emerging 0.5 and
+practitioner 0, so practitioner findings are listed as opportunities without
+points. Opt-outs (blocking training crawlers, `nosnippet`, `ai-train=no`) are
+choices, not defects: they appear in the policy panel and cost nothing.
+
+### Search foundations (SEO)
+
+- titles and meta descriptions: missing, short, long, duplicate, multiple, and
+  suspicious values like `[object Object]` or `undefined`
+- canonicals: missing, invalid, cross-host, URL mismatch, and HTTP
+  `Link: rel="canonical"` conflicts with the HTML tag
+- indexing: meta robots and `X-Robots-Tag` noindex/nofollow, bot-specific
+  noindex (`ROBOTS_META_BOT_NOINDEX`), `unavailable_after` (invalid or past),
+  URLs disallowed by robots.txt
+- robots.txt: missing, blocking everything, no sitemap line, a 5xx response
+  that makes crawlers treat the whole site as disallowed
+  (`ROBOTS_TXT_SERVER_ERROR`, retried once), files over Google's 500 KiB parse
+  limit (`ROBOTS_TXT_TRUNCATED`)
+- sitemaps: missing or unreachable, nested indexes, crawled pages missing from
+  the sitemap, sitemap-vs-canonical mismatches, stale and unreliable `lastmod`
+- status and redirects: HTTP errors, redirect chains, internal links that
+  redirect or break, soft 404s (per page and a site-wide catch-all probe), and
+  internal URLs that redirect off-site (reported once per site as info, not
+  per page)
+- headings, word count, `html lang` and locale, hreflang (duplicates,
+  `x-default`, self and return links, redirecting or mismatched targets)
+- internal linking: no crawlable links, empty or generic anchors, weak incoming
+  links, orphan candidates, PageRank and under-linked important pages,
+  near-duplicate content (MinHash)
+- structured data: JSON-LD parse errors and required properties for Product,
+  Article, FAQPage, BreadcrumbList, Organization (including `sameAs`),
+  LocalBusiness, Event, JobPosting, Recipe, Review, Video and more; Microdata
+  and RDFa types are detected; retired rich results are reported as info;
+  merchant return/shipping policy for product pages
+- HTML larger than the 2 MB Googlebot reads (`HTML_EXCEEDS_GOOGLEBOT_LIMIT`)
+- Open Graph fields, mobile viewport
+- with `--render`: JavaScript that changes the title, canonical, robots or
+  hreflang (`RENDER_SEO_TAGS_CHANGED`)
+
+### AI search readiness (AEO)
+
+- gates: key pages indexable, AI search crawlers not blocked
+  (`AI_SEARCH_CRAWLERS_BLOCKED`: high when a search bot inherits a `*` block,
+  medium when its own group blocks it), no snippet opt-out on key pages
+  (`AI_SNIPPET_OPTOUT`), main content present without JavaScript
+  (`CONTENT_JS_DEPENDENT`: a static heuristic by default, the full
+  raw-vs-rendered comparison with `--render`), robots.txt reachable, and no AI
+  bots refused in server logs (`LOG_AI_BOT_BLOCKED`, from `seo-audit logs`)
+- extractability: visible dates and bylines, consistent schema dates,
+  Organization `sameAs`, trust pages (about/contact/privacy), heading
+  structure, HTML size and valid JSON-LD
+- AI preference signals: `data-nosnippet` on most of the page, Bing's legacy
+  `noarchive`/`nocache` (with the 2027-02-01 and 2027-03-01 dates), and
+  contradictions between Content-Signal, Content-Usage and robots.txt
+  (`AI_PREFERENCE_CONFLICT`)
+
+### Agent readiness (on by default)
+
+- robots.txt AI policy per vendor and purpose (training, search, user fetch,
+  agent), Content-Signal, IETF AIPREF Content-Usage, `__usage_ai-training`
+- AI user-fetchers blocked, non-standard AI directives in `X-Robots-Tag`
+- llms.txt and `llms-full.txt`: present, empty, unreachable, structure, broken
+  links (missing llms.txt is info only; Google Search does not use it)
+- protocol inventory, not scored: markdown negotiation and alternates, API
+  catalog (RFC 9727), OAuth discovery (RFC 8414 / RFC 9728), MCP server card,
+  AI Catalog, ARD, A2A agent card, agent skills index, UCP, ACP, WebMCP. A
+  missing emerging protocol is neutral; a 2xx that is not a valid document
+  (for example a catch-all HTML page) is reported as broken
+- opt-in with `--probe-ai-user-agents`: whether your CDN/WAF refuses requests
+  that identify as AI crawlers (`AGENT_EDGE_BLOCKS_AI_UA`)
+
+### Accessibility for agents
+
+- controls and form fields without accessible names or labels, clickable
+  non-semantic elements, focusable content inside `aria-hidden`, image links
+  with empty alt, missing alt text, zoom-blocking viewports; `autocomplete`
+  hints with `--experimental`
+
+### Performance
+
+- real-user Core Web Vitals from CrUX (`--crux`, needs `CRUX_API_KEY`) and lab
+  CLS from Lighthouse (`--lighthouse`)
+- lazy-loaded LCP image, excessive DOM size, images without dimensions, lazy
+  loading or modern formats, compression, `Vary: Accept-Encoding`, overly
+  defensive `Cache-Control`; render-blocking head scripts with `--experimental`
+
+### Security
+
+- HTTPS, mixed content, HSTS (missing, disabled, invalid, short `max-age`,
+  preload eligibility); a security-header baseline with `--experimental`
+
+### Site-wide collapse and platform fixes
+
+Header findings such as HSTS, `Cache-Control` or `Vary` that fire on at least
+80% of crawled HTML pages are reported once as a site-wide cause with the
+exceptions listed. When the platform is detected (WordPress, Shopify, Next.js,
+Webflow, Squarespace, Wix, Drupal and others; also Cloudflare, Vercel and
+Netlify layers), fixes name the file, plugin or setting for that stack.
+
+### Data sources and extras
+
+- Google Search Console (`--gsc`) and GA4 (`--ga4`) enrichment rank fixes by
+  traffic; `--gsc-max-rows` caps the GSC query and sets `gsc.truncated`
+- crawl persistence and `seo-audit diff`; `--fail-on <severity>` gates CI on
+  new issues (info findings never count)
+- custom extractions, keyword search and term extraction
 
 ## Install
 
@@ -70,6 +213,20 @@ Install globally:
 npm install -g @davo20019/seo-audit
 seo-audit https://example.com --max-pages 25
 ```
+
+Requires Node.js >= 20.18.1.
+
+**Optional dependencies.** The core audit only needs `cheerio`. Two features
+use optional peer dependencies that are *not* installed automatically:
+
+| Feature | Install |
+|---|---|
+| `--render`, `--pdf-report` (headless Chromium) | `npm i playwright && npx playwright install chromium` |
+| `--lighthouse` | `npm i lighthouse` |
+
+Install them next to the CLI (globally with `-g` if the CLI is global). If one
+is missing, the CLI stops before crawling with the exact install command.
+`--html-report` does not need Playwright.
 
 Add to a project (use as a library too):
 
@@ -104,13 +261,16 @@ Build the CLI:
 
 ```bash
 npm run build
-npm run start -- https://example.com --max-pages 20
+node dist/cli.js https://example.com --max-pages 20
 ```
+
+The examples below use the installed `seo-audit` command; from a source
+checkout, `npm run dev -- <args>` is equivalent.
 
 Write JSON output to a file:
 
 ```bash
-npm run dev -- https://example.com --json --output report.json
+seo-audit https://example.com --json --output report.json
 ```
 
 Interactive terminal runs show a single updating crawl progress line on stderr.
@@ -122,45 +282,64 @@ machine-readable for agents and scripts.
 
 | Flag | Description |
 |---|---|
-| `--output <path>` | Write JSON report to a file (default: stdout). |
+| `--format <text\|json>` | Output format. `--json` is an alias for `--format json`. |
+| `--output <path>` | Write the report to a file instead of stdout. stdout stays empty; a one-line `Report written to …` note goes to stderr. |
 | `--extract <json>` | Inline JSON of extraction rules. Mutually exclusive with `--extract-file`. |
 | `--extract-file <path>` | JSON file of extraction rules. |
 | `--no-progress` | Disable the interactive stderr crawl progress line. |
 | `--no-persist` | Skip persisting the crawl to `~/.config/seo-audit/crawls/`. Default: every successful audit is persisted. Set `SEO_AUDIT_NO_PERSIST=1` to default the same. |
-| `--fail-on <severity>` | Exit non-zero if issues at `<severity>` increased. Fresh-audit mode: compares to the previous persisted crawl. Diff mode: compares the two passed report files. One of: `high`, `medium`, `low`. |
+| `--fail-on <severity>` | Exit 1 if **new** issue instances at `<severity>` or above appeared (pre-existing issues never fail). Audit mode: compares to the previous persisted crawl of the same start URL and crawl scope. Diff mode: compares the two report files. One of: `high`, `medium`, `low`. All reports are written before exiting. |
+| `--html-report <path>` | HTML report. Multi-URL runs produce one document with a section per site. |
+| `-v`, `--version` | Print the version. |
+| `-h`, `--help` | Show all flags, the credential lookup order and exit codes. |
+
+Flag values can be given as `--flag value` or `--flag=value` (values may contain
+`=`). Integer flags are strict and range-checked. A value that starts with `-`
+must use the `=` form, e.g. `--exclude-path=-draft`.
+
+**Exit codes:** `0` success, `1` `--fail-on` tripped, `2` usage error (bad
+flag/argument, nothing crawled), `3` runtime error (a site could not be audited,
+network/IO failure, missing optional dependency). In a multi-URL run a failing
+site does not stop the others: its JSON entry is `{ "startUrl": …, "error": … }`
+and the run exits `3` at the end.
+
+**Google credentials (GSC/GA4), first match wins:** `--gsc-service-account-key-file`
+/ `--ga4-service-account-key-file`, then `GOOGLE_APPLICATION_CREDENTIALS` (file
+path), then inline JSON in `GOOGLE_APPLICATION_CREDENTIALS_JSON` or
+`GSC_SERVICE_ACCOUNT_KEY`.
 
 ```bash
 # Faster crawl with retries and sitemap seeding
-npm run dev -- https://example.com --max-pages 50 --concurrency 6 --retries 2
+seo-audit https://example.com --max-pages 50 --concurrency 6 --retries 2
 
 # Crawl every URL surfaced by discovered sitemap files
-npm run dev -- https://example.com --full-sitemap --concurrency 12
+seo-audit https://example.com --full-sitemap --concurrency 12
 
 # Sample representative sitemap URLs up to --max-pages
-npm run dev -- https://example.com --sample-sitemap --max-pages 25
+seo-audit https://example.com --sample-sitemap --max-pages 25
 
 # Limit the crawl to a site section
-npm run dev -- https://example.com --include-path '^/blog'
+seo-audit https://example.com --include-path '^/blog'
 
 # Skip utility or archive paths
-npm run dev -- https://example.com --exclude-path '/tag/' --exclude-path '/page/[0-9]+'
+seo-audit https://example.com --exclude-path '/tag/' --exclude-path '/page/[0-9]+'
 
 # Add Lighthouse for a few representative pages
-npm run dev -- https://example.com --lighthouse --lighthouse-pages 3
+seo-audit https://example.com --lighthouse --lighthouse-pages 3
 
 # Override the User-Agent string sent by the crawler
-npm run dev -- https://example.com --user-agent "Mozilla/5.0 (compatible; MyCrawler/1.0)"
+seo-audit https://example.com --user-agent "Mozilla/5.0 (compatible; MyCrawler/1.0)"
 ```
 
 ```bash
 # Render pages with headless Chromium (Playwright) — needed for SPAs,
 # JS-challenge sites (Cloudflare turnstile), and pages whose final DOM
 # depends on JS. Slower and heavier than the default static fetch.
-npm run dev -- https://example.com --render --max-pages 5
+seo-audit https://example.com --render --max-pages 5
 ```
 
 Notes on `--render`:
-- First `npm install` auto-downloads Chromium (~300MB). To skip (e.g. CI), set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` and run `npx playwright install chromium` later.
+- Playwright is an optional peer dependency and is not installed with this package. Install it and its Chromium build (~150MB download) with `npm i playwright && npx playwright install chromium`.
 - Rendering is slower than raw fetch (typical: 2–10s per page). Use `--max-pages` to scope.
 - Render uses `--retries` (default 3) with exponential backoff on transient failures (navigation timeouts, ad-script hangs).
 - Known limitation: `redirectChain` is not captured for rendered pages in v1. The `finalUrl` is still accurate.
@@ -222,10 +401,13 @@ access required — point the tool at a log file or pipe one in.
 seo-audit logs ./access.log --site https://example.com
 
 # Stdin
-zcat cloudflare-logs-*.gz | seo-audit logs - --site https://example.com --format cloudflare
+zcat cloudflare-logs-*.gz | seo-audit logs - --site https://example.com --log-format cloudflare
 
 # JSON output for downstream agents / scripts
 seo-audit logs ./access.log --site https://example.com --json --output logs.json
+
+# Agent or markdown output
+seo-audit logs ./access.log --site https://example.com --format agent
 ```
 
 **Findings (when a persisted crawl exists for the host):**
@@ -236,7 +418,12 @@ seo-audit logs ./access.log --site https://example.com --json --output logs.json
 
 **Supported formats:** Apache/Nginx Combined Log Format, generic JSON
 (one object per line), Cloudflare Logpush JSON, Fastly Real-Time JSON.
-Auto-detected; override with `--format`.
+Auto-detected; override with `--log-format`. (`--format <log format>` still
+works in v0.9 with a deprecation note on stderr; `--format` now picks the
+output format: text, json, agent, markdown, ndjson.) Text and HTML output
+include per-bot verification results, AI crawler vs AI user-fetch traffic, and
+samples of lines that failed to parse. `--verify-concurrency <n>` sets how many
+verification lookups run in parallel.
 
 **Bot verification** is on by default and uses reverse-DNS → forward-DNS
 suffix matching with an in-memory cache. Disable with `--no-verify-bots`.
@@ -249,18 +436,26 @@ in-memory only; no telemetry.
 
 ```bash
 # Query Google's CrUX API for real-user Core Web Vitals (requires CRUX_API_KEY env var)
-CRUX_API_KEY=your-google-api-key npm run dev -- https://example.com --crux --max-pages 5
+CRUX_API_KEY=your-google-api-key seo-audit https://example.com --crux --max-pages 5
 ```
 
+Agent readiness (AI crawler policy, llms.txt depth, well-known agent
+endpoints) runs by default within a budget of 25 extra requests per origin.
+
 ```bash
-# Score the site for AI-agent readiness (llms.txt depth, AI-bot policy, well-known endpoints)
-npm run dev -- https://example.com --agent-readiness --max-pages 25
+# Skip the default origin probes (soft-404 baseline, well-known endpoints, markdown negotiation)
+seo-audit https://example.com --no-probes
+
+# Opt-in: also check whether your CDN/WAF blocks AI crawler user agents.
+# Sends a few requests identifying as AI crawlers to check whether your CDN/WAF
+# blocks them. Use only on sites you own or are authorized to test.
+seo-audit https://example.com --probe-ai-user-agents
 ```
 
 ```bash
 # Enrich with Google Search Console traffic data (priority-rank issues by impressions)
 GOOGLE_APPLICATION_CREDENTIALS=./gsc-service-account.json \
-  npm run dev -- https://example.com --gsc --max-pages 100
+  seo-audit https://example.com --gsc --max-pages 100
 ```
 
 The `--gsc` flag pulls clicks, impressions, CTR, and average position from Search Console for every crawled URL and adds a **Priority issues** section to the summary — high/medium-severity issues sorted by impressions, so the audit answers "which problem affects pages that actually get traffic?" rather than just "what problems exist?".
@@ -326,47 +521,124 @@ to disambiguate.
 with GA4 sessions as a fallback when GSC is unavailable. The HTML report
 shows a "via GSC" / "via GA4" badge per row.
 
-The `--agent-readiness` flag adds an opinionated rubric (inspired by [Cloudflare's agent-readiness framework](https://blog.cloudflare.com/agent-readiness/)) covering four buckets:
+Agent readiness runs by default (since v0.9) and keeps the older rubric (inspired by [Cloudflare's agent-readiness framework](https://blog.cloudflare.com/agent-readiness/)) in the JSON for one more minor version. It covers four buckets:
 
 - **Discoverability** — robots.txt, sitemap.xml, `Link:` HTTP headers (RFC 8288).
 - **Content accessibility** — llms.txt presence and content depth (H1, sections, links, size), `llms-full.txt`, and markdown content negotiation (`Accept: text/markdown`).
 - **Bot access control** — explicit rules for known AI user agents (GPTBot, ClaudeBot, PerplexityBot, Google-Extended, CCBot, Bytespider, Applebot-Extended, …), `Content-Signal` directives (`search`, `ai-train`, `ai-input`), and Web Bot Auth (`/.well-known/http-message-signatures-directory`).
 - **Capabilities & protocols** — well-known endpoints (`/.well-known/agent-skills/index.json`, `/.well-known/api-catalog`, `/.well-known/mcp/server-card.json`, OAuth discovery) plus structured-data coverage from an agent perspective (Organization/WebSite on the homepage, Article schema on article-like paths).
 
-Each bucket is scored 0–100 and averaged into a single `score` (also 0–100). The full breakdown — including which probes succeeded — lands in the JSON, text, and HTML reports as a separate `Agent Readiness` section.
+Each bucket is scored 0–100 and averaged into a single `score`. That `score` and its `subscores` are deprecated: the agent usability scorecard and the protocol inventory replace them. The full breakdown, including which probes succeeded, is still in the JSON, text, and HTML reports as a separate `Agent Readiness` section.
 
 ```bash
 # Generate a polished HTML report (open in any browser, email to a client)
-npm run dev -- https://example.com --max-pages 25 --html-report report.html
+seo-audit https://example.com --max-pages 25 --html-report report.html
 
-# Generate a PDF report (uses Playwright/Chromium under the hood)
-npm run dev -- https://example.com --max-pages 25 --pdf-report report.pdf
+# Generate a PDF report (needs: npm i playwright && npx playwright install chromium)
+seo-audit https://example.com --max-pages 25 --pdf-report report.pdf
 
 # Generate both at once
-npm run dev -- https://example.com --max-pages 25 --html-report report.html --pdf-report report.pdf
+seo-audit https://example.com --max-pages 25 --html-report report.html --pdf-report report.pdf
 ```
+
+## Output formats
+
+`--format` applies to stdout and to `--output`:
+
+| Format | What it is |
+|---|---|
+| `text` (default) | Scorecards and the action plan first, then per-page detail. |
+| `json` | Array with one entry per site: the full report plus `assessment`, `schemaVersion` ("1.0"), `tool`, `generatedAt` and `options`. Schema: [`schema/report.schema.json`](schema/report.schema.json). Every per-page instance is kept. |
+| `agent` | Compact text for AI agents. Each line starts with a stable tag (`SCORE`, `GATE`, `PLAN`, `ROOT_CAUSE`, `FINDING`, `URLS`, `SITE_WIDE`, `PAGES`, `POLICY`, `PROTOCOL`, `EDGE_PROBE`, `NEEDS_RENDER`, `END`...). URLs are relative to the site origin. Complete: every finding and every affected URL. |
+| `markdown` | Client-ready deliverable: summary, scorecards, action plan, root causes, policy panel, appendices with every finding and page. |
+| `ndjson` | One JSON line per issue instance, then a `summary` line. |
+
+`--json` is an alias for `--format json`. A code that fires with the same
+message on at least 80% of crawled HTML pages is shown once as a site-wide root
+cause ("fix once at the server/CDN/framework config"), with the pages that do
+not have it listed as exceptions. The JSON keeps every per-page instance.
+
+The HTML and PDF reports (`--html-report`, `--pdf-report`) include the same
+scorecards, action plan, root causes, policy panel and protocol inventory.
+
+### New crawl flags in v0.9
+
+- `--render auto`: crawl without rendering, then re-crawl with rendering only
+  if pages look client-rendered (thin text plus SPA markers such as an empty
+  root `div`). Notes go to stderr.
+- `--include-body-text`: keep each page's extracted text in the JSON (large).
+  Also works with `--from-directory`.
+- `--hard-max-pages <n>`: absolute page cap, even with `--full-sitemap`.
+- `--max-body-bytes <n>`: stop reading a response body after `n` bytes.
+- `--gsc-max-rows <n>`: cap on Search Console rows (default 100,000). When the
+  cap is hit, a warning goes to stderr and `gsc.truncated` is `true`, since
+  pages past it get no GSC data.
+- `--experimental`: run checks marked experimental (render-blocking head
+  scripts, `autocomplete`, WebMCP declarations, security-header baseline,
+  discovery conformance).
+- `--no-probes`: skip the default origin probes (soft-404 baseline,
+  well-known agent endpoints, markdown negotiation). They make at most 25 extra
+  requests per origin; agent readiness shares that budget.
+- `--probe-ai-user-agents`: opt-in. Sends a few requests identifying as AI
+  crawlers to check whether your CDN/WAF blocks them. Use only on sites you own
+  or are authorized to test. The report says when it ran; otherwise the
+  protocol inventory says it was not checked.
+- `--agent-readiness` is now on by default and accepted for compatibility.
+
+## Drill-down without recrawling
+
+Each audit is saved, so you can query it again without crawling:
+
+```bash
+# Issue instances, filtered
+seo-audit issues --last https://example.com --severity medium --format agent
+seo-audit issues --from report.json --url /blog/ --pillar aeo
+
+# Re-render as a deliverable
+seo-audit report --last https://example.com --format markdown --output audit.md
+seo-audit report --last https://example.com --format html --output audit.html
+seo-audit report --from report.json --format pdf --output audit.pdf
+
+# The catalog
+seo-audit explain TITLE_MISSING
+seo-audit codes --format json
+```
+
+`--last <url>` picks the newest saved crawl of that site. `--from <file>` reads
+a `--format json` output file or a saved crawl file.
 
 ## Diff Reports
 
 Compare two crawl reports to see what changed between runs:
 
 ```bash
+# Compare the two most recent persisted crawls of a URL (same scope)
+seo-audit diff https://example.com
+
 # Compare last week's crawl to this week's
-npm run dev -- diff old-report.json new-report.json
+seo-audit diff old-report.json new-report.json
 
 # Output as JSON for piping into another tool
-npm run dev -- diff old.json new.json --json --output diff.json
+seo-audit diff old.json new.json --json --output diff.json
 
-# Fail (non-zero exit) if any high-severity issues were added — useful in CI
-npm run dev -- diff old.json new.json --fail-on high
+# Exit 1 if new high-severity issues appeared — useful in CI
+seo-audit diff old.json new.json --fail-on high
 ```
 
-The diff highlights:
-- New issue codes (didn't appear in old)
-- Resolved issue codes (appeared in old, not in new)
-- Counts that increased or decreased
+Issues are compared as instances: page issues by (page URL, issue code),
+site-wide infrastructure issues by code. The diff shows:
+- New / resolved / persisting issue instances per severity
+- Each new and resolved issue with its page (or `site-wide`)
 - HTTP status changes on common pages
-- Pages added or removed from the crawl
+- Pages crawled in each report, pages added or removed
+- A warning when the start URL or crawl scope (include/exclude paths,
+  max-pages, full/sample sitemap, sitemap seeding, render) differs, or when
+  page coverage differs; issues on pages crawled only once count as new or
+  resolved
+
+`--fail-on <severity>` fails on new instances at that severity or above.
+`diff <url>` compares the newest crawl with the newest earlier crawl that used
+the same start URL and scope, and says so on stderr when it had to skip some.
 
 ## GitHub Action
 
@@ -386,7 +658,32 @@ jobs:
         with:
           url: https://staging.mysite.com
           max-pages: 50
-          fail-on: high   # block PRs that introduce high-severity issues
+          fail-on: high   # fail if any high-severity issue exists
+          exclude-paths: |
+            ^/tag/
+            ^/page/\d{1,3}$
+```
+
+Two gates are available:
+
+- `fail-on` — absolute: fails if **any** issue at that severity or above
+  exists in this audit.
+- `fail-on-regression` — relative (the CLI's `--fail-on`): fails only if
+  **new** issues at that severity or above appeared since the previous
+  persisted crawl of the same URL and scope. Runners start empty, so keep
+  the crawl history between runs, for example:
+
+```yaml
+      - uses: actions/cache@v4
+        with:
+          path: .seo-crawls
+          key: seo-crawls-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: seo-crawls-${{ github.ref_name }}-
+      - uses: davo20019/seo-analysis@v1
+        with:
+          url: https://staging.mysite.com
+          crawls-dir: .seo-crawls
+          fail-on-regression: medium
 ```
 
 ### Inputs
@@ -396,11 +693,14 @@ jobs:
 | `url` | (required) | URL to crawl |
 | `max-pages` | `50` | Maximum pages to crawl |
 | `concurrency` | (CLI default) | Pages fetched in parallel |
-| `render` | `false` | Use Playwright for JS rendering |
-| `fail-on` | (none) | Fail the workflow if issues at this severity exist (`high`, `medium`, `low`) |
+| `node-version` | `22` | Node.js version used to run the audit (>= 20.18.1) |
+| `render` | `false` | Use Playwright for JS rendering (installs Chromium only when set) |
+| `fail-on` | (none) | Fail if any issue at this severity or above exists (`high`, `medium`, `low`; `info` findings never count) |
+| `fail-on-regression` | (none) | Fail only on new issues at this severity or above vs. the previous persisted crawl |
+| `crawls-dir` | `~/.config/seo-audit/crawls` | Crawl history directory for `fail-on-regression`; cache it between runs |
 | `crux` | `false` | Query Google CrUX for real-user Core Web Vitals |
 | `crux-api-key` | (none) | API key for CrUX (use a repo secret) |
-| `agent-readiness` | `false` | Score AI-agent readiness (llms.txt depth, AI-bot rules, well-known endpoints) |
+| `agent-readiness` | `false` | Ignored since v0.9: agent readiness (llms.txt depth, AI-bot rules, well-known endpoints) runs by default |
 | `gsc` | `false` | Enrich crawled pages with Google Search Console clicks/impressions/CTR/position |
 | `gsc-property` | (auto-detect) | Override GSC property (URL-prefix or `sc-domain:example.com`) |
 | `gsc-days` | `90` | Days of GSC history to query |
@@ -410,10 +710,16 @@ jobs:
 | `ga4-days` | `90` | Days of GA4 data to query |
 | `ga4-service-account-key` | (none) | Service-account JSON for GA4 (use a repo secret); the SA email needs Viewer role on the property |
 | `user-agent` | (default) | Override the crawler's User-Agent |
-| `include-paths` | (none) | Comma-separated regex; only crawl matching URLs |
-| `exclude-paths` | (none) | Comma-separated regex; skip matching URLs |
+| `include-paths` | (none) | Regex patterns, one per line; only crawl matching URLs. A single line without newlines is split on commas (legacy), so use one-per-line for patterns containing commas such as `{1,3}` |
+| `exclude-paths` | (none) | Regex patterns, one per line; skip matching URLs (same comma rule) |
 | `output-json` | `seo-report.json` | Where to write the JSON report |
 | `output-html` | (none) | Optional path for the HTML report |
+| `output-pdf` | (none) | Optional path for a PDF report (installs Chromium) |
+
+Service-account keys are written to a temporary file and passed with the
+explicit `--*-service-account-key-file` flags, so they win over any
+`GOOGLE_APPLICATION_CREDENTIALS` already set on the runner. Inputs are
+validated before dependencies are installed.
 
 ### Outputs
 
@@ -431,13 +737,13 @@ Search for specific keywords across a site:
 
 ```bash
 # Search for keywords
-npm run dev -- https://example.com --keyword "seo audit" --keyword "site speed"
+seo-audit https://example.com --keyword "seo audit" --keyword "site speed"
 
 # Load keywords from a file (one per line, # comments supported)
-npm run dev -- https://example.com --keyword-file keywords.txt
+seo-audit https://example.com --keyword-file keywords.txt
 
 # Combine keyword search with term extraction
-npm run dev -- https://example.com --keyword-file keywords.txt --extract-terms --top-terms 30
+seo-audit https://example.com --keyword-file keywords.txt --extract-terms --top-terms 30
 ```
 
 ## Offline Search
@@ -449,8 +755,8 @@ Search pre-downloaded HTML files for faster repeated searches:
 httrack "https://example.com" -O "./site_backup"
 
 # Search the local copy (no network requests)
-npm run dev -- --from-directory ./site_backup --keyword-file keywords.txt
-npm run dev -- --from-directory ./site_backup --extract-terms
+seo-audit --from-directory ./site_backup --keyword-file keywords.txt
+seo-audit --from-directory ./site_backup --extract-terms
 ```
 
 ## Crawl Behavior
@@ -479,38 +785,159 @@ This tool does not collect telemetry. No analytics, no phone-home, no install tr
 
 - HTTP fetches to the URLs you ask the tool to crawl
 - Optional: Google's CrUX API when you pass `--crux` (sends an origin string + your API key)
-- Optional: Chromium downloads from Microsoft's Playwright CDN on first install
+- Optional: Chromium downloads from Microsoft's Playwright CDN when you run `npx playwright install chromium` yourself
 
 If a future version ever adds opt-in telemetry, it will be exactly that — opt-in, with explicit disclosure.
 
 ### Persistence
 
-Every successful audit is auto-saved to `~/.config/seo-audit/crawls/<host>/<timestamp>.json`
-(mode `0700`, alongside the existing `gsc-key.json`). This enables:
+Every successful audit is auto-saved under the seo-audit config directory
+(`~/.config/seo-audit`, or `%LOCALAPPDATA%\seo-audit` on Windows; override with
+`SEO_AUDIT_HOME`) as `crawls/<host>/<timestamp>__<url-hash>-<scope-hash>.json`
+(mode `0700`, alongside the existing `gsc-key.json`; override just the crawls
+directory with `SEO_AUDIT_CRAWLS_DIR`). The file also records the crawl scope (`crawlScope`:
+normalized start URL, include/exclude paths, max-pages, full/sample sitemap,
+sitemap seeding, render). Crawls are only compared with crawls of the same start
+URL and scope, so auditing `/blog` and `/docs` of one host, or the same URL with
+different `--max-pages`, never compare against each other. Files written by
+older versions (`<timestamp>.json`) are still read by `diff <url>` as a
+fallback and by `seo-audit logs`, but are not used as a `--fail-on` baseline.
+This enables:
 
-- `seo-audit diff <url>` — compare the two most recent crawls of a host without
-  having to remember file paths.
-- `seo-audit <url> --fail-on <severity>` — gate cron / CI runs against
-  regressions vs. the previous persisted crawl.
+- `seo-audit diff <url>` — compare the two most recent same-scope crawls
+  without having to remember file paths.
+- `seo-audit <url> --fail-on <severity>` — gate cron / CI runs on new issues
+  vs. the previous persisted crawl.
 
 **The persisted JSON contains everything the audit captured**, including page
-metadata, GSC/GA4 traffic data when enriched (`--gsc` / `--ga4`), and the full
-body text per page. Treat the directory as you would any other client-data
+metadata, GSC/GA4 traffic data when enriched (`--gsc` / `--ga4`), and body
+text per page when `--include-body-text` is set. Treat the directory as you would any other client-data
 artifact.
 
 **Opt out** with `--no-persist` per run, or `SEO_AUDIT_NO_PERSIST=1` (or
 `SEO_AUDIT_NO_PERSIST=true`) in your environment.
 
 **Override the location** with `SEO_AUDIT_CRAWLS_DIR=<path>` — useful when the
-default `$HOME/.config/` doesn't fit (sandboxed CI runners, separate volume, XDG
+default config directory doesn't fit (sandboxed CI runners, separate volume, XDG
 preferences).
 
 **Retention:** none. Crawls accumulate forever. At ~5 MB per crawl × 250 weekly
 crawls × 5 years per host, the footprint is around 1.3 GB per host long-term —
-manageable. `rm -rf ~/.config/seo-audit/crawls/<host>/` if you ever want to
-reset.
+manageable. Delete the `crawls/<host>/` folder in the config directory if you
+ever want to reset.
 
 ## CHANGELOG
+
+### v0.9.0 — 2026-12-08
+
+- **Added:** assessment layer on every audit: three scorecards (search
+  foundations, AI search readiness with gates, agent usability), a fix first /
+  next / later action plan (boosted by GSC/GA4 traffic), root causes (template,
+  shared value, site-wide), stack-specific fixes, an AI usage policy panel and
+  a protocol inventory (both unscored), and a list of what an outside crawl
+  cannot see.
+- **Added:** `--format agent|markdown|ndjson` alongside `text` and `json`.
+  JSON entries now carry `schemaVersion`, `tool`, `generatedAt`, `options` and
+  `assessment`; schema published in `schema/report.schema.json`.
+- **Changed:** findings that fire with the same message on at least 80% of
+  crawled HTML pages collapse into one site-wide entry in text, agent, markdown
+  and HTML output, and count once toward the score. JSON keeps every instance.
+- **Added:** `seo-audit issues`, `report`, `explain` and `codes` for drill-down
+  and re-rendering without recrawling.
+- **Added:** `seo-audit mcp`, an MCP server on stdio (protocol 2025-11-25).
+- **Added:** `--render auto`, `--include-body-text`, `--hard-max-pages`,
+  `--max-body-bytes`, `--gsc-max-rows` (sets `gsc.truncated` when hit),
+  `--experimental`, `--no-probes`, `--probe-ai-user-agents`.
+- **Changed:** `seo-audit logs` uses `--log-format` for the input format and
+  `--format` for the output format. `--format <log format>` still works for
+  this version with a deprecation note. Logs output shows bot verification, AI
+  crawler vs user-fetch traffic and unparsed line samples.
+- **Added:** `AGENTS.md` and an agent skill in `skills/seo-audit/`.
+- **Added:** an issue catalog of 214 codes, each with a pillar, an evidence
+  level (official / emerging / practitioner), why it matters, a generic fix,
+  stack-specific fixes for detected platforms and primary sources. Scores use
+  the catalog's pillar and evidence weight.
+- **Added:** platform detection (`report.platform`) from headers and HTML,
+  including hosting/CDN layers such as Cloudflare and Vercel.
+- **Added:** classic SEO checks: robots.txt 5xx (`ROBOTS_TXT_SERVER_ERROR`,
+  retried once) and over 500 KiB, bot-specific noindex and
+  `unavailable_after`, HTML over Googlebot's 2 MB, site-wide soft 404s, stale
+  or unreliable sitemap `lastmod`, Organization `sameAs`, merchant policies,
+  Microdata/RDFa detection; retired rich results are reported as info.
+- **Added:** AEO checks: AI search crawlers blocked in robots.txt
+  (`AI_SEARCH_CRAWLERS_BLOCKED`), snippet opt-outs, broad `data-nosnippet`,
+  content that needs JavaScript (static heuristic; full check with `--render`),
+  JavaScript that changes SEO tags (`--render`), dates, bylines, trust pages,
+  flat structure, Bing legacy AI directives and `AI_PREFERENCE_CONFLICT`.
+- **Added:** agentic and accessibility checks: validated well-known endpoints
+  (a catch-all 2xx is broken, not adopted), markdown negotiation, llms.txt
+  links, discovery conformance and WebMCP (`--experimental`), accessible names
+  and labels, `aria-hidden` focus traps; performance and security checks for
+  lazy LCP images, DOM size, render-blocking scripts (`--experimental`) and
+  mixed content. `LOG_AI_BOT_BLOCKED` in `seo-audit logs` for verified AI bots
+  refused at the edge.
+- **Added:** `report.aiPolicy` (per-bot robots.txt state, Content-Signal,
+  Content-Usage, `__usage_ai-training`, Bing ai-training/ai-grounding, snippet
+  opt-out pages). The policy panel renders it and stays unscored.
+- **Added:** default origin probes (`infrastructure.originProbes`): a soft-404
+  baseline, well-known agent endpoints and markdown negotiation, at most 25
+  extra requests per origin. `--no-probes` skips them. The protocol inventory
+  renders them as Adopted (valid) / Broken / Not present.
+- **Added:** `report.offsiteRedirects`: internal URLs that redirect off-site
+  are reported once per site as info (`URL_REDIRECTS_OFFSITE`) instead of on
+  every linking page.
+- **Added:** `--probe-ai-user-agents` (opt-in, MCP `probeAiUserAgents`). It
+  sends a few requests identifying as AI crawlers to check whether your
+  CDN/WAF blocks them (`AGENT_EDGE_BLOCKS_AI_UA`). Use only on sites you own or
+  are authorized to test. The output says when it ran.
+- **Changed:** agent readiness and the AI policy evaluation run by default
+  within the probe budget; `--agent-readiness` is accepted and has no effect.
+  The old `agentReadiness.score` and `subscores` are deprecated.
+- **Changed:** render-only checks (`RENDER_SEO_TAGS_CHANGED`, the full mode of
+  `CONTENT_JS_DEPENDENT`) are labeled "needs --render" when the crawl was not
+  rendered, and the JavaScript gate does not pass on a static hint alone.
+- **Changed:** `info` findings never count toward `--fail-on`, in audits,
+  diffs, logs or the GitHub Action.
+- **Changed:** reports are deterministic: issue and page ordering is stable,
+  and the soft-404 probe path is derived from the origin.
+- **Added:** `CANONICAL_TARGET_BROKEN` for a same-site canonical that returns
+  an error (uncrawled targets are fetched, at most 20).
+- **Fixed:** redirects that only add or drop a trailing slash are no longer
+  reported; links to a URL that redirects to an already-crawled page now get
+  `INTERNAL_LINK_REDIRECTS` / `INTERNAL_LINK_REDIRECT_CHAIN`; pages that
+  canonicalize elsewhere or are noindex no longer count as duplicate titles,
+  descriptions or orphans.
+- **Removed:** codes replaced in v0.9: `AGENT_AI_SEARCH_BOTS_BLOCKED` (now
+  `AI_SEARCH_CRAWLERS_BLOCKED`), `AGENT_TRAINING_OPTOUT_BLOCKS_SEARCH`,
+  `SNIPPET_RESTRICTED`, `SNIPPET_LIMITED` (now `AI_SNIPPET_OPTOUT`) and
+  `HEADER_X_ROBOTS_NOINDEX_OTHER_BOT` (now `ROBOTS_META_BOT_NOINDEX`).
+- **Added:** library exports: `assessReport` and its types, `renderResults`,
+  `renderAgent`, `renderMarkdown`, `renderNdjson`, `buildJsonEntries`,
+  `SCHEMA_VERSION`, `latestCrawlForUrl`, `crawlsDir`, `McpServer`,
+  `MCP_PROTOCOL_VERSION`, `configDir`. `schema/report.schema.json` covers the
+  new report fields.
+- **Added:** Windows support. Saved crawls and keys live in
+  `%LOCALAPPDATA%\seo-audit` on Windows and `$XDG_CONFIG_HOME/seo-audit`
+  elsewhere (an existing `~/.config/seo-audit` keeps being used;
+  `SEO_AUDIT_HOME` overrides). CI runs on Linux, macOS and Windows with Node
+  20, 22 and 24.
+- **Fixed:** repeated `X-Robots-Tag` header lines stay separate on Node 20.
+- **Fixed:** llms.txt links to crawled pages are judged from the crawl, so the
+  probe budget goes to uncrawled links, and links are checked in a fixed order
+  (results no longer depend on timing).
+- **Fixed:** the lazy-loaded LCP image check no longer picks icons or footer
+  logos under 100px.
+- **Changed:** when the start URL redirects (for example apex to www), paths
+  in the reports are relative to the origin most pages were served from.
+- **Changed:** `--format agent` no longer repeats each fix in the action plan
+  and lists shared sources once (`SOURCES` ids, `SOURCE` lines at the end).
+- **Fixed:** Special announcement's retirement date (July 31, 2025); Dataset
+  markup is reported as phased out of Google Search (it is still checked for
+  Dataset Search).
+- **Added:** a 45-page fixture site with planted problems
+  (`tests/fixtures/site/`, `npm run fixture:serve`) and an accuracy test:
+  every planted issue found, no unexpected issues, byte-identical output on two
+  crawls.
 
 ### v0.8.0 — 2026-04-27
 

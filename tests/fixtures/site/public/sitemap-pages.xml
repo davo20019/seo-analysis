@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url><loc>{{origin}}/</loc><lastmod>{{recent:3}}</lastmod>
+    <image:image><image:loc>{{origin}}/wp-content/uploads/2026/03/hero-living-room.webp</image:loc></image:image></url>
+  <url><loc>{{origin}}/about/</loc><lastmod>{{recent:40}}</lastmod></url>
+  <url><loc>{{origin}}/contact/</loc><lastmod>{{recent:40}}</lastmod></url>
+  <url><loc>{{origin}}/privacy/</loc><lastmod>{{recent:90}}</lastmod></url>
+  <url><loc>{{origin}}/warranty/</loc><lastmod>{{recent:90}}</lastmod></url>
+  <url><loc>{{origin}}/help/faq/</loc><lastmod>{{recent:60}}</lastmod></url>
+  <url><loc>{{origin}}/products/</loc><lastmod>{{recent:3}}</lastmod></url>
+  <url><loc>{{origin}}/products/oak-floor-lamp/</loc><lastmod>{{recent:12}}</lastmod></url>
+  <url><loc>{{origin}}/products/oak-floor-lamp/?color=natural&amp;size=tall</loc><lastmod>{{recent:12}}</lastmod></url>
+  <url><loc>{{origin}}/products/linen-pendant-shade/</loc><lastmod>{{recent:20}}</lastmod></url>
+  <url><loc>{{origin}}/products/brass-table-lamp/</loc><lastmod>{{recent:20}}</lastmod></url>
+  <url><loc>{{origin}}/products/brass-table-lamp-black/</loc><lastmod>{{recent:20}}</lastmod></url>
+  <url><loc>{{origin}}/products/walnut-wall-sconce/</loc><lastmod>{{recent:5}}</lastmod></url>
+  <url><loc>{{origin}}/products/bulb-pack-2700k/</loc><lastmod>{{recent:30}}</lastmod></url>
+  <url><loc>{{origin}}/products/bulb-pack-3000k/</loc><lastmod>{{recent:30}}</lastmod></url>
+  <url><loc>{{origin}}/products/gift-card/</loc><lastmod>{{recent:30}}</lastmod></url>
+  <url><loc>{{origin}}/products/pendant-installation-kit/</loc><lastmod>{{recent:30}}</lastmod></url>
+  <url><loc>{{origin}}/products/vintage-edison-bulb/</loc><lastmod>2019-04-02</lastmod></url>
+  <url><loc>{{origin}}/collections/living-room/</loc><lastmod>{{recent:8}}</lastmod></url>
+  <url><loc>{{origin}}/lookbook/</loc><lastmod>{{recent:15}}</lastmod></url>
+  <url><loc>{{origin}}/configurator/</loc><lastmod>{{recent:15}}</lastmod></url>
+  <url><loc>{{origin}}/trade/pricing/</loc><lastmod>{{recent:15}}</lastmod></url>
+  <url><loc>{{origin}}/landing/spring-sale/</loc><lastmod>{{recent:25}}</lastmod></url>
+  <url><loc>{{origin}}/docs/</loc><lastmod>{{recent:25}}</lastmod></url>
+  <url><loc>{{origin}}/docs/assembly/floor-lamp/</loc><lastmod>{{recent:25}}</lastmod></url>
+  <url><loc>{{origin}}/docs/wiring-safety/</loc><lastmod>04/02/2019</lastmod></url>
+  <url><loc>{{origin}}/es/</loc><lastmod>{{recent:10}}</lastmod></url>
+  <url><loc>{{origin}}/es/productos/lampara-de-pie-roble/</loc><lastmod>{{recent:10}}</lastmod></url>
+  <url><loc>{{origin}}/es/garantia/</loc><lastmod>{{recent:10}}</lastmod></url>
+</urlset>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap>
+    <loc>{{origin}}/sitemap.php?type=pages&amp;lang=all</loc>
+    <lastmod>{{recent:2}}</lastmod>
+  </sitemap>
+  <sitemap>
+    <loc>{{origin}}/sitemap-posts.xml.gz</loc>
+    <lastmod>{{recent:2}}</lastmod>
+  </sitemap>
+</sitemapindex>

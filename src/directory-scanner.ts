@@ -5,6 +5,7 @@ import { load } from "cheerio";
 
 import { buildKeywordSummary, extractTermFrequencies, matchKeywordsOnPage } from "./keywords.js";
 import type { PageTextContent } from "./keywords.js";
+import { countWords, extractVisibleText } from "./crawl/text.js";
 import type { KeywordSummary, PageReport, SiteReport, TermFrequency } from "./types.js";
 
 const HTML_EXTENSIONS = new Set([".html", ".htm"]);
@@ -31,29 +32,36 @@ async function findHtmlFiles(directory: string): Promise<string[]> {
   return results;
 }
 
+function absoluteHttpUrl(value: string | undefined): URL | null {
+  const trimmed = value?.trim();
+
+  if (!trimmed) {
+    return null;
+  }
+
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Page identity comes from the file path (so paginated pages that canonicalize
+ * to page 1 stay distinct). When the document declares an absolute URL
+ * (og:url, <base href>, canonical), its origin is used to make it absolute.
+ */
 function detectPageUrl(html: string, filePath: string, baseDirectory: string): string {
   const $ = load(html);
-
-  const canonical = $('link[rel="canonical"]').attr("href")?.trim();
-
-  if (canonical && canonical.startsWith("http")) {
-    return canonical;
-  }
-
-  const base = $("base").attr("href")?.trim();
-
-  if (base && base.startsWith("http")) {
-    const ogUrl = $('meta[property="og:url"]').attr("content")?.trim();
-
-    if (ogUrl && ogUrl.startsWith("http")) {
-      return ogUrl;
-    }
-
-    return base;
-  }
-
   const relativePath = relative(baseDirectory, filePath);
-  return "/" + relativePath.replace(/\\/g, "/").replace(/\/index\.html?$/i, "/");
+  const path = "/" + relativePath.replace(/\\/g, "/").replace(/(^|\/)index\.html?$/i, "$1");
+  const declared =
+    absoluteHttpUrl($('meta[property="og:url"]').attr("content")) ??
+    absoluteHttpUrl($("base").attr("href")) ??
+    absoluteHttpUrl($('link[rel="canonical" i]').attr("href"));
+
+  return declared ? new URL(path, declared.origin).toString() : path;
 }
 
 function parseLocalFile(
@@ -63,15 +71,21 @@ function parseLocalFile(
 ): PageReport {
   const $ = load(html);
 
-  const title = $("title").first().text().replace(/\s+/g, " ").trim() || null;
+  const title =
+    $("title")
+      .filter((_, element) => $(element).closest("svg, math").length === 0)
+      .first()
+      .text()
+      .replace(/\s+/g, " ")
+      .trim() || null;
   const metaDescription =
-    $('meta[name="description"]').attr("content")?.replace(/\s+/g, " ").trim() || null;
+    $('meta[name="description" i]').attr("content")?.replace(/\s+/g, " ").trim() || null;
   const h1s = $("h1")
     .map((_, element) => $(element).text().replace(/\s+/g, " ").trim())
     .get()
     .filter(Boolean);
-  const bodyText = $("body").text().replace(/\s+/g, " ").trim() || null;
-  const wordCount = bodyText ? bodyText.split(/\s+/).length : 0;
+  const bodyText = extractVisibleText($) || null;
+  const wordCount = countWords(bodyText);
 
   const page: PageReport = {
     url: pageUrl,
@@ -84,7 +98,7 @@ function parseLocalFile(
       titleLength: title?.length ?? 0,
       metaDescription,
       metaDescriptionLength: metaDescription?.length ?? 0,
-      canonical: $('link[rel="canonical"]').attr("href")?.trim() || null,
+      canonical: $('link[rel="canonical" i]').attr("href")?.trim() || null,
       htmlLang: $("html").attr("lang")?.trim() || null,
       expectedLocale: null,
       hreflang: [],
@@ -129,6 +143,8 @@ export interface DirectoryScanOptions {
   keywords: string[];
   extractTerms: boolean;
   topTermsCount: number;
+  /** Keep `checks.bodyText` in the returned report. Default false. */
+  includeBodyText?: boolean;
 }
 
 export async function scanDirectory(
@@ -167,6 +183,12 @@ export async function scanDirectory(
   const topTerms: TermFrequency[] | undefined =
     options.extractTerms ? extractTermFrequencies(pages, options.topTermsCount) : undefined;
 
+  if (!options.includeBodyText) {
+    for (const page of pages) {
+      page.checks.bodyText = null;
+    }
+  }
+
   return {
     startUrl: directory,
     infrastructure: {
@@ -196,7 +218,7 @@ export async function scanDirectory(
     },
     summary: {
       crawledPages: pages.length,
-      issueTotals: { high: 0, medium: 0, low: 0 },
+      issueTotals: { high: 0, medium: 0, low: 0, info: 0 },
       pagesWithNoindex: 0,
       pagesMissingTitle: 0,
       pagesMissingDescription: 0,

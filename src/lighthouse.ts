@@ -1,9 +1,52 @@
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 
 import type { LighthouseMetrics, LighthouseReport, LighthouseScores } from "./types.js";
 
 const LIGHTHOUSE_CATEGORIES = ["performance", "accessibility", "best-practices", "seo"];
 const LIGHTHOUSE_TIMEOUT_MS = 120_000;
+
+/** Lighthouse is an optional peer dependency; this is shown when it is missing. */
+export const LIGHTHOUSE_INSTALL_HINT = "Install with: npm i lighthouse";
+
+/**
+ * Absolute path of the installed Lighthouse CLI entry point. Throws
+ * (MODULE_NOT_FOUND) when the optional lighthouse package is not installed.
+ */
+export function resolveLighthouseCli(): string {
+  return createRequire(import.meta.url).resolve("lighthouse/cli/index.js");
+}
+
+/**
+ * Lighthouse is run as `node <lighthouse/cli/index.js> ...` with the current
+ * Node executable: no npx (which would download an unpinned version) and no
+ * shell (spawn("npx") fails on Windows).
+ */
+export function buildLighthouseCommand(url: string, cliPath: string): { command: string; args: string[] } {
+  return {
+    command: process.execPath,
+    args: [
+      cliPath,
+      url,
+      "--quiet",
+      `--only-categories=${LIGHTHOUSE_CATEGORIES.join(",")}`,
+      "--output=json",
+      "--output-path=stdout",
+      "--chrome-flags=--headless=new --no-sandbox --disable-dev-shm-usage"
+    ]
+  };
+}
+
+/** Human-readable reason when Lighthouse cannot be resolved, or null when it can. */
+export function lighthouseUnavailableReason(resolveCli: () => string = resolveLighthouseCli): string | null {
+  try {
+    resolveCli();
+    return null;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    return `Lighthouse is not installed (needed for --lighthouse). ${LIGHTHOUSE_INSTALL_HINT}. (${detail})`;
+  }
+}
 
 function createEmptyScores(): LighthouseScores {
   return {
@@ -85,18 +128,10 @@ function parseReport(requestedUrl: string, rawJson: string): LighthouseReport {
   };
 }
 
-async function runSingleLighthouseAudit(url: string): Promise<LighthouseReport> {
+async function runSingleLighthouseAudit(url: string, cliPath: string): Promise<LighthouseReport> {
   return new Promise((resolve) => {
-    const args = [
-      "lighthouse",
-      url,
-      "--quiet",
-      `--only-categories=${LIGHTHOUSE_CATEGORIES.join(",")}`,
-      "--output=json",
-      "--output-path=stdout",
-      "--chrome-flags=--headless=new --no-sandbox --disable-dev-shm-usage"
-    ];
-    const child = spawn("npx", args, {
+    const { command, args } = buildLighthouseCommand(url, cliPath);
+    const child = spawn(command, args, {
       stdio: ["ignore", "pipe", "pipe"]
     });
     let settled = false;
@@ -151,17 +186,32 @@ async function runSingleLighthouseAudit(url: string): Promise<LighthouseReport> 
   });
 }
 
-export async function runLighthouseAudits(urls: string[]): Promise<LighthouseReport[]> {
+export interface RunLighthouseOptions {
+  /** Injected in tests; defaults to resolveLighthouseCli. */
+  resolveCli?: () => string;
+}
+
+export async function runLighthouseAudits(
+  urls: string[],
+  options: RunLighthouseOptions = {}
+): Promise<LighthouseReport[]> {
   const uniqueUrls = [...new Set(urls)];
 
   if (uniqueUrls.length === 0) {
     return [];
   }
 
+  const resolveCli = options.resolveCli ?? resolveLighthouseCli;
+  const unavailable = lighthouseUnavailableReason(resolveCli);
+  if (unavailable) {
+    return uniqueUrls.map((url) => buildErrorReport(url, unavailable));
+  }
+  const cliPath = resolveCli();
+
   const reports: LighthouseReport[] = [];
 
   for (const url of uniqueUrls) {
-    reports.push(await runSingleLighthouseAudit(url));
+    reports.push(await runSingleLighthouseAudit(url, cliPath));
   }
 
   return reports;

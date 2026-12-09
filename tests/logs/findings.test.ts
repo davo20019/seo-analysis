@@ -11,7 +11,7 @@ function urlAgg(over: Partial<UrlAgg>): UrlAgg {
   return {
     hits: 1,
     bots: new Set(["googlebot"]),
-    statusCounts: new Map([[200, 1]]),
+    statusCounts: new Map([[200, over.hits ?? 1]]),
     firstSeen: "2026-04-25T10:00:00Z",
     lastSeen: "2026-04-25T10:00:00Z",
     ...over
@@ -145,5 +145,71 @@ describe("findStatusMismatches", () => {
     const crawl = crawlOf([{ url: "https://example.com/x", status: 404 }]);
     const out = findStatusMismatches(agg, crawl);
     expect(out.findings).toHaveLength(0);
+  });
+});
+
+describe("log/crawl join normalization", () => {
+  it("does not report non-page resources, non-2xx hits or tracking-param variants as orphans", () => {
+    const agg = aggOf({
+      "https://example.com/robots.txt": urlAgg({ hits: 50 }),
+      "https://example.com/sitemap.xml": urlAgg({ hits: 40 }),
+      "https://example.com/sitemap-posts-1.xml": urlAgg({ hits: 40 }),
+      "https://example.com/wp-content/themes/x/style.css?ver=6": urlAgg({ hits: 30 }),
+      "https://example.com/img/hero.webp": urlAgg({ hits: 30 }),
+      "https://example.com/fonts/a.woff2": urlAgg({ hits: 30 }),
+      "https://example.com/docs/guide.pdf": urlAgg({ hits: 30 }),
+      "https://example.com/.well-known/security.txt": urlAgg({ hits: 30 }),
+      "https://example.com/favicon.ico": urlAgg({ hits: 30 }),
+      "https://example.com/wp-json/wp/v2/posts": urlAgg({ hits: 30 }),
+      "https://example.com/api/v1/items": urlAgg({ hits: 30 }),
+      "https://example.com/gone": urlAgg({ hits: 30, statusCounts: new Map([[404, 30]]) }),
+      "https://example.com/moved": urlAgg({ hits: 30, statusCounts: new Map([[301, 30]]) }),
+      "https://example.com/about?utm_source=newsletter": urlAgg({ hits: 30 }),
+      "https://example.com/real-orphan": urlAgg({ hits: 3 }),
+    });
+    const crawl = crawlOf([{ url: "https://example.com/about" }]);
+    const out = findOrphans(agg, crawl, true);
+    expect(out.findings.map((f) => f.url)).toEqual(["https://example.com/real-orphan"]);
+  });
+
+  it("collapses tracking-param variants of an uncrawled page into one finding", () => {
+    const agg = aggOf({
+      "https://example.com/new": urlAgg({ hits: 2 }),
+      "https://example.com/new?utm_source=x": urlAgg({ hits: 3 }),
+      "https://example.com/new?gclid=abc&utm_medium=y": urlAgg({ hits: 1 }),
+    });
+    const out = findOrphans(agg, crawlOf([]), true);
+    expect(out.findings).toHaveLength(1);
+    expect(out.findings[0].url).toBe("https://example.com/new");
+    expect(out.findings[0].hits).toBe(6);
+  });
+
+  it("joins across trailing slash and www / non-www differences", () => {
+    const agg = aggOf({
+      "https://example.com/about/": urlAgg({ hits: 5, lastSeen: "2026-04-25T10:00:00Z" }),
+      "https://example.com/pricing/": urlAgg({ hits: 4, statusCounts: new Map([[200, 1], [503, 3]]) }),
+    });
+    const crawl = crawlOf([
+      { url: "https://www.example.com/about", pageRank: 0.9 },
+      { url: "https://www.example.com/pricing", status: 200 },
+    ]);
+    expect(findOrphans(agg, crawl, true).findings).toHaveLength(0);
+    expect(findStalePriorities(agg, crawl, "2026-04-26T00:00:00Z").findings).toHaveLength(0);
+    const sm = findStatusMismatches(agg, crawl);
+    expect(sm.findings).toHaveLength(1);
+    expect(sm.findings[0].worstStatus).toBe(503);
+  });
+});
+
+describe("urlJoinKey", () => {
+  it("ignores trailing slash, default port, scheme/host case, www, fragment and tracking params", async () => {
+    const { urlJoinKey } = await import("../../src/logs/url-key.js");
+    const k = urlJoinKey("https://example.com/a");
+    expect(urlJoinKey("HTTPS://WWW.Example.com:443/a/#frag")).toBe(k);
+    expect(urlJoinKey("https://example.com/a?utm_source=x&fbclid=y")).toBe(k);
+    expect(urlJoinKey("http://example.com:80/a/")).toBe(k);
+    expect(urlJoinKey("https://example.com/a?b=2&a=1")).toBe(urlJoinKey("https://example.com/a/?a=1&b=2"));
+    expect(urlJoinKey("https://example.com/a?page=2")).not.toBe(k);
+    expect(urlJoinKey("https://example.com/A")).not.toBe(k);
   });
 });

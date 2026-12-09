@@ -1,6 +1,6 @@
 {
   "name": "@davo20019/seo-audit",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "type": "module",
   "description": "Crawl-based SEO audit CLI with JS rendering, JSON-LD validation, CrUX field data, sitemap walking, HTML/PDF reports, and crawl diffing.",
   "license": "MIT",
@@ -26,7 +26,14 @@
     "playwright",
     "headless",
     "cli",
-    "open-source"
+    "open-source",
+    "mcp",
+    "ai-agents",
+    "aeo",
+    "geo",
+    "llms-txt",
+    "agent-readiness",
+    "claude-code"
   ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -41,11 +48,14 @@
   },
   "files": [
     "dist",
+    "schema",
+    "skills",
+    "AGENTS.md",
     "README.md",
     "LICENSE"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20.18.1"
   },
   "scripts": {
     "dev": "tsx src/cli.ts",
@@ -53,15 +63,31 @@
     "start": "node dist/cli.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "prepublishOnly": "npm test && npm run build"
+    "fixture:serve": "tsx tests/fixtures/site/server.ts --port 4789",
+    "prepublishOnly": "npm test && npm run build && npm run check:pack",
+    "check:pack": "node scripts/check-pack.cjs"
   },
   "dependencies": {
     "cheerio": "^1.2.0",
+    "undici": "^7.30.5"
+  },
+  "peerDependencies": {
+    "lighthouse": "^12.8.2",
     "playwright": "^1.59.1"
+  },
+  "peerDependenciesMeta": {
+    "lighthouse": {
+      "optional": true
+    },
+    "playwright": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^25.6.0",
+    "ajv": "^8.20.0",
     "lighthouse": "^12.8.2",
+    "playwright": "^1.59.1",
     "tsx": "^4.21.0",
     "typescript": "^6.0.2",
     "vitest": "^4.1.5"

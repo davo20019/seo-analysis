@@ -25,7 +25,7 @@ function fixture(overrides: Partial<SiteReport>): SiteReport {
   return { ...base, ...overrides };
 }
 
-function page(url: string, status: number, codes: string[] = []) {
+function page(url: string, status: number, codes: string[] = [], severity: "high" | "medium" | "low" | "info" = "medium") {
   return {
     url, finalUrl: url, status, contentType: "text/html",
     redirectChain: [],
@@ -40,7 +40,7 @@ function page(url: string, status: number, codes: string[] = []) {
       openGraph: { title: null, description: null, image: null },
       schemaTypes: [], bodyText: null,
     },
-    issues: codes.map((code) => ({ code, severity: "medium" as const, message: "", recommendation: "" })),
+    issues: codes.map((code) => ({ code, severity, message: "", recommendation: "" })),
     discoveredLinks: [],
   };
 }
@@ -71,11 +71,18 @@ describe("diffSiteReports", () => {
     expect(diff.issuesByCode.decreased.map((d) => d.code)).toEqual(["Y"]);
   });
 
-  it("computes severity deltas from summaries", () => {
-    const oldR = fixture({ summary: { ...fixture({}).summary, issueTotals: { high: 3, medium: 5, low: 10 } } });
-    const newR = fixture({ summary: { ...fixture({}).summary, issueTotals: { high: 5, medium: 4, low: 10 } } });
+  it("computes severity deltas from issue instances, not summary totals", () => {
+    const oldR = fixture({
+      pages: [page("https://x/a", 200, ["H1", "H2", "H3"], "high"), page("https://x/b", 200, ["M"])],
+      summary: { ...fixture({}).summary, issueTotals: { high: 99, medium: 99, low: 99 } },
+    });
+    const newR = fixture({
+      pages: [page("https://x/a", 200, ["H1", "H2", "H3", "H4", "H5"], "high"), page("https://x/b", 200, [])],
+    });
     const diff = diffSiteReports(oldR, newR);
     expect(diff.severityDelta).toEqual({ high: 2, medium: -1, low: 0 });
+    expect(diff.bySeverity.high).toEqual({ new: 2, resolved: 0, persisting: 3 });
+    expect(diff.bySeverity.medium).toEqual({ new: 0, resolved: 1, persisting: 0 });
   });
 
   it("detects status code changes on common pages", () => {
@@ -102,21 +109,14 @@ import { renderDiffText, renderDiffJson } from "../src/diff.js";
 
 describe("renderDiffText", () => {
   it("highlights regressions with - and improvements with +", () => {
-    const oldR = fixture({
-      pages: [page("https://x/a", 200, ["FOO"])],
-      summary: { ...fixture({}).summary, issueTotals: { high: 1, medium: 0, low: 0 } },
-    });
-    const newR = fixture({
-      pages: [page("https://x/a", 200, ["FOO", "FOO", "BAR"])],
-      summary: { ...fixture({}).summary, issueTotals: { high: 3, medium: 0, low: 0 } },
-    });
+    const oldR = fixture({ pages: [page("https://x/a", 200, ["FOO"], "high")] });
+    const newR = fixture({ pages: [page("https://x/a", 200, ["FOO", "FOO", "BAR"], "high")] });
     const diff = diffSiteReports(oldR, newR);
     const text = renderDiffText(diff);
     expect(text).toContain("New issues");
     expect(text).toContain("BAR");
-    expect(text).toContain("Increased");
-    expect(text).toContain("FOO");
-    expect(text).toContain("high: +2");
+    expect(text).toContain("[high] FOO — https://x/a");
+    expect(text).toMatch(/high:\s+\+2 \/ -0 \/ 1/);
   });
 
   it("reports a healthy diff cleanly", () => {
@@ -137,39 +137,119 @@ describe("renderDiffJson", () => {
   });
 });
 
-import { evaluateFailOn } from "../src/diff.js";
+import { countNewAtOrAbove, evaluateFailOn, failOnSeverities } from "../src/diff.js";
 
 describe("evaluateFailOn", () => {
+  const highOn = (codes: string[]) => fixture({ pages: [page("https://x/a", 200, codes, "high")] });
+
   it("does not fail when previous is null (first run)", () => {
-    const current = fixture({ summary: { ...fixture({}).summary, issueTotals: { high: 5, medium: 0, low: 0 } } });
-    const decision = evaluateFailOn(current, null, "high");
+    const decision = evaluateFailOn(highOn(["A", "B"]), null, "high");
     expect(decision.shouldFail).toBe(false);
     expect(decision.reason).toMatch(/skipping/i);
     expect(decision.delta).toBe(0);
   });
 
-  it("does not fail when severity delta is zero", () => {
-    const previous = fixture({ summary: { ...fixture({}).summary, issueTotals: { high: 2, medium: 0, low: 0 } } });
-    const current = fixture({ summary: { ...fixture({}).summary, issueTotals: { high: 2, medium: 0, low: 0 } } });
-    const decision = evaluateFailOn(current, previous, "high");
+  it("does not fail on pre-existing issues", () => {
+    const decision = evaluateFailOn(highOn(["A", "B"]), highOn(["A", "B"]), "high");
     expect(decision.shouldFail).toBe(false);
     expect(decision.delta).toBe(0);
   });
 
-  it("fails when severity delta is positive (regression)", () => {
-    const previous = fixture({ summary: { ...fixture({}).summary, issueTotals: { high: 2, medium: 0, low: 0 } } });
-    const current = fixture({ summary: { ...fixture({}).summary, issueTotals: { high: 5, medium: 0, low: 0 } } });
-    const decision = evaluateFailOn(current, previous, "high");
+  it("fails on new instances (regression)", () => {
+    const decision = evaluateFailOn(highOn(["A", "B", "C", "D"]), highOn(["A"]), "high");
     expect(decision.shouldFail).toBe(true);
     expect(decision.delta).toBe(3);
-    expect(decision.reason).toMatch(/3 more high/i);
+    expect(decision.reason).toMatch(/3 new high/i);
   });
 
-  it("does not fail when severity delta is negative (improvement)", () => {
-    const previous = fixture({ summary: { ...fixture({}).summary, issueTotals: { high: 5, medium: 0, low: 0 } } });
-    const current = fixture({ summary: { ...fixture({}).summary, issueTotals: { high: 3, medium: 0, low: 0 } } });
-    const decision = evaluateFailOn(current, previous, "high");
+  it("does not fail on improvements", () => {
+    const decision = evaluateFailOn(highOn(["A"]), highOn(["A", "B", "C"]), "high");
     expect(decision.shouldFail).toBe(false);
-    expect(decision.delta).toBe(-2);
+    expect(decision.delta).toBe(0);
+  });
+
+  it("fails when a new instance appears even if another one was resolved (same count)", () => {
+    const decision = evaluateFailOn(highOn(["B"]), highOn(["A"]), "high");
+    expect(decision.shouldFail).toBe(true);
+    expect(decision.delta).toBe(1);
+  });
+
+  it("counts severities at or above the threshold", () => {
+    const prev = fixture({ pages: [page("https://x/a", 200, [])] });
+    const cur = fixture({ pages: [page("https://x/a", 200, ["H"], "high")] });
+    expect(evaluateFailOn(cur, prev, "medium").shouldFail).toBe(true);
+    expect(evaluateFailOn(cur, prev, "low").shouldFail).toBe(true);
+    const curLow = fixture({ pages: [page("https://x/a", 200, ["L"], "low")] });
+    expect(evaluateFailOn(curLow, prev, "medium").shouldFail).toBe(false);
+  });
+
+  it("never counts info findings, whatever the threshold", () => {
+    const prev = fixture({ pages: [page("https://x/a", 200, [])] });
+    const curInfo = fixture({ pages: [page("https://x/a", 200, ["LLMSTXT_MISSING", "URL_REDIRECTS_OFFSITE"], "info")] });
+    expect(evaluateFailOn(curInfo, prev, "low").shouldFail).toBe(false);
+    expect(evaluateFailOn(curInfo, prev, "info").shouldFail).toBe(false);
+    const diff = diffSiteReports(prev, curInfo);
+    expect(diff.bySeverity.info.new).toBe(2);
+    expect(countNewAtOrAbove(diff, "low")).toBe(0);
+    expect(countNewAtOrAbove(diff, "info")).toBe(0);
+    expect(failOnSeverities("info")).toEqual(["high", "medium", "low"]);
+    expect(failOnSeverities("low")).toEqual(["high", "medium", "low"]);
+  });
+});
+
+describe("diffSiteReports: identities, infrastructure and coverage", () => {
+  const infra = (codes: Array<[string, "high" | "medium" | "low"]>) => ({
+    ...fixture({}).infrastructure,
+    issues: codes.map(([code, severity]) => ({ code, severity, message: "", recommendation: "" })),
+  });
+
+  it("treats a site-level infrastructure issue as a new instance (text and fail-on agree)", () => {
+    const oldR = fixture({ pages: [page("https://x/a", 200)] });
+    const newR = fixture({ pages: [page("https://x/a", 200)], infrastructure: infra([["ROBOTS_MISSING", "high"]]) });
+    const diff = diffSiteReports(oldR, newR);
+    expect(diff.issues.new).toEqual([
+      { scope: "site", url: null, code: "ROBOTS_MISSING", severity: "high", count: 1 },
+    ]);
+    const text = renderDiffText(diff);
+    expect(text).not.toMatch(/equivalent/);
+    expect(text).toContain("ROBOTS_MISSING");
+    expect(evaluateFailOn(newR, oldR, "high").shouldFail).toBe(true);
+  });
+
+  it("identifies page issues by (url, code): moving an issue is one new + one resolved", () => {
+    const oldR = fixture({ pages: [page("https://x/a", 200, ["T"]), page("https://x/b", 200)] });
+    const newR = fixture({ pages: [page("https://x/a", 200), page("https://x/b", 200, ["T"])] });
+    const diff = diffSiteReports(oldR, newR);
+    expect(diff.issues.new.map((d) => d.url)).toEqual(["https://x/b"]);
+    expect(diff.issues.resolved.map((d) => d.url)).toEqual(["https://x/a"]);
+    expect(diff.issuesByCode.unchanged.map((d) => d.code)).toEqual(["T"]);
+  });
+
+  it("reports coverage and flags issues on newly crawled pages", () => {
+    const oldR = fixture({ pages: [page("https://x/a", 200)], summary: { ...fixture({}).summary, crawledPages: 1 } });
+    const newR = fixture({
+      pages: [page("https://x/a", 200), page("https://x/new", 200, ["T"])],
+      summary: { ...fixture({}).summary, crawledPages: 2 },
+    });
+    const diff = diffSiteReports(oldR, newR);
+    expect(diff.coverage).toMatchObject({ oldPagesCrawled: 1, newPagesCrawled: 2, scopeChanged: false });
+    expect(diff.issues.new[0]).toMatchObject({ url: "https://x/new", onAddedPage: true });
+    expect(diff.coverage.warnings.join(" ")).toMatch(/coverage differs/);
+    expect(renderDiffText(diff)).toContain("Pages crawled: 1 → 2");
+  });
+
+  it("warns when start URLs or persisted scopes differ", () => {
+    const a = fixture({ startUrl: "https://x.test/" });
+    const b = fixture({ startUrl: "https://x.test/blog" });
+    expect(diffSiteReports(a, b).coverage.scopeChanged).toBe(true);
+
+    const scope = {
+      startUrl: "x.test/", includePathPatterns: [], excludePathPatterns: [], maxPages: 10,
+      fullSitemap: false, sampleSitemap: false, seedSitemap: true, render: false,
+    };
+    const d = diffSiteReports(a, a, { oldScope: scope, newScope: { ...scope, maxPages: 50, render: true } });
+    expect(d.coverage.scopeChanged).toBe(true);
+    expect(d.coverage.scopeDifferences).toEqual(["maxPages", "render"]);
+    expect(renderDiffText(d)).toMatch(/Warning: Crawl scope options differ \(maxPages, render\)/);
   });
 });

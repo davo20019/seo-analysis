@@ -1,0 +1,581 @@
+{
+  "$comment": "Ground truth for tests/fixture-accuracy.test.ts. url is a path on the fixture origin, \"site\" for site-level issues, or \"*\" for every successful HTML page. Entries with \"planted\" are the problems the fixture was built to contain; the rest are honest side effects of them (a client-rendered page has no h1, a disallowed tag page has no OG tags). Clean pages must have no entries except \"*\" ones and info.",
+  "cleanPages": [
+    "/",
+    "/about/",
+    "/blog/",
+    "/blog/choosing-warm-white-bulbs/",
+    "/blog/dimmer-switches/",
+    "/blog/reading-nook-lighting/",
+    "/contact/",
+    "/docs/",
+    "/docs/assembly/floor-lamp/",
+    "/es/",
+    "/es/blog/iluminacion-calida/",
+    "/help/faq/",
+    "/privacy/",
+    "/products/",
+    "/products/linen-pendant-shade/",
+    "/products/oak-floor-lamp/"
+  ],
+  "issues": [
+    {
+      "code": "AGENT_AI_USER_FETCHERS_BLOCKED",
+      "url": "site",
+      "severity": "info",
+      "planted": "ChatGPT-User is blocked too"
+    },
+    {
+      "code": "AGENT_LLMSTXT_LINKS_BROKEN",
+      "url": "site",
+      "severity": "low",
+      "planted": "llms.txt links the 410 assembly PDF"
+    },
+    {
+      "code": "AGENT_MARKDOWN_NEGOTIATION_FLAWED",
+      "url": "site",
+      "severity": "medium",
+      "planted": "Accept: text/markdown answered without Vary: Accept"
+    },
+    {
+      "code": "AGENT_WELLKNOWN_INVALID",
+      "url": "site",
+      "severity": "medium",
+      "planted": "/.well-known/* falls through to the HTML catch-all with 200"
+    },
+    {
+      "code": "AI_SEARCH_CRAWLERS_BLOCKED",
+      "url": "site",
+      "severity": "medium",
+      "planted": "robots.txt blocks OAI-SearchBot and Claude-SearchBot in their own groups (medium by design)"
+    },
+    {
+      "code": "BING_LEGACY_AI_DIRECTIVE",
+      "url": "site",
+      "severity": "medium",
+      "planted": "bingbot noarchive meta on /blog/designer-interview/"
+    },
+    {
+      "code": "SITEMAP_LASTMOD_STALE",
+      "url": "site",
+      "severity": "low",
+      "planted": "vintage-edison lastmod 2019-04-02"
+    },
+    {
+      "code": "SITEMAP_LASTMOD_UNRELIABLE",
+      "url": "site",
+      "severity": "medium",
+      "planted": "wiring-safety lastmod 04/02/2019 is not W3C Datetime"
+    },
+    {
+      "code": "SOFT_404_SITEWIDE",
+      "url": "site",
+      "severity": "high",
+      "planted": "unknown URLs return the not-found page with 200"
+    },
+    {
+      "code": "URL_REDIRECTS_OFFSITE",
+      "url": "site",
+      "severity": "info",
+      "planted": "/go/marketplace/ 302s to another host"
+    },
+    {
+      "code": "HEADER_HSTS_MISSING",
+      "url": "*",
+      "severity": "low",
+      "planted": "no Strict-Transport-Security anywhere: fires on every HTML page, clean ones included"
+    },
+    {
+      "code": "CONTENT_BYLINE_MISSING",
+      "url": "/blog/2019-lighting-trends/",
+      "severity": "medium",
+      "planted": "article with no byline"
+    },
+    {
+      "code": "CONTENT_DATE_MISSING",
+      "url": "/blog/2019-lighting-trends/",
+      "severity": "medium",
+      "planted": "article with no visible date"
+    },
+    {
+      "code": "SCHEMA_ARTICLE_MISSING_AUTHOR",
+      "url": "/blog/2019-lighting-trends/",
+      "severity": "low"
+    },
+    {
+      "code": "SCHEMA_ARTICLE_MISSING_DATE_MODIFIED",
+      "url": "/blog/2019-lighting-trends/",
+      "severity": "low"
+    },
+    {
+      "code": "SCHEMA_ARTICLE_MISSING_DATE_PUBLISHED",
+      "url": "/blog/2019-lighting-trends/",
+      "severity": "low"
+    },
+    {
+      "code": "ROBOTS_META_UNAVAILABLE_AFTER_PAST",
+      "url": "/blog/black-friday-2025/",
+      "severity": "high",
+      "planted": "unavailable_after: 2025-12-01"
+    },
+    {
+      "code": "HEADER_X_ROBOTS_NOINDEX",
+      "url": "/blog/candle-safety/",
+      "severity": "high",
+      "planted": "X-Robots-Tag: googlebot: noindex"
+    },
+    {
+      "code": "CANONICAL_CROSS_HOST",
+      "url": "/blog/designer-interview/",
+      "severity": "medium",
+      "planted": "canonical to the syndication host"
+    },
+    {
+      "code": "SITEMAP_CANONICAL_MISMATCH",
+      "url": "/blog/designer-interview/",
+      "severity": "medium"
+    },
+    {
+      "code": "CONTENT_STRUCTURE_FLAT",
+      "url": "/blog/history-of-the-lightbulb/",
+      "severity": "low",
+      "planted": "long essay with no subheadings or lists"
+    },
+    {
+      "code": "INTERNAL_LINK_REDIRECTS",
+      "url": "/blog/history-of-the-lightbulb/",
+      "severity": "low",
+      "planted": "links /lighting-guide/ (301 to a crawled post)"
+    },
+    {
+      "code": "META_DESCRIPTION_LENGTH",
+      "url": "/blog/history-of-the-lightbulb/",
+      "severity": "low",
+      "planted": "short description"
+    },
+    {
+      "code": "INTERNAL_LINK_REDIRECT_CHAIN",
+      "url": "/blog/lamp-shade-sizes/",
+      "severity": "medium",
+      "planted": "links /2023/05/dimmer-switches/ (two hops)"
+    },
+    {
+      "code": "SCHEMA_ARTICLE_AUTHOR_INCOMPLETE",
+      "url": "/blog/lamp-shade-sizes/",
+      "severity": "low",
+      "planted": "author is a bare string"
+    },
+    {
+      "code": "SCHEMA_DATE_INCONSISTENT",
+      "url": "/blog/lamp-shade-sizes/",
+      "severity": "medium",
+      "planted": "dateModified before datePublished"
+    },
+    {
+      "code": "INTERNAL_LINK_ANCHOR_GENERIC",
+      "url": "/blog/led-strip-guide/",
+      "severity": "low",
+      "planted": "\"click here\""
+    },
+    {
+      "code": "INTERNAL_LINK_BROKEN",
+      "url": "/blog/led-strip-guide/",
+      "severity": "medium",
+      "planted": "links the 410 product"
+    },
+    {
+      "code": "JSONLD_PARSE_ERROR",
+      "url": "/blog/led-strip-guide/",
+      "severity": "medium",
+      "planted": "trailing comma in JSON-LD"
+    },
+    {
+      "code": "ROBOTS_META_BOT_NOINDEX",
+      "url": "/blog/showroom-opening/",
+      "severity": "high",
+      "planted": "googlebot-news noindex"
+    },
+    {
+      "code": "PERF_LCP_IMAGE_LAZY",
+      "url": "/blog/smart-bulbs-video/",
+      "severity": "medium",
+      "planted": "hero image has loading=lazy"
+    },
+    {
+      "code": "SCHEMA_VIDEO_MISSING_UPLOAD_DATE",
+      "url": "/blog/smart-bulbs-video/",
+      "severity": "medium",
+      "planted": "VideoObject without uploadDate"
+    },
+    {
+      "code": "HEADER_X_ROBOTS_NOINDEX",
+      "url": "/blog/winter-sale-recap/",
+      "severity": "high",
+      "planted": "X-Robots-Tag: noindex"
+    },
+    {
+      "code": "A11Y_ARIA_HIDDEN_FOCUSABLE",
+      "url": "/collections/living-room/",
+      "severity": "medium",
+      "planted": "Swiper clone slides keep their links"
+    },
+    {
+      "code": "H1_MULTIPLE",
+      "url": "/collections/living-room/",
+      "severity": "low",
+      "planted": "two h1"
+    },
+    {
+      "code": "IMAGES_MISSING_LAZY_LOADING",
+      "url": "/collections/living-room/",
+      "severity": "low"
+    },
+    {
+      "code": "IMAGE_LINK_EMPTY_ALT",
+      "url": "/collections/living-room/",
+      "severity": "low",
+      "planted": "image links with alt=\"\""
+    },
+    {
+      "code": "INTERNAL_LINK_ANCHOR_EMPTY",
+      "url": "/collections/living-room/",
+      "severity": "medium",
+      "planted": "image links with alt=\"\""
+    },
+    {
+      "code": "PERF_DOM_SIZE_EXCESSIVE",
+      "url": "/collections/living-room/",
+      "severity": "low",
+      "planted": "150 facet blocks"
+    },
+    {
+      "code": "CONTENT_JS_DEPENDENT",
+      "url": "/configurator/",
+      "severity": "medium",
+      "planted": "empty #root, content rendered client-side"
+    },
+    {
+      "code": "H1_MISSING",
+      "url": "/configurator/",
+      "severity": "medium"
+    },
+    {
+      "code": "LOW_WORD_COUNT",
+      "url": "/configurator/",
+      "severity": "low"
+    },
+    {
+      "code": "NO_INTERNAL_LINKS",
+      "url": "/configurator/",
+      "severity": "low"
+    },
+    {
+      "code": "AI_DATA_NOSNIPPET_BROAD",
+      "url": "/docs/wiring-safety/",
+      "severity": "low",
+      "planted": "main content inside data-nosnippet"
+    },
+    {
+      "code": "CANONICAL_INVALID",
+      "url": "/docs/wiring-safety/",
+      "severity": "medium",
+      "planted": "canonical https://%%site_url%%/..."
+    },
+    {
+      "code": "SITEMAP_CANONICAL_MISMATCH",
+      "url": "/docs/wiring-safety/",
+      "severity": "medium"
+    },
+    {
+      "code": "HREFLANG_MISSING",
+      "url": "/es/garantia/",
+      "severity": "low",
+      "planted": "no hreflang"
+    },
+    {
+      "code": "HTML_LANG_LOCALE_MISMATCH",
+      "url": "/es/garantia/",
+      "severity": "medium",
+      "planted": "Spanish page with lang=en-US"
+    },
+    {
+      "code": "CANONICAL_DIFFERS",
+      "url": "/es/productos/lampara-de-pie-roble/",
+      "severity": "low"
+    },
+    {
+      "code": "CANONICAL_TARGET_BROKEN",
+      "url": "/es/productos/lampara-de-pie-roble/",
+      "severity": "high",
+      "planted": "canonical to a 404"
+    },
+    {
+      "code": "HREFLANG_INVALID",
+      "url": "/es/productos/lampara-de-pie-roble/",
+      "severity": "medium",
+      "planted": "empty hreflang=\"\""
+    },
+    {
+      "code": "HREFLANG_RETURN_MISSING",
+      "url": "/es/productos/lampara-de-pie-roble/",
+      "severity": "low",
+      "planted": "en alternate has no return link"
+    },
+    {
+      "code": "HREFLANG_X_DEFAULT_MISSING",
+      "url": "/es/productos/lampara-de-pie-roble/",
+      "severity": "low",
+      "planted": "no x-default"
+    },
+    {
+      "code": "SITEMAP_CANONICAL_MISMATCH",
+      "url": "/es/productos/lampara-de-pie-roble/",
+      "severity": "medium"
+    },
+    {
+      "code": "SCHEMA_DEPRECATED_RICH_RESULT",
+      "url": "/help/faq/",
+      "severity": "info",
+      "planted": "FAQPage (info only)"
+    },
+    {
+      "code": "LOW_WORD_COUNT",
+      "url": "/landing/spring-sale/",
+      "severity": "low"
+    },
+    {
+      "code": "ORPHAN_CANDIDATE",
+      "url": "/landing/spring-sale/",
+      "severity": "medium",
+      "planted": "in the sitemap, linked from nowhere"
+    },
+    {
+      "code": "HEADER_CONTENT_ENCODING_MISSING",
+      "url": "/lookbook/",
+      "severity": "low",
+      "planted": "served uncompressed"
+    },
+    {
+      "code": "HEADER_X_ROBOTS_NONSTANDARD_AI",
+      "url": "/lookbook/",
+      "severity": "low",
+      "planted": "X-Robots-Tag: noai, noimageai"
+    },
+    {
+      "code": "HTML_EXCEEDS_GOOGLEBOT_LIMIT",
+      "url": "/lookbook/",
+      "severity": "high",
+      "planted": "inline gallery JSON pushes HTML past 2 MB"
+    },
+    {
+      "code": "TITLE_TOO_SHORT",
+      "url": "/lookbook/",
+      "severity": "low",
+      "planted": "\"Lookbook 2026\""
+    },
+    {
+      "code": "CONTENT_NEAR_DUPLICATE",
+      "url": "/products/brass-table-lamp-black/",
+      "severity": "medium",
+      "planted": "near-duplicate color variant pair"
+    },
+    {
+      "code": "HEADER_LINK_CANONICAL_HTML_MISMATCH",
+      "url": "/products/brass-table-lamp-black/",
+      "severity": "medium",
+      "planted": "Link header canonical disagrees with the HTML one"
+    },
+    {
+      "code": "CONTENT_NEAR_DUPLICATE",
+      "url": "/products/brass-table-lamp/",
+      "severity": "medium",
+      "planted": "near-duplicate color variant pair"
+    },
+    {
+      "code": "IMAGES_LEGACY_FORMAT",
+      "url": "/products/bulb-pack-2700k/",
+      "severity": "low"
+    },
+    {
+      "code": "IMAGES_MISSING_ALT",
+      "url": "/products/bulb-pack-2700k/",
+      "severity": "medium",
+      "planted": "product images without alt"
+    },
+    {
+      "code": "IMAGES_MISSING_DIMENSIONS",
+      "url": "/products/bulb-pack-2700k/",
+      "severity": "low"
+    },
+    {
+      "code": "TITLE_DUPLICATE_SITEWIDE",
+      "url": "/products/bulb-pack-2700k/",
+      "severity": "medium",
+      "planted": "same title as bulb-pack-3000k"
+    },
+    {
+      "code": "META_DESCRIPTION_MISSING",
+      "url": "/products/bulb-pack-3000k/",
+      "severity": "medium",
+      "planted": "no description"
+    },
+    {
+      "code": "TITLE_DUPLICATE_SITEWIDE",
+      "url": "/products/bulb-pack-3000k/",
+      "severity": "medium",
+      "planted": "same title as bulb-pack-2700k"
+    },
+    {
+      "code": "HTTP_ERROR",
+      "url": "/products/discontinued-desk-lamp/",
+      "severity": "high",
+      "planted": "410, still linked"
+    },
+    {
+      "code": "TITLE_MISSING",
+      "url": "/products/gift-card/",
+      "severity": "high",
+      "planted": "no title"
+    },
+    {
+      "code": "CANONICAL_DIFFERS",
+      "url": "/products/oak-floor-lamp/?color=natural&size=tall",
+      "severity": "low"
+    },
+    {
+      "code": "SITEMAP_CANONICAL_MISMATCH",
+      "url": "/products/oak-floor-lamp/?color=natural&size=tall",
+      "severity": "medium",
+      "planted": "&amp; variant in the sitemap canonicalizes to the parent"
+    },
+    {
+      "code": "SEC_MIXED_CONTENT",
+      "url": "/products/pendant-installation-kit/",
+      "severity": "high",
+      "planted": "http:// script on an https page"
+    },
+    {
+      "code": "TITLE_TOO_LONG",
+      "url": "/products/pendant-installation-kit/",
+      "severity": "low",
+      "planted": "very long title"
+    },
+    {
+      "code": "LOW_WORD_COUNT",
+      "url": "/products/vintage-edison-bulb/",
+      "severity": "low"
+    },
+    {
+      "code": "SCHEMA_MISSING",
+      "url": "/products/vintage-edison-bulb/",
+      "severity": "low"
+    },
+    {
+      "code": "SOFT_404_CANDIDATE",
+      "url": "/products/vintage-edison-bulb/",
+      "severity": "medium",
+      "planted": "\"no longer available\" page with 200"
+    },
+    {
+      "code": "SCHEMA_PRODUCT_MISSING_IMAGE",
+      "url": "/products/walnut-wall-sconce/",
+      "severity": "low"
+    },
+    {
+      "code": "SCHEMA_PRODUCT_MISSING_OFFER_REVIEW_OR_RATING",
+      "url": "/products/walnut-wall-sconce/",
+      "severity": "medium",
+      "planted": "Product without offers, review or rating"
+    },
+    {
+      "code": "A11Y_CLICKABLE_NON_SEMANTIC",
+      "url": "/stores/",
+      "severity": "medium",
+      "planted": "onclick div"
+    },
+    {
+      "code": "A11Y_CONTROL_NO_NAME",
+      "url": "/stores/",
+      "severity": "medium",
+      "planted": "icon-only button"
+    },
+    {
+      "code": "A11Y_FORM_FIELD_UNLABELED",
+      "url": "/stores/",
+      "severity": "medium",
+      "planted": "placeholder-only input, unlabeled select"
+    },
+    {
+      "code": "MOBILE_VIEWPORT_LOCKS_ZOOM",
+      "url": "/stores/",
+      "severity": "medium",
+      "planted": "maximum-scale=1, user-scalable=no"
+    },
+    {
+      "code": "SCHEMA_REVIEW_SELF_SERVING",
+      "url": "/stores/",
+      "severity": "low",
+      "planted": "store marks up its own rating"
+    },
+    {
+      "code": "SITEMAP_URL_MISSING",
+      "url": "/stores/",
+      "severity": "low",
+      "planted": "indexable but not in the sitemap"
+    },
+    {
+      "code": "LOW_WORD_COUNT",
+      "url": "/tag/trends/",
+      "severity": "low"
+    },
+    {
+      "code": "OG_DESCRIPTION_MISSING",
+      "url": "/tag/trends/",
+      "severity": "low"
+    },
+    {
+      "code": "OG_IMAGE_MISSING",
+      "url": "/tag/trends/",
+      "severity": "low"
+    },
+    {
+      "code": "OG_TITLE_MISSING",
+      "url": "/tag/trends/",
+      "severity": "low"
+    },
+    {
+      "code": "ROBOTS_DISALLOWS_URL",
+      "url": "/tag/trends/",
+      "severity": "high",
+      "planted": "robots.txt disallows /tag/"
+    },
+    {
+      "code": "SCHEMA_MISSING",
+      "url": "/tag/trends/",
+      "severity": "low"
+    },
+    {
+      "code": "SITEMAP_URL_MISSING",
+      "url": "/tag/trends/",
+      "severity": "low"
+    },
+    {
+      "code": "AI_SNIPPET_OPTOUT",
+      "url": "/trade/pricing/",
+      "severity": "medium",
+      "planted": "max-snippet:0"
+    },
+    {
+      "code": "TITLE_MULTIPLE",
+      "url": "/trade/pricing/",
+      "severity": "medium",
+      "planted": "two title tags"
+    },
+    {
+      "code": "LOW_WORD_COUNT",
+      "url": "/warranty/",
+      "severity": "low",
+      "planted": "thin page"
+    }
+  ]
+}
