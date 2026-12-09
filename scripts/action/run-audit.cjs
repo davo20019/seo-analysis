@@ -44,7 +44,9 @@ function validateInputs(env) {
       errors.push(`${name.toLowerCase().replace(/_/g, "-")} must be one of: high, medium, low (got "${v}").`);
     }
   }
-  for (const name of ["MAX_PAGES", "CONCURRENCY", "GSC_DAYS", "GA4_DAYS"]) {
+  const device = value(env, "SEO_INPUT_DEVICE");
+  if (device && !["mobile", "desktop"].includes(device)) errors.push(`device must be mobile or desktop (got "${device}").`);
+  for (const name of ["MAX_PAGES", "CONCURRENCY", "GSC_DAYS", "GA4_DAYS", "GSC_INSPECT_PAGES"]) {
     const v = value(env, `SEO_INPUT_${name}`);
     if (v && !/^\d+$/.test(v)) errors.push(`${name.toLowerCase().replace(/_/g, "-")} must be a positive integer (got "${v}").`);
   }
@@ -72,7 +74,10 @@ function buildCliArgs(env, keyFiles = {}) {
   if (isTrue(env.SEO_INPUT_GSC)) args.push("--gsc");
   pushIf("--gsc-property", value(env, "SEO_INPUT_GSC_PROPERTY"));
   pushIf("--gsc-days", value(env, "SEO_INPUT_GSC_DAYS"));
+  if (isTrue(env.SEO_INPUT_GSC_INSPECT)) args.push("--gsc-inspect");
+  pushIf("--gsc-inspect-pages", value(env, "SEO_INPUT_GSC_INSPECT_PAGES"));
   pushIf("--gsc-service-account-key-file", keyFiles.gsc);
+  pushIf("--device", value(env, "SEO_INPUT_DEVICE"));
   if (isTrue(env.SEO_INPUT_GA4)) args.push("--ga4");
   pushIf("--ga4-property", value(env, "SEO_INPUT_GA4_PROPERTY"));
   pushIf("--ga4-days", value(env, "SEO_INPUT_GA4_DAYS"));

@@ -21,7 +21,7 @@ inputs:
     required: false
     default: ""
   render:
-    description: "Render pages with headless Chromium (true|false). Installs Playwright Chromium when true. Default false."
+    description: "Render every page with headless Chromium (true|false). Installs Playwright Chromium when true. When false, pages are not rendered (Chromium isn't installed, so the CLI's automatic rendering has nothing to use)."
     required: false
     default: "false"
   fail-on:
@@ -54,6 +54,18 @@ inputs:
     default: ""
   gsc-days:
     description: "Days of GSC history to query. Default 90."
+    required: false
+    default: ""
+  gsc-inspect:
+    description: "Check Google's own index status of important pages with the Search Console URL Inspection API (true|false). Requires gsc-service-account-key."
+    required: false
+    default: "false"
+  gsc-inspect-pages:
+    description: "Pages to inspect with gsc-inspect (1-2000). Default 20."
+    required: false
+    default: ""
+  device:
+    description: "Crawl as mobile (default, like Google) or desktop."
     required: false
     default: ""
   gsc-service-account-key:
@@ -179,6 +191,9 @@ runs:
         SEO_INPUT_GSC_PROPERTY: ${{ inputs.gsc-property }}
         SEO_INPUT_GSC_DAYS: ${{ inputs.gsc-days }}
         SEO_INPUT_GSC_KEY: ${{ inputs.gsc-service-account-key }}
+        SEO_INPUT_GSC_INSPECT: ${{ inputs.gsc-inspect }}
+        SEO_INPUT_GSC_INSPECT_PAGES: ${{ inputs.gsc-inspect-pages }}
+        SEO_INPUT_DEVICE: ${{ inputs.device }}
         SEO_INPUT_GA4: ${{ inputs.ga4 }}
         SEO_INPUT_GA4_PROPERTY: ${{ inputs.ga4-property }}
         SEO_INPUT_GA4_DAYS: ${{ inputs.ga4-days }}

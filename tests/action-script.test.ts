@@ -23,6 +23,16 @@ describe("GitHub Action driver", () => {
     expect(action.validateInputs({ SEO_INPUT_URL: "https://x.test", SEO_INPUT_INCLUDE_PATHS: "(" }).join(" ")).toMatch(/invalid regex/);
     expect(action.validateInputs({ SEO_INPUT_URL: "https://x.test", SEO_INPUT_FAIL_ON: "medium" })).toEqual([]);
     expect(action.validateInputs({})).toEqual(["url is required."]);
+    expect(action.validateInputs({ SEO_INPUT_URL: "https://x.test", SEO_INPUT_DEVICE: "tablet", SEO_INPUT_GSC_INSPECT_PAGES: "x" })).toHaveLength(2);
+  });
+
+  it("passes --gsc-inspect, its page count and --device", () => {
+    const args = action.buildCliArgs(
+      { SEO_INPUT_URL: "https://x.test", SEO_INPUT_GSC_INSPECT: "true", SEO_INPUT_GSC_INSPECT_PAGES: "50", SEO_INPUT_DEVICE: "desktop" },
+      { gsc: "/tmp/k.json" },
+    ).join(" ");
+    expect(args).toContain("--gsc-inspect --gsc-inspect-pages 50 --gsc-service-account-key-file /tmp/k.json");
+    expect(args).toContain("--device desktop");
   });
 
   it("builds CLI args with --flag=value patterns, key files and the regression gate", () => {

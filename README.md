@@ -749,6 +749,9 @@ Two gates are available:
 | `gsc` | `false` | Enrich crawled pages with Google Search Console clicks/impressions/CTR/position |
 | `gsc-property` | (auto-detect) | Override GSC property (URL-prefix or `sc-domain:example.com`) |
 | `gsc-days` | `90` | Days of GSC history to query |
+| `gsc-inspect` | `false` | Check Google's own index status of important pages (URL Inspection API); uses `gsc-service-account-key` |
+| `gsc-inspect-pages` | `20` | Pages to inspect with `gsc-inspect` (1-2000) |
+| `device` | `mobile` | Crawl as `mobile` (like Google) or `desktop` |
 | `gsc-service-account-key` | (none) | Service-account JSON for GSC (use a repo secret); the SA email needs Restricted access on the property |
 | `ga4` | `false` | Enrich crawled pages with Google Analytics 4 metrics (sessions, pageviews, users, engagement rate) |
 | `ga4-property` | (auto-detect) | Override property auto-detection (e.g. `properties/123456789`) |
@@ -873,7 +876,7 @@ ever want to reset.
 
 ## CHANGELOG
 
-### v0.9.1 (unreleased)
+### v0.9.1 (2026-12-09)
 
 - **Changed:** `--lighthouse` keeps everything Lighthouse finds, not just the
   scores. Every failing audit in performance, accessibility, best practices and
