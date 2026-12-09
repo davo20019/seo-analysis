@@ -1,5 +1,5 @@
 import { chromium, type BrowserContext, type Browser, type Response as PlaywrightResponse } from "playwright";
-import type { FetchResult } from "./analyzer.js";
+import type { FetchResult } from "./crawl/http.js";
 
 export interface RenderOptions {
   timeoutMs: number;

@@ -1,0 +1,799 @@
+import { load } from "cheerio";
+
+import {
+  checkImageDimensions,
+  checkImageLazyLoading,
+  checkImageFormats,
+} from "../checks/image-checks.js";
+import { checkViewportMeta } from "../checks/mobile-checks.js";
+import {
+  checkContentEncoding,
+  checkLinkCanonicalHeader,
+  checkResponseHeaders,
+  checkVaryAcceptEncoding,
+  checkXRobotsTag,
+} from "../checks/header-checks.js";
+import { checkUrlAgainstRobots, type RobotsRules } from "../checks/robots-checks.js";
+import { checkJsonLdValidation } from "../checks/schema-checks.js";
+import { runExtractions } from "../extract.js";
+import type { ExtractionRule, HreflangAlternate, Issue, PageReport } from "../types.js";
+import { fetchTextWithRetry, type FetchOptions, type FetchResult } from "./http.js";
+import {
+  DEFAULT_USER_AGENT,
+  HREFLANG_PATTERN,
+  createEmptyChecks,
+  getPrimaryLangTag,
+  hasSuspiciousMetadataValue,
+  inferExpectedLocale,
+  isHtmlContentType,
+  isNonDescriptiveAnchorText,
+  makeIssue,
+  normalizeLangTag,
+  normalizeUrl,
+  pushIssue,
+  shouldSkipUrl,
+  summarizeValues,
+  type HreflangExtractionResult,
+} from "./util.js";
+
+export function extractSchemaTypes(rawScripts: string[]): string[] {
+  const types = new Set<string>();
+
+  const visitNode = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visitNode);
+      return;
+    }
+
+    if (!value || typeof value !== "object") {
+      return;
+    }
+
+    const record = value as Record<string, unknown>;
+    const typeValue = record["@type"];
+
+    if (typeof typeValue === "string" && typeValue.trim()) {
+      types.add(typeValue.trim());
+    }
+
+    if (Array.isArray(typeValue)) {
+      typeValue
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .forEach((item) => types.add(item.trim()));
+    }
+
+    if (record["@graph"]) {
+      visitNode(record["@graph"]);
+    }
+  };
+
+  for (const rawScript of rawScripts) {
+    try {
+      visitNode(JSON.parse(rawScript));
+    } catch {
+      continue;
+    }
+  }
+
+  return [...types];
+}
+
+export function resolveCanonical(rawCanonical: string | undefined, baseUrl: string): string | null {
+  if (!rawCanonical?.trim()) {
+    return null;
+  }
+
+  try {
+    return normalizeUrl(new URL(rawCanonical.trim(), baseUrl).toString());
+  } catch {
+    return rawCanonical.trim();
+  }
+}
+
+export function textLength(value: string | null): number {
+  return value ? value.length : 0;
+}
+
+export function extractHreflangData($: ReturnType<typeof load>, baseUrl: string): HreflangExtractionResult {
+  const links: HreflangAlternate[] = [];
+  const invalidEntries: string[] = [];
+  const langCounts = new Map<string, number>();
+
+  $("link[hreflang][href]").each((_, element) => {
+    const rel = $(element).attr("rel")?.toLowerCase() ?? "";
+
+    if (!rel.split(/\s+/).includes("alternate")) {
+      return;
+    }
+
+    const rawLang = normalizeLangTag($(element).attr("hreflang"));
+    const rawHref = $(element).attr("href")?.trim();
+
+    if (!rawLang || !rawHref || !HREFLANG_PATTERN.test(rawLang)) {
+      invalidEntries.push(`${rawLang ?? "(missing)"} -> ${rawHref ?? "(missing)"}`);
+      return;
+    }
+
+    try {
+      const url = normalizeUrl(new URL(rawHref, baseUrl).toString());
+      links.push({ lang: rawLang, url });
+      langCounts.set(rawLang, (langCounts.get(rawLang) ?? 0) + 1);
+    } catch {
+      invalidEntries.push(`${rawLang} -> ${rawHref}`);
+    }
+  });
+
+  return {
+    duplicateLangs: [...langCounts.entries()]
+      .filter(([, count]) => count > 1)
+      .map(([lang]) => lang)
+      .sort((left, right) => left.localeCompare(right)),
+    invalidEntries,
+    links
+  };
+}
+
+export function analyzeHtml(
+  requestedUrl: string,
+  response: FetchResult,
+  html: string,
+  allowedHosts: Set<string>,
+  robotsRules: RobotsRules,
+  userAgent: string,
+  extractionRules: Record<string, ExtractionRule> = {},
+  extractionFailedRules: Set<string> = new Set()
+): PageReport {
+  const $ = load(html);
+  const extracted = Object.keys(extractionRules).length > 0
+    ? runExtractions($, extractionRules, extractionFailedRules)
+    : null;
+  const issues: Issue[] = [];
+  const finalUrl = normalizeUrl(response.finalUrl);
+  const effectiveHosts = new Set(allowedHosts);
+  effectiveHosts.add(new URL(finalUrl).hostname);
+
+  const title = $("title").first().text().replace(/\s+/g, " ").trim() || null;
+  const titleCount = $("title").length;
+  const metaDescription =
+    $('meta[name="description"]').attr("content")?.replace(/\s+/g, " ").trim() || null;
+  const canonical = resolveCanonical($('link[rel="canonical"]').attr("href"), finalUrl);
+  const htmlLang = $("html").attr("lang")?.trim() || null;
+  const expectedLocale = inferExpectedLocale(finalUrl);
+  const hreflang = extractHreflangData($, finalUrl);
+  const robotsMeta = $('meta[name="robots"]').attr("content")?.trim() || null;
+  const h1s = $("h1")
+    .map((_, element) => $(element).text().replace(/\s+/g, " ").trim())
+    .get()
+    .filter(Boolean);
+  const images = $("img");
+  const imagesMissingAlt = images
+    .toArray()
+    .filter((element) => {
+      const alt = $(element).attr("alt");
+      return alt === undefined || alt.trim() === "";
+    }).length;
+  const openGraph = {
+    title: $('meta[property="og:title"]').attr("content")?.trim() || null,
+    description: $('meta[property="og:description"]').attr("content")?.trim() || null,
+    image: $('meta[property="og:image"]').attr("content")?.trim() || null
+  };
+  const suspiciousMetadataFields = [
+    ["title", title],
+    ["meta description", metaDescription],
+    ["canonical", canonical],
+    ["og:title", openGraph.title],
+    ["og:description", openGraph.description],
+    ["og:image", openGraph.image]
+  ]
+    .filter(([, value]) => hasSuspiciousMetadataValue(value))
+    .map(([field]) => field);
+  const ldScripts: string[] = $('script[type="application/ld+json"]')
+    .map((_, element) => $(element).html() ?? "")
+    .get();
+  const schemaTypes = extractSchemaTypes(ldScripts);
+  const bodyText = $("body").text().replace(/\s+/g, " ").trim();
+  const wordCount = bodyText ? bodyText.split(" ").length : 0;
+
+  let internalLinks = 0;
+  let internalLinksWithoutAnchorText = 0;
+  let internalLinksWithNonDescriptiveAnchorText = 0;
+  let externalLinks = 0;
+  const discoveredLinks = new Set<string>();
+  const genericInternalAnchorTexts = new Set<string>();
+
+  $('a[href]').each((_, element) => {
+    const rawHref = $(element).attr("href");
+
+    if (!rawHref) {
+      return;
+    }
+
+    try {
+      const resolved = new URL(rawHref, finalUrl);
+
+      if (shouldSkipUrl(resolved)) {
+        return;
+      }
+
+      const normalizedHref = normalizeUrl(resolved.toString());
+
+      if (effectiveHosts.has(resolved.hostname)) {
+        internalLinks += 1;
+        discoveredLinks.add(normalizedHref);
+
+        const anchorText =
+          $(element).text().replace(/\s+/g, " ").trim() ||
+          $(element).attr("aria-label")?.replace(/\s+/g, " ").trim() ||
+          $(element)
+            .find("img[alt]")
+            .map((_, image) => $(image).attr("alt")?.replace(/\s+/g, " ").trim() ?? "")
+            .get()
+            .join(" ")
+            .replace(/\s+/g, " ")
+            .trim() ||
+          $(element).attr("title")?.replace(/\s+/g, " ").trim() ||
+          "";
+
+        if (!anchorText) {
+          internalLinksWithoutAnchorText += 1;
+        } else if (isNonDescriptiveAnchorText(anchorText)) {
+          internalLinksWithNonDescriptiveAnchorText += 1;
+          genericInternalAnchorTexts.add(anchorText);
+        }
+      } else {
+        externalLinks += 1;
+      }
+    } catch {
+      return;
+    }
+  });
+
+  if (new URL(finalUrl).protocol !== "https:") {
+    pushIssue(
+      issues,
+      makeIssue(
+        "PAGE_NOT_HTTPS",
+        "high",
+        "The page is served over HTTP instead of HTTPS.",
+        "Serve the canonical public URL over HTTPS to avoid trust and ranking issues."
+      )
+    );
+  }
+
+  if (response.redirectChain.length === 1) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "URL_REDIRECTED",
+        "low",
+        "The requested URL redirects to a different final URL.",
+        "Use the final canonical URL consistently in internal links and sitemap entries."
+      )
+    );
+  } else if (response.redirectChain.length > 1) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "URL_REDIRECT_CHAIN",
+        "medium",
+        `The requested URL passes through ${response.redirectChain.length} redirects before the final page.`,
+        "Update links and sitemap entries to point directly to the final URL and remove redirect chains."
+      )
+    );
+  }
+
+  if (!title) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "TITLE_MISSING",
+        "high",
+        "The page is missing a title tag.",
+        "Add a unique title tag that targets the page's primary keyword and intent."
+      )
+    );
+  } else {
+    if (titleCount > 1) {
+      pushIssue(
+        issues,
+        makeIssue(
+          "TITLE_MULTIPLE",
+          "medium",
+          "The page contains multiple title tags.",
+          "Render exactly one title tag in the document head."
+        )
+      );
+    }
+
+    if (title.length < 20) {
+      pushIssue(
+        issues,
+        makeIssue(
+          "TITLE_TOO_SHORT",
+          "low",
+          "The title tag is shorter than 20 characters.",
+          "Expand the title so it communicates the page topic more clearly in search results."
+        )
+      );
+    } else if (title.length > 60) {
+      pushIssue(
+        issues,
+        makeIssue(
+          "TITLE_TOO_LONG",
+          "low",
+          "The title tag is longer than 60 characters.",
+          "Shorten the title to reduce truncation in search results."
+        )
+      );
+    }
+  }
+
+  if (!metaDescription) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "META_DESCRIPTION_MISSING",
+        "medium",
+        "The page is missing a meta description.",
+        "Add a concise meta description that summarizes the page value proposition."
+      )
+    );
+  } else if (metaDescription.length < 70 || metaDescription.length > 160) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "META_DESCRIPTION_LENGTH",
+        "low",
+        "The meta description length is outside the typical 70-160 character range.",
+        "Rewrite the description so it is descriptive without being truncated."
+      )
+    );
+  }
+
+  if (!htmlLang) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "HTML_LANG_MISSING",
+        "low",
+        "The root html element is missing a lang attribute.",
+        "Set the document language to improve accessibility and international SEO signals."
+      )
+    );
+  } else if (expectedLocale && getPrimaryLangTag(htmlLang) !== expectedLocale) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "HTML_LANG_LOCALE_MISMATCH",
+        "medium",
+        `The html lang attribute "${htmlLang}" does not match the URL locale "${expectedLocale}".`,
+        "Ensure each localized route renders the correct document language."
+      )
+    );
+  }
+
+  if (hreflang.invalidEntries.length > 0) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "HREFLANG_INVALID",
+        "medium",
+        `Invalid hreflang entries were detected: ${summarizeValues(hreflang.invalidEntries)}.`,
+        "Use valid hreflang codes and absolute or resolvable alternate URLs."
+      )
+    );
+  }
+
+  if (hreflang.duplicateLangs.length > 0) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "HREFLANG_DUPLICATE",
+        "medium",
+        `Duplicate hreflang entries were found for: ${hreflang.duplicateLangs.join(", ")}.`,
+        "Keep one alternate link per hreflang value."
+      )
+    );
+  }
+
+  if (expectedLocale && hreflang.links.length === 0) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "HREFLANG_MISSING",
+        "low",
+        "No hreflang alternate links were found on this localized page.",
+        "Add hreflang links so search engines can map equivalent localized pages."
+      )
+    );
+  }
+
+  if (hreflang.links.length > 0) {
+    const hasXDefault = hreflang.links.some((entry) => entry.lang === "x-default");
+    const hasSelfReference =
+      expectedLocale === null ||
+      hreflang.links.some(
+        (entry) => getPrimaryLangTag(entry.lang) === expectedLocale && entry.url === finalUrl
+      );
+
+    if (!hasXDefault) {
+      pushIssue(
+        issues,
+        makeIssue(
+          "HREFLANG_X_DEFAULT_MISSING",
+          "low",
+          "The page has hreflang links but no x-default entry.",
+          "Add an x-default hreflang target when the page participates in a multilingual cluster."
+        )
+      );
+    }
+
+    if (!hasSelfReference) {
+      pushIssue(
+        issues,
+        makeIssue(
+          "HREFLANG_SELF_MISSING",
+          "low",
+          "The page is missing a self-referencing hreflang link.",
+          "Include a hreflang entry for the page's own locale and final URL."
+        )
+      );
+    }
+  }
+
+  if (!canonical) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "CANONICAL_MISSING",
+        "medium",
+        "The page is missing a canonical tag.",
+        "Add a self-referencing canonical URL unless a different canonical target is intentional."
+      )
+    );
+  } else {
+    try {
+      const canonicalUrl = new URL(canonical);
+
+      if (canonicalUrl.hostname !== new URL(finalUrl).hostname) {
+        pushIssue(
+          issues,
+          makeIssue(
+            "CANONICAL_CROSS_HOST",
+            "medium",
+            "The canonical points to a different hostname.",
+            "Confirm that the cross-domain canonical is deliberate and not masking the page."
+          )
+        );
+      } else if (canonical !== finalUrl) {
+        pushIssue(
+          issues,
+          makeIssue(
+            "CANONICAL_DIFFERS",
+            "low",
+            "The canonical does not match the crawled URL.",
+            "Confirm that the canonical target reflects the preferred public version of the page."
+          )
+        );
+      }
+    } catch {
+      pushIssue(
+        issues,
+        makeIssue(
+          "CANONICAL_INVALID",
+          "medium",
+          "The canonical tag could not be resolved to a valid URL.",
+          "Ensure the canonical contains a valid absolute or relative URL."
+        )
+      );
+    }
+  }
+
+  if (h1s.length === 0) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "H1_MISSING",
+        "medium",
+        "The page does not contain an H1 heading.",
+        "Add a clear H1 that matches the page topic and search intent."
+      )
+    );
+  } else if (h1s.length > 1) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "H1_MULTIPLE",
+        "low",
+        "The page contains multiple H1 headings.",
+        "Use one primary H1 so the page structure is easier to interpret."
+      )
+    );
+  }
+
+  if (robotsMeta?.toLowerCase().includes("noindex")) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "ROBOTS_NOINDEX",
+        "high",
+        "The page includes a noindex directive.",
+        "Remove noindex if this page should appear in search results."
+      )
+    );
+  }
+
+  if (images.length > 0 && imagesMissingAlt > 0) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "IMAGES_MISSING_ALT",
+        "medium",
+        `${imagesMissingAlt} image(s) are missing alt text.`,
+        "Add descriptive alt text for meaningful images."
+      )
+    );
+  }
+
+  if (!openGraph.title) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "OG_TITLE_MISSING",
+        "low",
+        "The page is missing `og:title`.",
+        "Add an Open Graph title so shared links have a clear social preview headline."
+      )
+    );
+  }
+
+  if (!openGraph.description) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "OG_DESCRIPTION_MISSING",
+        "low",
+        "The page is missing `og:description`.",
+        "Add an Open Graph description so shared links include meaningful preview text."
+      )
+    );
+  }
+
+  if (!openGraph.image) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "OG_IMAGE_MISSING",
+        "low",
+        "The page is missing `og:image`.",
+        "Add an Open Graph image so shared links render with a preview image."
+      )
+    );
+  }
+
+  if (suspiciousMetadataFields.length > 0) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "METADATA_SUSPICIOUS_VALUE",
+        "medium",
+        `Suspicious metadata values were detected in ${suspiciousMetadataFields.join(", ")}.`,
+        "Check metadata serialization and templating so all SEO fields render plain strings."
+      )
+    );
+  }
+
+  if (schemaTypes.length === 0) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "SCHEMA_MISSING",
+        "low",
+        "No JSON-LD structured data was detected.",
+        "Add schema markup where it supports the page type and business goals."
+      )
+    );
+  }
+
+  if (wordCount < 200) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "LOW_WORD_COUNT",
+        "low",
+        "The page contains fewer than 200 words of body text.",
+        "Confirm that the page has enough unique content to satisfy search intent."
+      )
+    );
+  }
+
+  if (internalLinks === 0) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "NO_INTERNAL_LINKS",
+        "low",
+        "No crawlable internal links were found on the page.",
+        "Add relevant internal links to improve discoverability and context."
+      )
+    );
+  }
+
+  if (internalLinksWithoutAnchorText > 0) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "INTERNAL_LINK_ANCHOR_EMPTY",
+        "medium",
+        `${internalLinksWithoutAnchorText} internal link(s) have no accessible anchor text.`,
+        "Add visible text, aria-labels, or meaningful image alt text so internal links provide context."
+      )
+    );
+  }
+
+  if (internalLinksWithNonDescriptiveAnchorText > 0) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "INTERNAL_LINK_ANCHOR_GENERIC",
+        "low",
+        `${internalLinksWithNonDescriptiveAnchorText} internal link(s) use generic anchor text: ${summarizeValues(genericInternalAnchorTexts)}.`,
+        "Use descriptive anchor text that explains the destination instead of phrases like `read more` or `click here`."
+      )
+    );
+  }
+
+  for (const issue of checkImageDimensions($)) pushIssue(issues, issue);
+  for (const issue of checkImageLazyLoading($)) pushIssue(issues, issue);
+  for (const issue of checkImageFormats($)) pushIssue(issues, issue);
+  for (const issue of checkViewportMeta($)) pushIssue(issues, issue);
+  for (const issue of checkXRobotsTag(response.headers)) pushIssue(issues, issue);
+  for (const issue of checkResponseHeaders(response.finalUrl, response.headers)) pushIssue(issues, issue);
+  for (const issue of checkLinkCanonicalHeader(response.headers, canonical, finalUrl)) pushIssue(issues, issue);
+  for (const issue of checkContentEncoding(response.headers, response.contentType)) pushIssue(issues, issue);
+  for (const issue of checkVaryAcceptEncoding(response.headers)) pushIssue(issues, issue);
+  for (const issue of checkUrlAgainstRobots(response.finalUrl, userAgent, robotsRules)) pushIssue(issues, issue);
+  for (const issue of checkJsonLdValidation(ldScripts)) pushIssue(issues, issue);
+
+  if (extracted) {
+    for (const name of extracted.missingRequired) {
+      const rule = extractionRules[name];
+      pushIssue(issues, {
+        code: "EXTRACTION_MISSING_REQUIRED",
+        severity: "low",
+        message: `Required extraction "${name}" returned no match for selector "${rule.selector}"`,
+        recommendation: `Confirm the selector is correct or remove "required" from the rule "${name}".`
+      });
+    }
+  }
+
+  return {
+    url: normalizeUrl(requestedUrl),
+    finalUrl,
+    status: response.status,
+    contentType: response.contentType,
+    redirectChain: response.redirectChain,
+    checks: {
+      title,
+      titleLength: textLength(title),
+      metaDescription,
+      metaDescriptionLength: textLength(metaDescription),
+      canonical,
+      htmlLang,
+      expectedLocale,
+      hreflang: hreflang.links,
+      robotsMeta,
+      h1s,
+      wordCount,
+      imagesTotal: images.length,
+      imagesMissingAlt,
+      internalLinks,
+      incomingInternalLinks: 0,
+      internalLinksWithoutAnchorText,
+      internalLinksWithNonDescriptiveAnchorText,
+      externalLinks,
+      inSitemap: false,
+      openGraph,
+      schemaTypes,
+      bodyText: bodyText || null
+    },
+    issues,
+    discoveredLinks: [...discoveredLinks],
+    ...(extracted ? { extracted: extracted.result } : {}),
+  };
+}
+
+export async function analyzePage(
+  url: string,
+  allowedHosts: Set<string>,
+  options: FetchOptions,
+  robotsRules: RobotsRules = {},
+  renderBrowser: import("playwright").Browser | null = null,
+  extractionRules: Record<string, ExtractionRule> = {},
+  extractionFailedRules: Set<string> = new Set()
+): Promise<PageReport> {
+  try {
+    let response: FetchResult;
+    if (renderBrowser) {
+      const { renderPageWithRetry } = await import("../render.js");
+      const context = await renderBrowser.newContext();
+      try {
+        response = await renderPageWithRetry(
+          url,
+          {
+            timeoutMs: options.timeoutMs ?? 30000,
+            userAgent: options.userAgent ?? DEFAULT_USER_AGENT,
+          },
+          context,
+          options.retries ?? 0,
+        );
+      } finally {
+        await context.close();
+      }
+    } else {
+      response = await fetchTextWithRetry(url, options);
+    }
+
+    if (response.status >= 400) {
+      return {
+        url: normalizeUrl(url),
+        finalUrl: normalizeUrl(response.finalUrl),
+        status: response.status,
+        contentType: response.contentType,
+        redirectChain: response.redirectChain,
+        checks: createEmptyChecks(),
+        issues: [
+          makeIssue(
+            "HTTP_ERROR",
+            "high",
+            `The page returned HTTP ${response.status}.`,
+            "Fix the error response or remove the URL from internal links and sitemaps."
+          )
+        ],
+        discoveredLinks: []
+      };
+    }
+
+    if (!isHtmlContentType(response.contentType)) {
+      return {
+        url: normalizeUrl(url),
+        finalUrl: normalizeUrl(response.finalUrl),
+        status: response.status,
+        contentType: response.contentType,
+        redirectChain: response.redirectChain,
+        checks: createEmptyChecks(),
+        issues: [
+          makeIssue(
+            "NON_HTML_CONTENT",
+            "low",
+            "The URL does not return an HTML document.",
+            "Keep crawl seeds focused on canonical HTML pages intended for search traffic."
+          )
+        ],
+        discoveredLinks: []
+      };
+    }
+
+    return analyzeHtml(url, response, response.text, allowedHosts, robotsRules, options.userAgent, extractionRules, extractionFailedRules);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown fetch error";
+
+    return {
+      url: normalizeUrl(url),
+      finalUrl: normalizeUrl(url),
+      status: 0,
+      contentType: null,
+      redirectChain: [],
+      checks: createEmptyChecks(),
+      issues: [
+        makeIssue(
+          "FETCH_FAILED",
+          "high",
+          `The page could not be fetched after ${options.retries + 1} attempt(s): ${message}.`,
+          "Verify that the site is reachable and increase the timeout or retry count if the server is slow."
+        )
+      ],
+      discoveredLinks: []
+    };
+  }
+}
