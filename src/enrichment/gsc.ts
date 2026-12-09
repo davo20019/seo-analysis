@@ -186,7 +186,25 @@ function buildMetricsMap(rows: SearchAnalyticsRow[]): Map<string, GscPageMetrics
       },
     ]);
   }
-  return indexByCanonicalUrl(entries);
+  return indexByCanonicalUrl(entries, mergeGscMetrics);
+}
+
+/**
+ * Combine two GSC rows for the same page: clicks/impressions add up, CTR is
+ * recomputed, position is the impression-weighted average.
+ */
+export function mergeGscMetrics(a: GscPageMetrics, b: GscPageMetrics): GscPageMetrics {
+  const clicks = a.clicks + b.clicks;
+  const impressions = a.impressions + b.impressions;
+  return {
+    clicks,
+    impressions,
+    ctr: impressions > 0 ? clicks / impressions : 0,
+    position:
+      impressions > 0
+        ? (a.position * a.impressions + b.position * b.impressions) / impressions
+        : (a.position + b.position) / 2,
+  };
 }
 
 function formatDate(date: Date): string {

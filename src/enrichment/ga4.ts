@@ -231,7 +231,22 @@ function buildMetricsMap(rows: Ga4Row[]): Map<string, Ga4PageMetrics> {
       },
     ]);
   }
-  return indexByCanonicalUrl(entries);
+  return indexByCanonicalUrl(entries, mergeGa4Metrics);
+}
+
+/**
+ * Combine two GA4 rows for the same page: sessions/views/users add up (users is
+ * an upper bound; GA4 can't dedupe across rows), engagement rate is weighted by sessions.
+ */
+export function mergeGa4Metrics(a: Ga4PageMetrics, b: Ga4PageMetrics): Ga4PageMetrics {
+  const sessions = a.sessions + b.sessions;
+  return {
+    sessions,
+    screenPageViews: a.screenPageViews + b.screenPageViews,
+    totalUsers: a.totalUsers + b.totalUsers,
+    engagementRate:
+      sessions > 0 ? (a.engagementRate * a.sessions + b.engagementRate * b.sessions) / sessions : 0,
+  };
 }
 
 function parseNum(value: string | undefined): number {

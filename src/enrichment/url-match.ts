@@ -58,20 +58,43 @@ export function isTrackingParam(key: string): boolean {
 }
 
 /**
- * Build a lookup map keyed by canonicalized URL. Both the canonical form and
- * the trailing-slash-toggled variant are inserted, since GSC sometimes reports
- * `/path` and the crawl reports `/path/` (or vice versa).
+ * Build a lookup map keyed by canonicalized URL.
+ *
+ * Rows that collapse to the same canonical URL (tracking params stripped, query
+ * sorted) are combined with `merge`. When `merge` is given, `/path` and `/path/`
+ * rows are also combined (they are the same page behind a redirect; the crawl may
+ * report either form) and the result is stored under both forms. Without `merge`
+ * the first row per canonical URL wins, and a slash-toggled alias is only added
+ * when no row exists for that exact form, so an exact match is never overwritten.
  */
-export function indexByCanonicalUrl<T>(rows: Array<[string, T]>): Map<string, T> {
-  const map = new Map<string, T>();
+export function indexByCanonicalUrl<T>(
+  rows: Array<[string, T]>,
+  merge?: (a: T, b: T) => T,
+): Map<string, T> {
+  const exact = new Map<string, T>();
   for (const [url, value] of rows) {
     const canonical = canonicalizeForMatch(url);
-    map.set(canonical, value);
+    const prev = exact.get(canonical);
+    exact.set(canonical, prev === undefined ? value : merge ? merge(prev, value) : prev);
+  }
 
-    const toggled = toggleTrailingSlash(canonical);
-    if (toggled && !map.has(toggled)) {
-      map.set(toggled, value);
+  const map = new Map<string, T>();
+  if (merge) {
+    for (const [canonical, value] of exact) {
+      if (map.has(canonical)) continue;
+      const toggled = toggleTrailingSlash(canonical);
+      const sibling = toggled === null ? undefined : exact.get(toggled);
+      const combined = sibling === undefined ? value : merge(value, sibling);
+      map.set(canonical, combined);
+      if (toggled !== null) map.set(toggled, combined);
     }
+    return map;
+  }
+
+  for (const [canonical, value] of exact) map.set(canonical, value);
+  for (const [canonical, value] of exact) {
+    const toggled = toggleTrailingSlash(canonical);
+    if (toggled !== null && !map.has(toggled)) map.set(toggled, value);
   }
   return map;
 }
