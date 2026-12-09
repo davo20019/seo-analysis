@@ -6,6 +6,8 @@ import { analyzeSite as defaultAnalyzeSite } from "../analyzer.js";
 import { assessReport } from "../assess/index.js";
 import { OUTPUT_FORMATS, PILLARS, type OutputFormat } from "../cli/args.js";
 import { toolInfo } from "../cli/version.js";
+import { mapToGscCreds, resolveGoogleCredentialOptions } from "../cli/credentials.js";
+import { DEFAULT_GSC_INSPECT_PAGES, MAX_GSC_INSPECT_PAGES } from "../enrichment/gsc-inspect.js";
 import { renderDefinition } from "../commands/catalog.js";
 import { renderIssues, selectIssues } from "../commands/issues.js";
 import { renderLogsOutput } from "../commands/logs.js";
@@ -113,6 +115,19 @@ const auditSite: ToolDef = {
         description: "Run Lighthouse (mobile, lab) on the start page and one page per URL template; failing audits become LH_* findings. Needs `npm i lighthouse` and Chrome. Adds about 10-20 s per page.",
       },
       lighthousePages: { type: "integer", minimum: 1, maximum: 100, default: 3, description: "Pages to run Lighthouse on." },
+      gscInspect: {
+        type: "boolean",
+        default: false,
+        description:
+          "Ask Google Search Console's URL Inspection API for Google's own index status of the most important pages (start page, top GSC clicks, one per URL template). Uses the GSC service account from GOOGLE_APPLICATION_CREDENTIALS / GOOGLE_APPLICATION_CREDENTIALS_JSON / GSC_SERVICE_ACCOUNT_KEY. Findings are GSC_* codes; without credentials the audit still completes and reports the error.",
+      },
+      gscInspectPages: {
+        type: "integer",
+        minimum: 1,
+        maximum: MAX_GSC_INSPECT_PAGES,
+        default: DEFAULT_GSC_INSPECT_PAGES,
+        description: "Pages to inspect. Google allows about 2,000 inspections per property per day.",
+      },
       agentReadiness: { type: "boolean", default: true, description: "AI-bot policy, llms.txt depth and well-known agent endpoints (on by default; stays within the 25-request probe budget)." },
       probes: { type: "boolean", default: true, description: "Default origin probes (soft-404 baseline, well-known endpoints, markdown negotiation). false = --no-probes." },
       probeAiUserAgents: {
@@ -148,6 +163,15 @@ const auditSite: ToolDef = {
       excludePathPatterns,
       sampleSitemap: args.sampleSitemap === true,
       lighthouse: args.lighthouse === true,
+      ...(args.gscInspect === true
+        ? {
+            gscInspect: true,
+            ...mapToGscCreds(resolveGoogleCredentialOptions(null)),
+            ...(typeof args.gscInspectPages === "number" && Number.isInteger(args.gscInspectPages)
+              ? { gscInspectPageCount: Math.min(MAX_GSC_INSPECT_PAGES, Math.max(1, args.gscInspectPages)) }
+              : {}),
+          }
+        : {}),
       ...(args.lighthouse === true && typeof args.lighthousePages === "number" && Number.isInteger(args.lighthousePages)
         ? { lighthousePageCount: Math.min(100, Math.max(1, args.lighthousePages)) }
         : {}),
