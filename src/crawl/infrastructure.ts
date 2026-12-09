@@ -12,6 +12,7 @@ import {
   type ParsedSitemap,
   type SitemapEntry,
 } from "../checks/sitemap-checks.js";
+import { checkSitemapLastmodReliability } from "../checks/site-checks-v09.js";
 import { fetchTextWithRetry, type FetchOptions } from "./http.js";
 import {
   LOCALE_SEGMENT_PATTERN,
@@ -596,7 +597,7 @@ export async function inspectInfrastructure(
   sitemap.urlCount = walk.entries.length;
   sitemap.coverageLimited = walk.coverageLimited;
 
-  for (const issue of checkSitemapLastmod(walk.entries)) {
+  for (const issue of [...checkSitemapLastmod(walk.entries), ...checkSitemapLastmodReliability(walk.entries)]) {
     pushIssue(issues, issue);
   }
 

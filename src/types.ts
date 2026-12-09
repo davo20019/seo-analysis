@@ -181,6 +181,8 @@ export interface InfrastructureReport {
     status: number | null;
     isEmpty: boolean;
   };
+  /** Present unless origin probes were disabled. */
+  originProbes?: OriginProbeReport;
   issues: Issue[];
 }
 
@@ -381,6 +383,22 @@ export interface SiteReport {
   extractionSummary?: ExtractionSummary;
   /** Detected site platform/stack, used for stack-specific fix text. Null when undetected. */
   platform?: DetectedPlatform | null;
+  /** AI usage preferences and crawler access, for the policy panel. Opt-outs are choices, not defects. */
+  aiPolicy?: AiPolicySummary;
+  /** Internal URLs whose redirect chain left the site. Not crawled; not in `pages`. */
+  offsiteRedirects?: OffsiteRedirect[];
+}
+
+/** Origin probes run by default (skipped with `probes: false`). */
+export interface OriginProbeReport {
+  /** Request to a random non-existent path (soft-404 baseline). */
+  soft404: { url: string; status: number; finalUrl: string; soft404: boolean } | null;
+  /** Well-known discovery endpoints (protocol inventory). `present` means valid. */
+  wellKnown: AgentWellKnownProbe[];
+  markdownNegotiation: MarkdownNegotiationResult | null;
+  /** Requests spent out of the per-origin budget. */
+  requests: number;
+  budget: number;
 }
 
 export interface DetectedPlatform {

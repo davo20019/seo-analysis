@@ -31,6 +31,8 @@ export interface FetchResult {
   headerLists?: Record<string, string[]>;
   /** Decoded (uncompressed) body size in bytes, as read (capped at maxBodyBytes). */
   bodyBytes?: number;
+  /** --render only: the raw server HTML for the same navigation (before JavaScript ran). */
+  rawHtml?: string;
 }
 
 export interface FetchOptions {
@@ -402,7 +404,7 @@ export async function probeFetch(
   url: string,
   init: { method?: "GET" | "HEAD"; headers?: Record<string, string> },
   options: FetchOptions
-): Promise<{ status: number; headers: Record<string, string>; text: string }> {
+): Promise<{ status: number; headers: Record<string, string>; text: string; finalUrl: string }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs);
   try {
@@ -423,7 +425,8 @@ export async function probeFetch(
     return {
       status: response.status,
       headers: extractHeaderMap(response.headers),
-      text
+      text,
+      finalUrl: response.url || url
     };
   } finally {
     clearTimeout(timeout);

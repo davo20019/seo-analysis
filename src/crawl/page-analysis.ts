@@ -1016,7 +1016,8 @@ export async function analyzePage(
   renderBrowser: import("playwright").Browser | null = null,
   extractionRules: Record<string, ExtractionRule> = {},
   extractionFailedRules: Set<string> = new Set(),
-  scope: AnalyzePageScope = {}
+  scope: AnalyzePageScope = {},
+  pageOptions: AnalyzeHtmlOptions = {}
 ): Promise<PageReport> {
   try {
     let response: FetchResult;
@@ -1047,17 +1048,28 @@ export async function analyzePage(
         allowedHosts.add(host);
       }
     } else if (!allowedHosts.has(finalHost)) {
-      return emptyPage(
+      // Not a crawled page: the analyzer records it once as a site-level
+      // redirect outcome (URL_REDIRECTS_OFFSITE) and drops it from pages[].
+      const offsite = emptyPage(
         url,
         response.finalUrl,
         response,
         makeIssue(
           "URL_REDIRECTS_OFFSITE",
-          "low",
+          "info",
           `The URL redirects to another host (${finalHost}); the target was recorded but not crawled.`,
           "Link directly to external destinations, or fix the redirect if the page should stay on this site."
         )
       );
+      setPageFacts(offsite, {
+        ...emptyFacts(),
+        offsite: {
+          finalUrl: stripHash(response.finalUrl),
+          status: response.status,
+          firstHopStatus: response.redirectChain[0]?.status ?? response.status,
+        },
+      });
+      return offsite;
     }
 
     if (response.status >= 400) {
@@ -1088,7 +1100,13 @@ export async function analyzePage(
       );
     }
 
-    return analyzeHtml(url, response, response.text, allowedHosts, robotsRules, options.userAgent, extractionRules, extractionFailedRules);
+    const rawResponse = response.rawHtml !== undefined
+      ? { ...response, text: response.rawHtml, bodyBytes: Buffer.byteLength(response.rawHtml) }
+      : null;
+    return analyzeHtml(url, response, response.text, allowedHosts, robotsRules, options.userAgent, extractionRules, extractionFailedRules, {
+      ...pageOptions,
+      ...(rawResponse ? { rawResponse } : {}),
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown fetch error";
 
