@@ -828,7 +828,7 @@ ever want to reset.
 
 ## CHANGELOG
 
-### v0.9.0 (unreleased)
+### v0.9.0 — 2026-12-08
 
 - **Added:** assessment layer on every audit: three scorecards (search
   foundations, AI search readiness with gates, agent usability), a fix first /
@@ -916,6 +916,25 @@ ever want to reset.
   `SCHEMA_VERSION`, `latestCrawlForUrl`, `crawlsDir`, `McpServer`,
   `MCP_PROTOCOL_VERSION`, `configDir`. `schema/report.schema.json` covers the
   new report fields.
+- **Added:** Windows support. Saved crawls and keys live in
+  `%LOCALAPPDATA%\seo-audit` on Windows and `$XDG_CONFIG_HOME/seo-audit`
+  elsewhere (an existing `~/.config/seo-audit` keeps being used;
+  `SEO_AUDIT_HOME` overrides). CI runs on Linux, macOS and Windows with Node
+  20, 22 and 24.
+- **Fixed:** repeated `X-Robots-Tag` header lines stay separate on Node 20.
+- **Fixed:** the lazy-loaded LCP image check no longer picks icons or footer
+  logos under 100px.
+- **Changed:** when the start URL redirects (for example apex to www), paths
+  in the reports are relative to the origin most pages were served from.
+- **Changed:** `--format agent` no longer repeats each fix in the action plan
+  and lists shared sources once (`SOURCES` ids, `SOURCE` lines at the end).
+- **Fixed:** Special announcement's retirement date (July 31, 2025); Dataset
+  markup is reported as phased out of Google Search (it is still checked for
+  Dataset Search).
+- **Added:** a 45-page fixture site with planted problems
+  (`tests/fixtures/site/`, `npm run fixture:serve`) and an accuracy test:
+  every planted issue found, no unexpected issues, byte-identical output on two
+  crawls.
 
 ### v0.8.0 — 2026-04-27
 
