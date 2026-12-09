@@ -1,4 +1,5 @@
-import { chromium, type BrowserContext, type Browser, type Response as PlaywrightResponse } from "playwright";
+import type { BrowserContext, Browser, Response as PlaywrightResponse } from "playwright";
+import { launchChromium } from "./playwright-loader.js";
 import type { FetchResult } from "./crawl/http.js";
 import type { RedirectHop } from "./types.js";
 
@@ -98,7 +99,7 @@ export interface BrowserLaunchOptions {
 export async function launchRenderBrowser(
   options: BrowserLaunchOptions = {},
 ): Promise<Browser> {
-  return chromium.launch({ headless: options.headless ?? true });
+  return launchChromium({ headless: options.headless ?? true });
 }
 
 const RENDER_RETRY_BASE_DELAY_MS = 250;
