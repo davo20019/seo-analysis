@@ -63,6 +63,7 @@
     "start": "node dist/cli.js",
     "test": "vitest run",
     "test:watch": "vitest",
+    "fixture:serve": "tsx tests/fixtures/site/server.ts --port 4789",
     "prepublishOnly": "npm test && npm run build && npm run check:pack",
     "check:pack": "node scripts/check-pack.cjs"
   },

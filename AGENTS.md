@@ -135,3 +135,18 @@ cannot check.
 ```bash
 claude mcp add seo-audit -- npx -y @davo20019/seo-audit mcp
 ```
+
+## Working on seo-audit
+
+`tests/fixtures/site/` is a 45-page shop with planted problems;
+`tests/fixtures/site/expected.json` lists every issue a crawl must report.
+`tests/fixture-accuracy.test.ts` fails on a missed planted issue, on any
+unexpected issue at low or above, and if two crawls differ. When it fails, fix
+the tool, not the fixture, unless the fixture is unrealistic. To crawl it by
+hand:
+
+```bash
+npm run fixture:serve   # https://127.0.0.1:4789/ with a self-signed cert
+NODE_EXTRA_CA_CERTS=tests/fixtures/site/certs/cert.pem \
+  npx tsx src/cli.ts https://127.0.0.1:4789/ --full-sitemap --format agent
+```
