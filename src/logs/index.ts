@@ -207,28 +207,45 @@ function resolveLogEntryUrl(rawUrl: string, site: string): string {
   }
 }
 
+const DETECT_SAMPLE_LINES = 10;
+
 async function detectFormatFromStream(input: Readable): Promise<{ stream: Readable; format: LogFormat }> {
+  // Pull chunks through an explicit iterator. A `for await … break` would call
+  // iterator.return(), which destroys the source stream, and the replay below
+  // would then fail with AbortError on any file larger than one chunk (~64 KB).
+  const iterator = input[Symbol.asyncIterator]() as AsyncIterator<Buffer | string>;
   const sample: string[] = [];
   const buffered: Buffer[] = [];
   let leftover = "";
-  for await (const chunk of input) {
+  let exhausted = false;
+  while (sample.length < DETECT_SAMPLE_LINES) {
+    const next = await iterator.next();
+    if (next.done === true) {
+      exhausted = true;
+      if (leftover.trim().length > 0) sample.push(leftover);
+      break;
+    }
+    const chunk = next.value;
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     buffered.push(buf);
     leftover += buf.toString("utf8");
     const lines = leftover.split(/\r?\n/);
     leftover = lines.pop() ?? "";
     for (const l of lines) {
-      if (l.length > 0) sample.push(l);
-      if (sample.length >= 5) break;
+      if (l.trim().length > 0 && sample.length < DETECT_SAMPLE_LINES) sample.push(l);
     }
-    if (sample.length >= 5) break;
   }
   const format = detectLogFormat(sample);
   // Re-emit the buffered prefix + the rest of the original stream.
   const prefix = Buffer.concat(buffered);
   const rest = Readable.from((async function* () {
-    yield prefix;
-    for await (const c of input) yield c;
+    if (prefix.length > 0) yield prefix;
+    if (exhausted) return;
+    while (true) {
+      const next = await iterator.next();
+      if (next.done === true) return;
+      yield next.value;
+    }
   })());
   return { stream: rest, format };
 }
