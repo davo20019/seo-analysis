@@ -212,6 +212,7 @@ export const AUDIT_TABLE: OptionTable = {
 export const DIFF_TABLE: OptionTable = {
   ...COMMON,
   ...OUTPUT,
+  format: { type: "string", choices: ["text", "json"] },
 };
 
 const LOGS_FORMAT_CHOICES = [...new Set<string>([...LOG_FORMATS, ...OUTPUT_FORMATS])];
