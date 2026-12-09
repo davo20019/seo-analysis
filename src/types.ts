@@ -1,6 +1,6 @@
 import type { RobotsRules } from "./checks/robots-checks.js";
 
-export type Severity = "high" | "medium" | "low";
+export type Severity = "high" | "medium" | "low" | "info";
 
 export interface Issue {
   code: string;

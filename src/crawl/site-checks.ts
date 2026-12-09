@@ -360,7 +360,8 @@ export function buildSummary(
   const issueTotals: Record<Severity, number> = {
     high: 0,
     medium: 0,
-    low: 0
+    low: 0,
+    info: 0
   };
   const allIssues = [...infrastructure.issues, ...pages.flatMap((page) => page.issues)];
 

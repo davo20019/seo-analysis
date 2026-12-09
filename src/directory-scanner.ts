@@ -218,7 +218,7 @@ export async function scanDirectory(
     },
     summary: {
       crawledPages: pages.length,
-      issueTotals: { high: 0, medium: 0, low: 0 },
+      issueTotals: { high: 0, medium: 0, low: 0, info: 0 },
       pagesWithNoindex: 0,
       pagesMissingTitle: 0,
       pagesMissingDescription: 0,

@@ -78,8 +78,8 @@ export interface DiffInputScopes {
   newScope?: CrawlScope | null;
 }
 
-const SEVERITIES: Severity[] = ["high", "medium", "low"];
-const SEVERITY_RANK: Record<Severity, number> = { high: 3, medium: 2, low: 1 };
+const SEVERITIES: Severity[] = ["high", "medium", "low", "info"];
+const SEVERITY_RANK: Record<Severity, number> = { high: 3, medium: 2, low: 1, info: 0 };
 
 interface IdentityBucket {
   scope: "page" | "site";
@@ -148,6 +148,7 @@ export function diffSiteReports(
     high: { new: 0, resolved: 0, persisting: 0 },
     medium: { new: 0, resolved: 0, persisting: 0 },
     low: { new: 0, resolved: 0, persisting: 0 },
+    info: { new: 0, resolved: 0, persisting: 0 },
   };
   const codeCounts = new Map<string, { oldCount: number; newCount: number }>();
 

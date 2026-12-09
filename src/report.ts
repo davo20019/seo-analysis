@@ -44,7 +44,7 @@ function linkTo(rawUrl: string): string {
   return href === null ? escapeHtml(rawUrl) : `<a href="${href}">${escapeHtml(rawUrl)}</a>`;
 }
 
-const SEVERITY_ORDER: Severity[] = ["high", "medium", "low"];
+const SEVERITY_ORDER: Severity[] = ["high", "medium", "low", "info"];
 
 const STYLES = `
   body { font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1f2937; max-width: 1100px; margin: 32px auto; padding: 0 24px; }
