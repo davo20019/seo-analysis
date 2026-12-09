@@ -1,3 +1,4 @@
+import type { PlatformId } from "./issues/catalog.js";
 import type { RobotsRules } from "./checks/robots-checks.js";
 
 export type Severity = "high" | "medium" | "low" | "info";
@@ -325,6 +326,18 @@ export interface SiteReport {
   contentDedup?: ContentDedupReport;
   linkGraph?: LinkGraphReport;
   extractionSummary?: ExtractionSummary;
+  /** Detected site platform/stack, used for stack-specific fix text. Null when undetected. */
+  platform?: DetectedPlatform | null;
+}
+
+export interface DetectedPlatform {
+  id: PlatformId;
+  /** 0..1 */
+  confidence: number;
+  /** Signals that led to the detection, e.g. 'meta generator "WordPress 6.7"'. */
+  evidence: string[];
+  /** Other stack layers seen (hosting/CDN/framework), e.g. ["vercel", "cloudflare"]. */
+  alsoDetected?: string[];
 }
 
 export interface ContentClusterMember {
