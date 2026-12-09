@@ -37,6 +37,7 @@ export interface AggResult {
 
 interface BotAgg {
   hits: number;
+  verifiedHits: number;
   urls: Set<string>;
   ips: Set<string>;
 }
@@ -82,10 +83,11 @@ export function createAggregator(): {
 
       let b = bots.get(entry.bot);
       if (b === undefined) {
-        b = { hits: 0, urls: new Set(), ips: new Set() };
+        b = { hits: 0, verifiedHits: 0, urls: new Set(), ips: new Set() };
         bots.set(entry.bot, b);
       }
       b.hits += 1;
+      if (entry.verified) b.verifiedHits += 1;
       b.urls.add(key);
       b.ips.add(entry.ip);
 
@@ -103,7 +105,9 @@ export function createAggregator(): {
           name: name as VerifiedBot["name"],
           hits: ba.hits,
           uniqueUrls: ba.urls.size,
-          uniqueIps: ba.ips.size
+          uniqueIps: ba.ips.size,
+          verifiedHits: ba.verifiedHits,
+          unverifiedHits: ba.hits - ba.verifiedHits
         });
       }
       const window: LogTimeWindow =

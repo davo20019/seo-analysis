@@ -1,10 +1,11 @@
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
-import dnsPromises from "node:dns/promises";
 
 import type {
   AnalyzeLogsOptions,
-  DnsResolver,
+  AiTrafficSplit,
+  BotName,
+  BotVerificationStats,
   Issue,
   LogAnalysisBaseline,
   LogAnalysisReport,
@@ -12,7 +13,16 @@ import type {
 } from "../types.js";
 
 import { detectLogFormat, parseLogLines, type LogFormat } from "./parse.js";
-import { classifyBotFromUserAgent, createBotVerifier, probeDnsAvailable } from "./verify.js";
+import {
+  createBotVerifier,
+  createSystemDnsResolver,
+  probeDnsAvailable,
+  type VerificationStatus,
+} from "./verify.js";
+import { BOT_DEFINITIONS, classifyBotFromUserAgent, getBotDefinition, verificationMethodOf } from "./bots.js";
+import { createIpRangeRegistry, defaultIpRangeFetcher } from "./ip-ranges.js";
+import { canonicalizeIp } from "./ip.js";
+import { createTaskPool } from "./pool.js";
 import { createAggregator, type VerifiedLogEntry } from "./aggregate.js";
 import { findOrphans, findStalePriorities, findStatusMismatches } from "./findings.js";
 import { recentCrawlsForUrl, loadCrawl } from "../persist.js";
@@ -23,11 +33,8 @@ type LogInput = string | Readable;
 const PARSE_ERROR_SAMPLES = 5;
 const PARSE_ERROR_SAMPLE_CHARS = 300;
 
-const DEFAULT_RESOLVER: DnsResolver = {
-  reverse: dnsPromises.reverse,
-  resolve4: dnsPromises.resolve4,
-  resolve6: dnsPromises.resolve6,
-};
+const DEFAULT_VERIFY_CONCURRENCY = 32;
+const MAX_PENDING_VERIFICATIONS = 2_000;
 
 export async function analyzeLogs(
   input: LogInput,
@@ -57,22 +64,67 @@ export async function analyzeLogs(
   }
   onProgress?.({ phase: "parse-start", format: resolvedFormat });
 
-  const dnsResolver = options.dnsResolver ?? DEFAULT_RESOLVER;
+  const dnsResolver = options.dnsResolver ?? createSystemDnsResolver();
   const dnsAvailable = verifyBots ? await probeDnsAvailable(dnsResolver) : false;
-  const verifier = dnsAvailable ? createBotVerifier({ dnsResolver }) : null;
+  const verifier = verifyBots
+    ? createBotVerifier({
+        dnsResolver,
+        dnsAvailable,
+        ipRanges: createIpRangeRegistry(options.ipRangeFetcher ?? defaultIpRangeFetcher),
+      })
+    : null;
+  const pool = createTaskPool(options.verifyConcurrency ?? DEFAULT_VERIFY_CONCURRENCY);
 
   const aggregator = createAggregator();
   let totalLines = 0;
   let parseErrors = 0;
   let spoofedHits = 0;
   let unverifiedBotHits = 0;
+  let transientUnknownHits = 0;
   let lastReport = 0;
   let bytesRead = 0;
   detectStream.on("data", (chunk) => { bytesRead += (chunk as Buffer).length; });
 
+  const perBot = new Map<BotName, { verified: number; spoofed: number; unverifiable: number }>();
+  const botStat = (bot: BotName) => {
+    let st = perBot.get(bot);
+    if (st === undefined) {
+      st = { verified: 0, spoofed: 0, unverifiable: 0 };
+      perBot.set(bot, st);
+    }
+    return st;
+  };
+
+  const applyVerdict = (entry: VerifiedLogEntry, status: VerificationStatus | "skipped") => {
+    const st = botStat(entry.bot);
+    if (status === "spoofed") {
+      spoofedHits += 1;
+      st.spoofed += 1;
+      return;
+    }
+    const verified = status === "verified";
+    if (verified) st.verified += 1;
+    else {
+      st.unverifiable += 1;
+      unverifiedBotHits += 1;
+      if (status === "unknown") transientUnknownHits += 1;
+    }
+    aggregator.add({ ...entry, verified });
+  };
+
+  // Verdicts that are final for this run; "unknown" ones are re-asked (the verifier
+  // keeps them only briefly) so a transient DNS failure doesn't poison an IP.
+  const settled = new Map<string, VerificationStatus>();
+  const waiting = new Map<string, VerifiedLogEntry[]>();
+  const inFlight = new Set<Promise<void>>();
+
   const parseErrorSamples: string[] = [];
   for await (const parsed of parseLogLines(detectStream, resolvedFormat)) {
     totalLines += 1;
+    if (totalLines - lastReport >= 5_000) {
+      lastReport = totalLines;
+      onProgress?.({ phase: "parse-progress", linesRead: totalLines, bytesRead });
+    }
     if (!parsed.ok) {
       parseErrors += 1;
       if (parseErrorSamples.length < PARSE_ERROR_SAMPLES) {
@@ -96,31 +148,72 @@ export async function analyzeLogs(
     const claimed = classifyBotFromUserAgent(entry.userAgent);
     if (claimed === null) continue;
 
-    let bot: VerifiedLogEntry["bot"];
-    let verified = false;
-    if (verifier !== null) {
-      const v = await verifier.verify(entry.ip, claimed);
-      if (v.bot === null) {
-        if (v.verified) spoofedHits += 1;
-        else unverifiedBotHits += 1;
-        continue;
-      }
-      bot = v.bot;
-      verified = true;
-    } else {
-      bot = claimed;
-      unverifiedBotHits += 1;
-    }
     const resolvedUrl = resolveLogUrl(entry.url, site);
-    aggregator.add({ ...entry, url: resolvedUrl, key: urlJoinKey(resolvedUrl), bot, verified });
+    const hit: VerifiedLogEntry = { ...entry, url: resolvedUrl, key: urlJoinKey(resolvedUrl), bot: claimed, verified: false };
 
-    if (totalLines - lastReport >= 5_000) {
-      lastReport = totalLines;
-      onProgress?.({ phase: "parse-progress", linesRead: totalLines, bytesRead });
+    if (verifier === null) {
+      applyVerdict(hit, "skipped");
+      continue;
     }
+
+    const vKey = `${canonicalizeIp(entry.ip) ?? entry.ip}|${claimed}`;
+    const known = settled.get(vKey);
+    if (known !== undefined) {
+      applyVerdict(hit, known);
+      continue;
+    }
+    const queue = waiting.get(vKey);
+    if (queue !== undefined) {
+      queue.push(hit);
+      continue;
+    }
+    waiting.set(vKey, [hit]);
+    const task: Promise<void> = pool
+      .run(() => verifier.verify(entry.ip, claimed))
+      .then((v) => {
+        if (v.status !== "unknown") settled.set(vKey, v.status);
+        const hits = waiting.get(vKey) ?? [];
+        waiting.delete(vKey);
+        for (const h of hits) applyVerdict(h, v.status);
+      })
+      .finally(() => { inFlight.delete(task); });
+    inFlight.add(task);
+    // Backpressure: don't let unverified hits pile up faster than DNS can answer.
+    if (pool.size >= MAX_PENDING_VERIFICATIONS) await pool.drain();
   }
+  await Promise.all([...inFlight]);
+  await pool.drain();
+  dnsResolver.cancel?.();
 
   const aggResult = aggregator.finish();
+  for (const b of aggResult.bots) {
+    const def = getBotDefinition(b.name);
+    if (def !== undefined) b.category = def.category;
+  }
+  const botVerification: BotVerificationStats[] = [];
+  const order = new Map(BOT_DEFINITIONS.map((d, i) => [d.name, i]));
+  for (const [name, st] of [...perBot].sort((x, y) => (order.get(x[0]) ?? 99) - (order.get(y[0]) ?? 99))) {
+    const def = getBotDefinition(name);
+    botVerification.push({
+      name,
+      vendor: def?.vendor ?? "unknown",
+      category: def?.category ?? "other",
+      method: verifyBots ? verificationMethodOf(def) : "none",
+      verifiedHits: st.verified,
+      spoofedHits: st.spoofed,
+      unverifiableHits: st.unverifiable,
+    });
+  }
+  const aiTraffic: AiTrafficSplit = { crawlerHits: 0, crawlerVerifiedHits: 0, userFetchHits: 0, userFetchVerifiedHits: 0 };
+  for (const s of botVerification) {
+    if (s.category === "ai-crawler") {
+      aiTraffic.crawlerHits += s.verifiedHits + s.unverifiableHits;
+      aiTraffic.crawlerVerifiedHits += s.verifiedHits;
+    } else if (s.category === "ai-user") {
+      aiTraffic.userFetchHits += s.verifiedHits + s.unverifiableHits;
+      aiTraffic.userFetchVerifiedHits += s.verifiedHits;
+    }
+  }
   onProgress?.({ phase: "join-start" });
 
   let baselineCrawl: LogAnalysisBaseline | null = null;
@@ -178,8 +271,17 @@ export async function analyzeLogs(
     issues.push({
       code: "LOG_DNS_UNAVAILABLE",
       severity: "low",
-      message: "Reverse-DNS verification was unavailable in this environment; bot identities are unverified.",
+      message: "Reverse-DNS verification was unavailable in this environment; search-engine bots verified by reverse DNS are unverified (published IP lists are still used).",
       recommendation: "Re-run from an environment with outbound DNS to verify bot attribution."
+    });
+  }
+
+  if (dnsAvailable && transientUnknownHits > 0) {
+    issues.push({
+      code: "LOG_BOT_VERIFICATION_INCOMPLETE",
+      severity: "low",
+      message: `${transientUnknownHits} bot hits could not be verified (DNS timeouts/failures or a vendor IP list was unreachable); they are kept but marked unverified.`,
+      recommendation: "Re-run later or from a network with reliable DNS and HTTPS egress to confirm these bots."
     });
   }
 
@@ -194,6 +296,8 @@ export async function analyzeLogs(
     bots: aggResult.bots,
     spoofedHits,
     unverifiedBotHits,
+    botVerification,
+    aiTraffic,
     baselineCrawl,
     orphans,
     stalePriorities,

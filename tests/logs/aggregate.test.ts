@@ -55,8 +55,8 @@ describe("createAggregator", () => {
     agg.add(entry({ url: "/c", ip: "2.2.2.2", bot: "bingbot" }));
     const out = agg.finish();
     expect(out.bots).toEqual([
-      { name: "googlebot", hits: 2, uniqueUrls: 2, uniqueIps: 1 },
-      { name: "bingbot", hits: 1, uniqueUrls: 1, uniqueIps: 1 },
+      { name: "googlebot", hits: 2, uniqueUrls: 2, uniqueIps: 1, verifiedHits: 2, unverifiedHits: 0 },
+      { name: "bingbot", hits: 1, uniqueUrls: 1, uniqueIps: 1, verifiedHits: 1, unverifiedHits: 0 },
     ]);
   });
 

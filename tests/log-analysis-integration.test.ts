@@ -47,6 +47,7 @@ describe("analyzeLogs integration", () => {
       site: SITE,
       format: "combined",
       dnsResolver: googleResolver(),
+      ipRangeFetcher: async () => { throw new Error("offline in tests"); },
     });
     expect(r.bots.find((b) => b.name === "googlebot")?.hits).toBe(3);
     expect(r.baselineCrawl).toBeNull();
@@ -92,6 +93,7 @@ describe("analyzeLogs integration", () => {
       site: SITE,
       format: "combined",
       dnsResolver: googleResolver(),
+      ipRangeFetcher: async () => { throw new Error("offline in tests"); },
     });
     expect(r.baselineCrawl).not.toBeNull();
     // After URL normalization, agg keys are full URLs.
@@ -113,6 +115,7 @@ describe("analyzeLogs integration", () => {
       site: SITE,
       format: "combined",
       dnsResolver: failingResolver,
+      ipRangeFetcher: async () => { throw new Error("offline in tests"); },
     });
     expect(r.issues.find((i) => i.code === "LOG_DNS_UNAVAILABLE")).toBeDefined();
     expect(r.unverifiedBotHits).toBeGreaterThan(0);
