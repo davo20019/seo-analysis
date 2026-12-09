@@ -2,48 +2,71 @@ import { readFile, writeFile } from "node:fs/promises";
 
 import { EXIT_FAILURE, EXIT_OK } from "../cli/args.js";
 import type { DiffOptions } from "../cli/options.js";
-import { diffSiteReports, renderDiffJson, renderDiffText } from "../diff.js";
-import { loadCrawl, recentCrawlsForUrl } from "../persist.js";
+import { diffSiteReports, evaluateFailOnDiff, renderDiffJson, renderDiffText } from "../diff.js";
+import { loadCrawlWithScope, selectDiffPair, type CrawlScope, type PersistedCrawl } from "../persist.js";
 import type { SiteReport } from "../types.js";
 
+interface LoadedReport {
+  report: SiteReport;
+  scope: CrawlScope | null;
+}
+
+function isSiteReport(value: unknown): value is PersistedCrawl {
+  return typeof value === "object" && value !== null && "pages" in value && "startUrl" in value;
+}
+
+async function loadReportFile(path: string): Promise<LoadedReport> {
+  const parsed = JSON.parse(await readFile(path, "utf8")) as unknown;
+  let candidate: unknown = parsed;
+  if (Array.isArray(parsed)) {
+    const reports = parsed.filter(isSiteReport);
+    if (reports.length === 0) throw new Error(`${path} contains no site reports.`);
+    if (parsed.length > 1) {
+      process.stderr.write(`Warning: ${path} holds ${parsed.length} entries; comparing the first site report (${reports[0].startUrl}).\n`);
+    }
+    candidate = reports[0];
+  }
+  if (!isSiteReport(candidate)) throw new Error(`${path} is not a seo-audit report.`);
+  const { crawlScope, ...report } = candidate;
+  return { report: report as SiteReport, scope: crawlScope ?? null };
+}
+
 export async function runDiff(options: DiffOptions): Promise<number> {
-  let oldReport: SiteReport;
-  let newReport: SiteReport;
+  let older: LoadedReport;
+  let newer: LoadedReport;
 
   if (options.autoUrl) {
-    const recent = await recentCrawlsForUrl(options.autoUrl, 2);
-    if (recent.length < 2) {
+    const pair = await selectDiffPair(options.autoUrl);
+    if (!pair) {
       throw new Error(
-        `Need at least 2 persisted crawls for ${options.autoUrl} (have ${recent.length}). ` +
+        `Need at least 2 persisted crawls for ${options.autoUrl}. ` +
         `Run \`seo-audit ${options.autoUrl}\` first, or pass explicit paths: ` +
         `\`seo-audit diff <old.json> <new.json>\`.`,
       );
     }
-    oldReport = await loadCrawl(recent[1].path);
-    newReport = await loadCrawl(recent[0].path);
-    process.stderr.write(`Comparing ${recent[1].timestamp} → ${recent[0].timestamp}\n`);
+    for (const w of pair.warnings) process.stderr.write(`Warning: ${w}\n`);
+    [older, newer] = await Promise.all([loadCrawlWithScope(pair.older.path), loadCrawlWithScope(pair.newer.path)]);
+    process.stderr.write(`Comparing ${pair.older.timestamp} → ${pair.newer.timestamp}\n`);
   } else {
-    const [oldRaw, newRaw] = await Promise.all([
-      readFile(options.oldPath as string, "utf8"),
-      readFile(options.newPath as string, "utf8"),
+    [older, newer] = await Promise.all([
+      loadReportFile(options.oldPath as string),
+      loadReportFile(options.newPath as string),
     ]);
-    const oldParsed = JSON.parse(oldRaw);
-    const newParsed = JSON.parse(newRaw);
-    oldReport = Array.isArray(oldParsed) ? oldParsed[0] : oldParsed;
-    newReport = Array.isArray(newParsed) ? newParsed[0] : newParsed;
   }
 
-  const diff = diffSiteReports(oldReport, newReport);
+  const diff = diffSiteReports(older.report, newer.report, { oldScope: older.scope, newScope: newer.scope });
   const out = options.format === "json" ? renderDiffJson(diff) : renderDiffText(diff);
   if (options.outputPath) {
-    await writeFile(options.outputPath, out, "utf8");
+    await writeFile(options.outputPath, `${out}\n`, "utf8");
+    process.stderr.write(`Diff written to ${options.outputPath}\n`);
   } else {
     process.stdout.write(`${out}\n`);
   }
+
   if (options.failOnSeverity) {
-    const delta = diff.severityDelta[options.failOnSeverity];
-    if (delta > 0) {
-      process.stderr.write(`fail-on: ${options.failOnSeverity} severity increased by ${delta}\n`);
+    const decision = evaluateFailOnDiff(diff, options.failOnSeverity);
+    if (decision.shouldFail) {
+      process.stderr.write(`--fail-on ${options.failOnSeverity}: ${decision.reason}\n`);
       return EXIT_FAILURE;
     }
   }
