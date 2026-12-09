@@ -1,4 +1,5 @@
 import type {
+  AgentBotCategory,
   AgentBotPolicy,
   AgentContentSignals,
   AgentContentSignalValue,
@@ -9,22 +10,160 @@ import type {
   Issue,
   PageReport,
 } from "../types.js";
-import { isUrlAllowed, type RobotsRules } from "./robots-checks.js";
+import type { RobotsRule, RobotsRules } from "./robots-checks.js";
 
-export const KNOWN_AI_USER_AGENTS = [
-  "GPTBot",
-  "ChatGPT-User",
-  "OAI-SearchBot",
-  "ClaudeBot",
-  "anthropic-ai",
-  "PerplexityBot",
-  "Google-Extended",
-  "CCBot",
-  "Bytespider",
-  "Applebot-Extended",
-  "cohere-ai",
-  "Meta-ExternalAgent",
-] as const;
+export interface AiBotInfo {
+  token: string;
+  operator: string;
+  category: AgentBotCategory;
+  /** Other robots.txt tokens the operator says this bot also honours. */
+  aliases?: string[];
+  note?: string;
+}
+
+/**
+ * AI crawler robots.txt tokens (verified 2026-12 against operator docs):
+ * OpenAI https://developers.openai.com/api/docs/bots
+ * Anthropic https://support.claude.com/en/articles/8896518
+ * Perplexity https://docs.perplexity.ai/guides/bots
+ * Google https://developers.google.com/search/docs/crawling-indexing/google-common-crawlers
+ * Apple https://support.apple.com/en-us/119829
+ * Meta https://developers.facebook.com/docs/sharing/webmasters/web-crawlers/
+ * Amazon https://developer.amazon.com/amazonbot
+ * Mistral https://docs.mistral.ai/robots
+ * DuckDuckGo https://duckduckgo.com/duckduckgo-help-pages/results/duckassistbot
+ * Common Crawl https://commoncrawl.org/ccbot
+ */
+export const AI_BOTS: AiBotInfo[] = [
+  // Training-data crawlers / opt-out tokens
+  { token: "GPTBot", operator: "OpenAI", category: "training" },
+  {
+    token: "ClaudeBot",
+    operator: "Anthropic",
+    category: "training",
+    aliases: ["anthropic-ai", "claude-web"],
+  },
+  {
+    token: "Google-Extended",
+    operator: "Google",
+    category: "training",
+    note: "Control token only; doesn't affect Google Search or AI Overviews.",
+  },
+  { token: "Applebot-Extended", operator: "Apple", category: "training", note: "Control token only; doesn't crawl." },
+  { token: "Meta-ExternalAgent", operator: "Meta", category: "training" },
+  { token: "CCBot", operator: "Common Crawl", category: "training" },
+  { token: "Bytespider", operator: "ByteDance", category: "training", note: "robots.txt compliance reported as inconsistent." },
+  { token: "Amazonbot", operator: "Amazon", category: "training" },
+  { token: "anthropic-ai", operator: "Anthropic", category: "training", note: "Legacy token; ClaudeBot honours rules written for it." },
+  { token: "cohere-ai", operator: "Cohere", category: "training", note: "Legacy/unofficial token." },
+  // AI search / answer-engine crawlers
+  { token: "OAI-SearchBot", operator: "OpenAI", category: "search" },
+  { token: "Claude-SearchBot", operator: "Anthropic", category: "search" },
+  { token: "PerplexityBot", operator: "Perplexity", category: "search" },
+  { token: "Applebot", operator: "Apple", category: "search", note: "Powers Siri/Spotlight/Safari search." },
+  { token: "DuckAssistBot", operator: "DuckDuckGo", category: "search" },
+  { token: "Amzn-SearchBot", operator: "Amazon", category: "search" },
+  { token: "MistralAI-Index", operator: "Mistral", category: "search" },
+  { token: "Meta-WebIndexer", operator: "Meta", category: "search" },
+  // User-initiated fetchers
+  { token: "ChatGPT-User", operator: "OpenAI", category: "user", note: "OpenAI says robots.txt rules may not apply." },
+  { token: "Claude-User", operator: "Anthropic", category: "user" },
+  { token: "Perplexity-User", operator: "Perplexity", category: "user", note: "Generally ignores robots.txt." },
+  { token: "Meta-ExternalFetcher", operator: "Meta", category: "user", note: "May bypass robots.txt." },
+  { token: "MistralAI-User", operator: "Mistral", category: "user" },
+  { token: "Amzn-User", operator: "Amazon", category: "user", note: "May not follow all robots.txt rules." },
+];
+
+export const KNOWN_AI_USER_AGENTS: readonly string[] = AI_BOTS.map((b) => b.token);
+
+// ---------------------------------------------------------------------------
+// Local robots.txt group resolution (RFC 9309). TODO: switch to the shared
+// parser in robots-checks.ts once it implements RFC 9309 groups.
+// ---------------------------------------------------------------------------
+
+interface RobotsGroup {
+  agents: string[];
+  rules: RobotsRule[];
+}
+
+function normalizeAgent(value: string): string {
+  return value.trim().split("/")[0].trim().toLowerCase();
+}
+
+export function parseRobotsGroups(text: string): RobotsGroup[] {
+  const groups: RobotsGroup[] = [];
+  let current: RobotsGroup | null = null;
+  let collectingAgents = false;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.replace(/#.*$/, "").trim();
+    if (!line) continue;
+    const colon = line.indexOf(":");
+    if (colon < 0) continue;
+    const key = line.slice(0, colon).trim().toLowerCase();
+    const value = line.slice(colon + 1).trim();
+    if (key === "user-agent") {
+      if (!current || !collectingAgents) {
+        current = { agents: [], rules: [] };
+        groups.push(current);
+        collectingAgents = true;
+      }
+      if (value) current.agents.push(normalizeAgent(value));
+    } else if (key === "sitemap") {
+      continue; // not part of any group
+    } else {
+      collectingAgents = false;
+      if (!current) continue;
+      if ((key === "allow" || key === "disallow") && value) {
+        current.rules.push({ type: key, path: value });
+      }
+    }
+  }
+  return groups;
+}
+
+function groupsFromLegacyRules(rules: RobotsRules): RobotsGroup[] {
+  return Object.entries(rules).map(([ua, r]) => ({ agents: [normalizeAgent(ua)], rules: r }));
+}
+
+function patternMatches(pattern: string, path: string): boolean {
+  const anchored = pattern.endsWith("$");
+  const body = anchored ? pattern.slice(0, -1) : pattern;
+  const re = new RegExp(
+    "^" + body.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + (anchored ? "$" : ""),
+  );
+  return re.test(path);
+}
+
+function isPathAllowed(path: string, rules: RobotsRule[]): boolean {
+  let best: RobotsRule | null = null;
+  for (const rule of rules) {
+    if (!rule.path || !patternMatches(rule.path, path)) continue;
+    if (
+      !best ||
+      rule.path.length > best.path.length ||
+      (rule.path.length === best.path.length && rule.type === "allow")
+    ) {
+      best = rule;
+    }
+  }
+  return !best || best.type === "allow";
+}
+
+function resolveGroup(
+  groups: RobotsGroup[],
+  bot: AiBotInfo,
+): { rules: RobotsRule[]; source: "specific" | "wildcard"; matchedAgent: string } | null {
+  for (const token of [bot.token, ...(bot.aliases ?? [])]) {
+    const t = token.toLowerCase();
+    const matched = groups.filter((g) => g.agents.includes(t));
+    if (matched.length > 0) {
+      return { rules: matched.flatMap((g) => g.rules), source: "specific", matchedAgent: token };
+    }
+  }
+  const wildcard = groups.filter((g) => g.agents.includes("*"));
+  if (wildcard.length > 0) return { rules: wildcard.flatMap((g) => g.rules), source: "wildcard", matchedAgent: "*" };
+  return null;
+}
 
 const WELL_KNOWN_PROBE_PATHS: Array<{ name: string; path: string }> = [
   { name: "agent-skills", path: "/.well-known/agent-skills/index.json" },
@@ -39,22 +178,49 @@ const WEB_BOT_AUTH_PATH = "/.well-known/http-message-signatures-directory";
 const ARTICLE_LIKE_SCHEMA_TYPES = new Set(["Article", "BlogPosting", "NewsArticle"]);
 const ARTICLE_LIKE_PATH_PATTERN = /\/(?:blog|post|posts|news|article|articles)(?:\/|$)/i;
 
-export function evaluateAiBotPolicy(rules: RobotsRules, origin: string): AgentBotPolicy[] {
-  return KNOWN_AI_USER_AGENTS.map((userAgent) => {
-    const ua = userAgent.toLowerCase();
-    const hasOwnBlock = Object.prototype.hasOwnProperty.call(rules, ua);
-    const probeUrl = `${origin}/`;
-
-    if (hasOwnBlock) {
-      const allowed = isUrlAllowed(probeUrl, userAgent, { [ua]: rules[ua] });
-      return {
-        userAgent,
-        status: allowed ? "allowed" : "blocked",
-        matchedRule: `User-agent: ${userAgent}`,
-      };
+/**
+ * Effective robots.txt policy per AI bot. A bot's own group (or an alias the
+ * operator honours) overrides `User-agent: *`; otherwise `*` applies. Besides
+ * `/`, the given crawled URLs are probed so path-level blocks show as partial.
+ */
+export function evaluateAiBotPolicy(
+  robots: RobotsRules | string,
+  origin: string,
+  probeUrls: string[] = [],
+): AgentBotPolicy[] {
+  const groups = typeof robots === "string" ? parseRobotsGroups(robots) : groupsFromLegacyRules(robots);
+  const probePaths: string[] = [];
+  for (const u of probeUrls) {
+    try {
+      const url = new URL(u, origin);
+      if (url.origin !== origin) continue;
+      const p = url.pathname + url.search;
+      if (p !== "/" && !probePaths.includes(p)) probePaths.push(p);
+    } catch {
+      // skip malformed URLs
     }
+  }
 
-    return { userAgent, status: "unspecified" };
+  return AI_BOTS.map((bot) => {
+    const base: AgentBotPolicy = {
+      userAgent: bot.token,
+      status: "unspecified",
+      category: bot.category,
+      operator: bot.operator,
+      source: "none",
+      ...(bot.note ? { note: bot.note } : {}),
+    };
+    const group = resolveGroup(groups, bot);
+    if (!group) return base;
+    const rootAllowed = isPathAllowed("/", group.rules);
+    const blockedPaths = probePaths.filter((p) => !isPathAllowed(p, group.rules)).slice(0, 20);
+    return {
+      ...base,
+      status: !rootAllowed ? "blocked" : blockedPaths.length > 0 ? "partial" : "allowed",
+      source: group.source,
+      matchedRule: `User-agent: ${group.matchedAgent}`,
+      ...(blockedPaths.length > 0 ? { blockedPaths } : {}),
+    };
   });
 }
 
@@ -262,24 +428,30 @@ interface BuildArgs {
 
 export function buildAgentReadinessReport(args: BuildArgs): AgentReadinessReport {
   const origin = new URL(args.startUrl).origin;
-  const aiBots = evaluateAiBotPolicy(args.robotsRules, origin);
+  const robotsSource = args.robotsText.trim() ? args.robotsText : args.robotsRules;
+  const aiBots = evaluateAiBotPolicy(
+    robotsSource,
+    origin,
+    args.pages.map((p) => p.finalUrl),
+  );
   const contentSignals = parseContentSignals(args.robotsText);
   const llmsTxtAnalysis = args.llmsText !== null ? evaluateLlmsTxt(args.llmsText) : null;
   const schemaCoverage = evaluateSchemaCoverage(args.pages, args.startUrl);
 
   const issues: Issue[] = [];
 
-  const allUnspecified = aiBots.every((b) => b.status === "unspecified");
-  if (allUnspecified) {
+  if (!aiBots.some((b) => b.source === "specific")) {
     issues.push({
       code: "AGENT_NO_EXPLICIT_AI_POLICY",
       severity: "low",
       message:
-        "robots.txt has no explicit rules for known AI crawlers (GPTBot, ClaudeBot, PerplexityBot, etc.).",
+        "robots.txt has no explicit rules for known AI crawlers (GPTBot, ClaudeBot, PerplexityBot, etc.); they follow the `User-agent: *` group, if any.",
       recommendation:
-        "Decide whether AI crawlers should be allowed and add explicit User-agent blocks so the choice is intentional.",
+        "Decide per crawler type — training (GPTBot, ClaudeBot, Google-Extended), AI search (OAI-SearchBot, Claude-SearchBot, PerplexityBot), user fetchers — and add explicit User-agent groups so the choice is intentional.",
     });
   }
+
+  issues.push(...aiCrawlerPolicyIssues(aiBots));
 
   if (args.llmsTxtPresent && llmsTxtAnalysis) {
     if (!llmsTxtAnalysis.hasH1) {
@@ -399,6 +571,51 @@ export function buildAgentReadinessReport(args: BuildArgs): AgentReadinessReport
   };
 }
 
+/**
+ * AEO checks on the AI crawler policy. The common mistake: blocking AI search
+ * crawlers (which decide whether the site can be cited in ChatGPT search,
+ * Claude, Perplexity…) when the intent was only to opt out of model training.
+ */
+function aiCrawlerPolicyIssues(aiBots: AgentBotPolicy[]): Issue[] {
+  const issues: Issue[] = [];
+  const blocked = (category: AgentBotCategory) =>
+    aiBots.filter((b) => b.category === category && b.status === "blocked");
+  const blockedSearch = blocked("search");
+  const trainingOptOut = blocked("training").filter((b) => b.source === "specific");
+  const names = (list: AgentBotPolicy[]) => list.map((b) => b.userAgent).join(", ");
+
+  if (blockedSearch.length > 0 && trainingOptOut.length > 0) {
+    issues.push({
+      code: "AGENT_TRAINING_OPTOUT_BLOCKS_SEARCH",
+      severity: "medium",
+      message: `robots.txt blocks AI training crawlers (${names(trainingOptOut)}) and also AI search/answer crawlers (${names(blockedSearch)}). Blocking the search crawlers keeps the site out of AI search answers and citations, not just out of training data.`,
+      recommendation:
+        "If the goal is only to opt out of training, block GPTBot, ClaudeBot, Google-Extended, Applebot-Extended, CCBot etc. and allow OAI-SearchBot, Claude-SearchBot, PerplexityBot and other search crawlers.",
+    });
+  } else if (blockedSearch.length > 0) {
+    issues.push({
+      code: "AGENT_AI_SEARCH_BOTS_BLOCKED",
+      severity: "medium",
+      message: `robots.txt blocks AI search/answer crawlers: ${names(blockedSearch)}${
+        blockedSearch.every((b) => b.source === "wildcard") ? " (via the `User-agent: *` group)" : ""
+      }. The site can't be indexed for, or cited in, those AI search products.`,
+      recommendation:
+        "Allow AI search crawlers (OAI-SearchBot, Claude-SearchBot, PerplexityBot, Applebot, DuckAssistBot) unless exclusion from AI search is intended.",
+    });
+  }
+
+  const blockedUser = blocked("user");
+  if (blockedUser.length > 0) {
+    issues.push({
+      code: "AGENT_AI_USER_FETCHERS_BLOCKED",
+      severity: "low",
+      message: `robots.txt blocks user-initiated AI fetchers: ${names(blockedUser)}. Assistants may fail to open pages users ask about (some of these fetchers don't follow robots.txt anyway).`,
+      recommendation: "Allow user-initiated fetchers unless you deliberately don't want assistants to read pages on request.",
+    });
+  }
+  return issues;
+}
+
 function scoreDiscoverability(args: {
   robotsTxtPresent: boolean;
   sitemapPresent: boolean;
@@ -436,7 +653,7 @@ function scoreBotAccessControl(args: {
   webBotAuthAdvertised: boolean;
 }): number {
   let score = 0;
-  const explicit = args.aiBots.filter((b) => b.status !== "unspecified").length;
+  const explicit = args.aiBots.filter((b) => b.source === "specific").length;
   const totalBots = args.aiBots.length;
   if (totalBots > 0) {
     score += Math.round((explicit / totalBots) * 60);

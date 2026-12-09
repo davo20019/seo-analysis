@@ -231,12 +231,24 @@ export interface SiteSummary {
   priorityIssues?: PrioritySummaryEntry[];
 }
 
-export type AgentBotPolicyStatus = "allowed" | "blocked" | "unspecified";
+/** `partial`: the site root is allowed but some crawled pages are disallowed. */
+export type AgentBotPolicyStatus = "allowed" | "blocked" | "partial" | "unspecified";
+
+/** training = collects model-training data; search = indexes for an AI search/answer product; user = fetches on a user's request. */
+export type AgentBotCategory = "training" | "search" | "user";
 
 export interface AgentBotPolicy {
   userAgent: string;
   status: AgentBotPolicyStatus;
   matchedRule?: string;
+  category?: AgentBotCategory;
+  operator?: string;
+  /** Which robots.txt group decided the status: the bot's own, `*`, or none. */
+  source?: "specific" | "wildcard" | "none";
+  /** Crawled page paths disallowed for this bot (when status is partial/blocked). */
+  blockedPaths?: string[];
+  /** Short caveat, e.g. legacy token or "may not follow robots.txt". */
+  note?: string;
 }
 
 export type AgentContentSignalValue = "yes" | "no" | "unspecified";

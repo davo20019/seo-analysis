@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type {
   ContentCluster,
   ContentClusterMember,
@@ -13,7 +12,55 @@ export const NUM_HASHES = 128;
 export const LSH_BANDS = 16;
 export const LSH_ROWS_PER_BAND = 8;  // LSH_BANDS * LSH_ROWS_PER_BAND === NUM_HASHES
 
-const SALTS: string[] = Array.from({ length: NUM_HASHES }, (_, i) => `seo-audit-minhash-salt-${i}`);
+/** Sites with at least this many analyzable pages get site-wide boilerplate removed. */
+export const BOILERPLATE_MIN_PAGES = 5;
+/** A shingle on more than this share of pages is treated as template (nav/footer). */
+export const BOILERPLATE_PAGE_SHARE = 0.5;
+/** If boilerplate removal leaves fewer distinct shingles than this, compare the full text. */
+export const MIN_DISTINCT_SHINGLES = 20;
+
+// MinHash via universal hashing: h_i(x) = (a_i * x + b_i) mod p, p = 2^31 - 1.
+// x is a 32-bit FNV-1a hash of the shingle reduced mod p. a_i * x would exceed
+// 2^53, so a_i is split into 16-bit halves; every intermediate stays < 2^49 and
+// is therefore exact in IEEE-754 doubles.
+const MERSENNE_P = 2147483647; // 2^31 - 1
+const TWO_31 = 2147483648;
+const INV_2_31 = 1 / TWO_31; // exact power of two
+
+function makeCoefficients(): { a: Float64Array; b: Float64Array } {
+  // Fixed-seed xorshift32 so signatures are stable across runs and versions.
+  let s = 0x9e3779b9 >>> 0;
+  const next = (): number => {
+    s ^= s << 13; s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5; s >>>= 0;
+    return s;
+  };
+  const a = new Float64Array(NUM_HASHES);
+  const b = new Float64Array(NUM_HASHES);
+  for (let i = 0; i < NUM_HASHES; i += 1) {
+    a[i] = 1 + (next() % (MERSENNE_P - 1)); // [1, p-1]
+    b[i] = next() % MERSENNE_P; // [0, p-1]
+  }
+  return { a, b };
+}
+
+const COEFF = makeCoefficients();
+const A_HI = Float64Array.from(COEFF.a, (v) => Math.floor(v / 65536));
+const A_LO = Float64Array.from(COEFF.a, (v) => v % 65536);
+
+/** Exposed for tests (BigInt reference check); not part of the public API. */
+export const MINHASH_INTERNALS = { a: COEFF.a, b: COEFF.b, p: MERSENNE_P } as const;
+
+/** 32-bit FNV-1a over UTF-16 code units. */
+export function fnv1a32(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
 
 export function tokenize(text: string): string[] {
   return text
@@ -32,20 +79,64 @@ export function shingle(tokens: string[], k: number): Set<string> {
   return out;
 }
 
-function hashShingle(salt: string, s: string): number {
-  const h = createHash("md5").update(salt + "|" + s).digest("hex");
-  return parseInt(h.slice(0, 8), 16);
+function shingleHashes(tokens: string[], k: number): Set<number> {
+  const out = new Set<number>();
+  for (let i = 0; i + k <= tokens.length; i += 1) {
+    out.add(fnv1a32(tokens.slice(i, i + k).join(" ")));
+  }
+  return out;
 }
 
-function minHashSignature(shingles: Set<string>): number[] {
-  const sig = new Array<number>(NUM_HASHES).fill(Number.MAX_SAFE_INTEGER);
-  for (const s of shingles) {
+function signatureFromHashes(hashes: Iterable<number>): number[] {
+  const sig = new Float64Array(NUM_HASHES).fill(MERSENNE_P);
+  const B = COEFF.b;
+  for (const h of hashes) {
+    const x = h % MERSENNE_P;
     for (let i = 0; i < NUM_HASHES; i += 1) {
-      const h = hashShingle(SALTS[i], s);
-      if (h < sig[i]) sig[i] = h;
+      // (a*x + b) mod p with a = aHi*2^16 + aLo. Mersenne reduction
+      // (v mod p = (v mod 2^31) + floor(v / 2^31), then one conditional
+      // subtract) replaces the slow floating-point %. All values < 2^49: exact.
+      let v = A_HI[i] * x; // < 2^46
+      let q = Math.floor(v * INV_2_31);
+      v = v - q * TWO_31 + q; // < 2^31 + 2^15
+      if (v >= MERSENNE_P) v -= MERSENNE_P;
+      v = v * 65536 + A_LO[i] * x + B[i]; // < 2^48
+      q = Math.floor(v * INV_2_31);
+      v = v - q * TWO_31 + q; // < 2^31 + 2^17
+      if (v >= MERSENNE_P) v -= MERSENNE_P;
+      if (v < sig[i]) sig[i] = v;
     }
   }
-  return sig;
+  return Array.from(sig);
+}
+
+/** 128-value MinHash signature of a shingle set (values in [0, 2^31 - 1)). */
+export function minHashSignature(shingles: Set<string>): number[] {
+  const hashes: number[] = [];
+  for (const s of shingles) hashes.push(fnv1a32(s));
+  return signatureFromHashes(hashes);
+}
+
+/** Key identifying the URL a page consolidates to (its canonical, else itself). */
+function canonicalKey(page: PageReport): string {
+  const strip = (u: string): string => {
+    try {
+      const url = new URL(u);
+      url.hash = "";
+      return url.toString();
+    } catch {
+      return u;
+    }
+  };
+  const canonical = page.checks.canonical?.trim();
+  if (canonical) {
+    try {
+      return strip(new URL(canonical, page.finalUrl).toString());
+    } catch {
+      // fall through to the page's own URL
+    }
+  }
+  return strip(page.finalUrl);
 }
 
 function jaccardFromSignatures(a: number[], b: number[]): number {
@@ -60,11 +151,12 @@ interface PageRecord {
   page: PageReport;
   signature: number[];
   wordCount: number;
+  canonicalKey: string;
 }
 
 export function buildContentDedupReport(pages: PageReport[]): ContentDedupReport {
   // Build per-page records (skipping pages that don't qualify).
-  const records: PageRecord[] = [];
+  const prepared: Array<{ page: PageReport; hashes: Set<number>; wordCount: number }> = [];
   let pagesSkipped = 0;
   for (const page of pages) {
     if (page.checks.bodyText === null) {
@@ -76,14 +168,36 @@ export function buildContentDedupReport(pages: PageReport[]): ContentDedupReport
       pagesSkipped += 1;
       continue;
     }
-    const shingles = shingle(tokens, SHINGLE_SIZE);
-    if (shingles.size === 0) {
+    const hashes = shingleHashes(tokens, SHINGLE_SIZE);
+    if (hashes.size === 0) {
       pagesSkipped += 1;
       continue;
     }
-    const signature = minHashSignature(shingles);
-    records.push({ page, signature, wordCount: tokens.length });
+    prepared.push({ page, hashes, wordCount: tokens.length });
   }
+
+  // Site-wide boilerplate (nav, footer, cookie banners): shingles present on
+  // more than half the pages are template, not content. Pages that are *only*
+  // template (too few shingles left) fall back to their full text so genuine
+  // whole-page duplicates are still caught.
+  let boilerplate: Set<number> | null = null;
+  if (prepared.length >= BOILERPLATE_MIN_PAGES) {
+    const df = new Map<number, number>();
+    for (const p of prepared) for (const h of p.hashes) df.set(h, (df.get(h) ?? 0) + 1);
+    const limit = prepared.length * BOILERPLATE_PAGE_SHARE;
+    boilerplate = new Set<number>();
+    for (const [h, n] of df) if (n > limit) boilerplate.add(h);
+  }
+
+  const records: PageRecord[] = prepared.map(({ page, hashes, wordCount }) => {
+    let use: Iterable<number> = hashes;
+    if (boilerplate && boilerplate.size > 0) {
+      const content: number[] = [];
+      for (const h of hashes) if (!boilerplate.has(h)) content.push(h);
+      if (content.length >= MIN_DISTINCT_SHINGLES) use = content;
+    }
+    return { page, signature: signatureFromHashes(use), wordCount, canonicalKey: canonicalKey(page) };
+  });
 
   if (records.length < 2) {
     return {
@@ -126,6 +240,8 @@ export function buildContentDedupReport(pages: PageReport[]): ContentDedupReport
     const [iStr, jStr] = k.split(",");
     const i = Number(iStr);
     const j = Number(jStr);
+    // One page canonicalizes to the other (or both to the same URL): already consolidated.
+    if (records[i].canonicalKey === records[j].canonicalKey) continue;
     const sim = jaccardFromSignatures(records[i].signature, records[j].signature);
     if (sim >= SIMILARITY_THRESHOLD) verified.push({ i, j, sim });
   }
