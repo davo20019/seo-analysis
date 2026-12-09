@@ -250,7 +250,7 @@ export async function fetchText(
       let { bytes, truncated } = await readBodyCapped(response, maxBodyBytes);
 
       if (behavior.gunzip && isGzipMagic(bytes)) {
-        bytes = gunzipSync(bytes, { maxOutputLength: maxBodyBytes * 10 });
+        bytes = gunzipSync(bytes, { maxOutputLength: maxBodyBytes });
       }
 
       return {

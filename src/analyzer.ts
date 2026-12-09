@@ -631,7 +631,7 @@ export async function analyzeSite(
   applySitemapAndLinkArchitectureIssues(
     pages,
     normalizedStartUrl,
-    infrastructureResult.crawlSeeds,
+    infrastructureResult.sitemapPageUrls,
     infrastructureResult.report.sitemap.coverageLimited,
     sampleSitemap || crawlStoppedEarly
   );

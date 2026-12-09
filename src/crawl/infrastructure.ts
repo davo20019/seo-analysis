@@ -7,9 +7,9 @@ import {
   type RobotsRules,
 } from "../checks/robots-checks.js";
 import {
-  parseSitemapXml,
-  parseSitemapIndex,
   checkSitemapLastmod,
+  parseSitemap,
+  type ParsedSitemap,
   type SitemapEntry,
 } from "../checks/sitemap-checks.js";
 import { fetchTextWithRetry, type FetchOptions } from "./http.js";
@@ -28,15 +28,12 @@ import {
 
 export interface InspectInfrastructureResult {
   crawlSeeds: string[];
+  /** Every page URL declared in the walked sitemaps (not capped by seeding). */
+  sitemapPageUrls: string[];
   report: InfrastructureReport;
   robotsText: string | null;
   robotsGroups: RobotsGroup[];
   llmsText: string | null;
-}
-
-export interface CollectSitemapSeedsResult {
-  coverageLimited: boolean;
-  urls: string[];
 }
 
 export interface RobotsSummary {
@@ -58,95 +55,117 @@ export function summarizeRobotsTxt(text: string): RobotsSummary {
   };
 }
 
-export function extractSitemapLocations(text: string, baseUrl: string): string[] {
-  const matches = text.matchAll(/<loc\b[^>]*>([\s\S]*?)<\/loc>/gi);
-  const locations = new Set<string>();
-
-  for (const match of matches) {
-    const rawLocation = match[1]?.replace(/<!\[CDATA\[|\]\]>/g, "").trim();
-
-    if (!rawLocation) {
-      continue;
-    }
-
-    try {
-      locations.add(stripHash(new URL(rawLocation, baseUrl).toString()));
-    } catch {
-      continue;
-    }
-  }
-
-  return [...locations];
+export interface SitemapWalkResult {
+  /** Unique page URLs declared across all walked sitemaps, in discovery order. */
+  entries: SitemapEntry[];
+  /** Declared URLs that look like pages (skippable file types removed). */
+  pageUrls: string[];
+  /** Fetched responses by sitemap URL (first fetch only). */
+  fetched: Map<string, { status: number; kind: ParsedSitemap["kind"] } | null>;
+  coverageLimited: boolean;
 }
 
-export async function collectSitemapSeeds(
+const SITEMAP_FETCH_CONCURRENCY = 6;
+const MAX_SITEMAP_ENTRIES = 500_000;
+/** Sitemaps may be up to 50 MB uncompressed per the protocol. */
+const SITEMAP_MAX_BYTES = 50 * 1024 * 1024;
+
+function resolveLocation(raw: string, baseUrl: string): string | null {
+  try {
+    return stripHash(new URL(raw, baseUrl).toString());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Walks sitemap files breadth-first: nested indexes and every declared
+ * sitemap share one file budget, gzipped files are inflated, and URLs are
+ * de-duplicated so counts are consistent.
+ */
+export async function walkSitemaps(
   sitemapUrls: string[],
   options: FetchOptions,
-  maxUrls: number
-): Promise<CollectSitemapSeedsResult> {
-  const queue = [...new Set(sitemapUrls.map(stripHash))];
-  const visitedSitemaps = new Set<string>();
-  const seedUrls = new Set<string>();
+  maxFiles: number = MAX_SITEMAP_FILES,
+  maxEntries: number = MAX_SITEMAP_ENTRIES
+): Promise<SitemapWalkResult> {
+  const queue = [...new Set(sitemapUrls.map((url) => resolveLocation(url, url)).filter((url): url is string => !!url))];
+  const queued = new Set(queue);
+  const fetched: SitemapWalkResult["fetched"] = new Map();
+  const entries: SitemapEntry[] = [];
+  const seenEntries = new Set<string>();
+  const pageUrls: string[] = [];
   let coverageLimited = false;
+  const sitemapOptions: FetchOptions = {
+    ...options,
+    maxBodyBytes: Math.max(options.maxBodyBytes ?? 0, SITEMAP_MAX_BYTES)
+  };
 
   while (queue.length > 0) {
-    if (visitedSitemaps.size >= MAX_SITEMAP_FILES || seedUrls.size >= maxUrls) {
+    const remainingFiles = maxFiles - fetched.size;
+
+    if (remainingFiles <= 0) {
       coverageLimited = true;
       break;
     }
 
-    const sitemapUrl = queue.shift();
+    const wave = queue.splice(0, Math.min(SITEMAP_FETCH_CONCURRENCY, remainingFiles));
+    const results = await Promise.allSettled(
+      wave.map((url) => fetchTextWithRetry(url, sitemapOptions, { gunzip: true }))
+    );
 
-    if (!sitemapUrl || visitedSitemaps.has(sitemapUrl)) {
-      continue;
-    }
+    results.forEach((result, index) => {
+      const sitemapUrl = wave[index];
 
-    visitedSitemaps.add(sitemapUrl);
+      if (result.status !== "fulfilled") {
+        fetched.set(sitemapUrl, null);
+        return;
+      }
 
-    try {
-      const response = await fetchTextWithRetry(sitemapUrl, options);
+      const response = result.value;
 
       if (response.status < 200 || response.status >= 300) {
-        continue;
+        fetched.set(sitemapUrl, { status: response.status, kind: "unknown" });
+        return;
       }
 
-      const locations = extractSitemapLocations(response.text, response.finalUrl);
+      const parsed = parseSitemap(response.text);
+      fetched.set(sitemapUrl, { status: response.status, kind: parsed.kind });
 
-      if (/<sitemapindex[\s>]/i.test(response.text)) {
-        for (const location of locations) {
-          if (!visitedSitemaps.has(location) && queue.length < MAX_SITEMAP_FILES * 4) {
-            queue.push(location);
-          }
+      for (const child of parsed.sitemaps) {
+        const location = resolveLocation(child, response.finalUrl);
+
+        if (location && !queued.has(location)) {
+          queued.add(location);
+          queue.push(location);
         }
-
-        continue;
       }
 
-      for (const location of locations) {
-        try {
-          if (shouldSkipUrl(new URL(location))) {
-            continue;
-          }
-        } catch {
+      for (const entry of parsed.entries) {
+        const location = resolveLocation(entry.url, response.finalUrl);
+
+        if (!location || seenEntries.has(location)) {
           continue;
         }
 
-        seedUrls.add(location);
-
-        if (seedUrls.size >= maxUrls) {
+        if (entries.length >= maxEntries) {
           coverageLimited = true;
           break;
         }
+
+        seenEntries.add(location);
+        entries.push({ url: location, lastmod: entry.lastmod });
+
+        if (shouldSkipUrl(new URL(location))) {
+          continue;
+        }
+
+        pageUrls.push(location);
       }
-    } catch {
-      continue;
-    }
+    });
   }
 
-  return {
-    coverageLimited,
-    urls: [...seedUrls]
-  };
+  return { entries, pageUrls, fetched, coverageLimited };
 }
 
 export function compareUrls(left: string, right: string): number {
@@ -423,9 +442,8 @@ export async function inspectInfrastructure(
   let robotsGroups: RobotsGroup[] = [];
   let llmsText: string | null = null;
 
-  const [robotsResult, sitemapResult, llmsTxtResult] = await Promise.allSettled([
+  const [robotsResult, llmsTxtResult] = await Promise.allSettled([
     fetchTextWithRetry(robotsUrl, options),
-    fetchTextWithRetry(sitemapUrl, options),
     fetchTextWithRetry(llmsTxtUrl, options)
   ]);
 
@@ -487,40 +505,17 @@ export async function inspectInfrastructure(
     );
   }
 
-  if (sitemapResult.status === "fulfilled") {
-    sitemap.status = sitemapResult.value.status;
+  // One walk over /sitemap.xml and every sitemap declared in robots.txt.
+  // The /sitemap.xml fetch is shared with the walk (first in the queue).
+  const walk = await walkSitemaps([sitemapUrl, ...robotsTxt.sitemaps], options);
+  const rootSitemap = walk.fetched.get(sitemapUrl);
 
-    if (sitemapResult.value.status >= 200 && sitemapResult.value.status < 300) {
+  if (rootSitemap) {
+    sitemap.status = rootSitemap.status;
+
+    if (rootSitemap.status >= 200 && rootSitemap.status < 300) {
       sitemap.present = true;
-      const xml = sitemapResult.value.text;
-      sitemap.isIndex = /<sitemapindex[\s>]/i.test(xml);
-
-      let allEntries: SitemapEntry[] = [];
-
-      if (sitemap.isIndex) {
-        const NESTED_CAP = 50;
-        const nestedUrls = parseSitemapIndex(xml);
-        const limited = nestedUrls.slice(0, NESTED_CAP);
-        const nestedResults = await Promise.allSettled(
-          limited.map((u) => fetchTextWithRetry(u, options))
-        );
-        for (const r of nestedResults) {
-          if (r.status === "fulfilled" && r.value.status >= 200 && r.value.status < 300) {
-            allEntries.push(...parseSitemapXml(r.value.text));
-          }
-        }
-        sitemap.urlCount = allEntries.length;
-        if (nestedUrls.length > NESTED_CAP) {
-          sitemap.coverageLimited = true;
-        }
-      } else {
-        allEntries = parseSitemapXml(xml);
-        sitemap.urlCount = allEntries.length;
-      }
-
-      for (const issue of checkSitemapLastmod(allEntries)) {
-        pushIssue(issues, issue);
-      }
+      sitemap.isIndex = rootSitemap.kind === "sitemapindex";
     } else if (robotsTxt.sitemaps.length === 0) {
       pushIssue(
         issues,
@@ -542,6 +537,13 @@ export async function inspectInfrastructure(
         "Verify that the site exposes a sitemap and that the file is publicly reachable."
       )
     );
+  }
+
+  sitemap.urlCount = walk.entries.length;
+  sitemap.coverageLimited = walk.coverageLimited;
+
+  for (const issue of checkSitemapLastmod(walk.entries)) {
+    pushIssue(issues, issue);
   }
 
   if (llmsTxtResult.status === "fulfilled") {
@@ -586,18 +588,14 @@ export async function inspectInfrastructure(
     );
   }
 
-  let crawlSeeds: string[] = [];
-
-  if (collectSitemapUrls) {
-    const sitemapTargets = [...new Set([sitemapUrl, ...robotsTxt.sitemaps])];
-    const sitemapSeedResult = await collectSitemapSeeds(sitemapTargets, options, maxSeedUrls);
-    crawlSeeds = sitemapSeedResult.urls;
-    sitemap.knownUrls = crawlSeeds.length;
-    sitemap.coverageLimited = sitemapSeedResult.coverageLimited;
-  }
+  // knownUrls counts every declared page URL (urlCount minus non-page files);
+  // crawl seeds are a capped prefix of them.
+  sitemap.knownUrls = walk.pageUrls.length;
+  const crawlSeeds = collectSitemapUrls ? walk.pageUrls.slice(0, maxSeedUrls) : [];
 
   return {
     crawlSeeds,
+    sitemapPageUrls: walk.pageUrls,
     report: {
       robotsTxt,
       sitemap,

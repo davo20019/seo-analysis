@@ -5,32 +5,112 @@ export interface SitemapEntry {
   lastmod: string | null;
 }
 
-const URL_RE = /<url\b[^>]*>([\s\S]*?)<\/url>/gi;
-const SITEMAP_RE = /<sitemap\b[^>]*>([\s\S]*?)<\/sitemap>/gi;
-const LOC_RE = /<loc>\s*([\s\S]*?)\s*<\/loc>/i;
-const LASTMOD_RE = /<lastmod>\s*([\s\S]*?)\s*<\/lastmod>/i;
+export interface ParsedSitemap {
+  kind: "urlset" | "sitemapindex" | "unknown";
+  /** Page entries from `<url>` blocks. */
+  entries: SitemapEntry[];
+  /** Child sitemap locations from `<sitemap>` blocks. */
+  sitemaps: string[];
+}
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+/** Decodes the five XML named entities and numeric character references. */
+export function decodeXmlEntities(value: string): string {
+  return value.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (match, body: string) => {
+    if (body[0] === "#") {
+      const codePoint = body[1] === "x" || body[1] === "X"
+        ? parseInt(body.slice(2), 16)
+        : parseInt(body.slice(1), 10);
+      if (!Number.isFinite(codePoint) || codePoint < 0 || codePoint > 0x10ffff) return match;
+      try {
+        return String.fromCodePoint(codePoint);
+      } catch {
+        return match;
+      }
+    }
+    return NAMED_ENTITIES[body] ?? match;
+  });
+}
+
+/** Element text: CDATA sections are taken verbatim, everything else entity-decoded. */
+function elementText(raw: string): string {
+  let out = "";
+  let lastIndex = 0;
+  for (const match of raw.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>/g)) {
+    out += decodeXmlEntities(raw.slice(lastIndex, match.index));
+    out += match[1];
+    lastIndex = (match.index ?? 0) + match[0].length;
+  }
+  out += decodeXmlEntities(raw.slice(lastIndex));
+  return out.trim();
+}
+
+// Optional namespace prefix on sitemap-protocol elements (e.g. <sm:url>).
+const PREFIX = "(?:[A-Za-z_][\\w.-]*:)?";
+const URL_BLOCK_RE = new RegExp(`<${PREFIX}url\\b[^>]*>([\\s\\S]*?)<\\/${PREFIX}url\\s*>`, "gi");
+const SITEMAP_BLOCK_RE = new RegExp(`<${PREFIX}sitemap\\b[^>]*>([\\s\\S]*?)<\\/${PREFIX}sitemap\\s*>`, "gi");
+// Extension namespaces whose <x:loc> must not be mistaken for the page loc.
+const EXTENSION_PREFIXES = new Set(["image", "video", "news", "xhtml", "mobile"]);
+const LOC_RE = new RegExp(`<(${PREFIX})loc\\b[^>]*>([\\s\\S]*?)<\\/${PREFIX}loc\\s*>`, "gi");
+const LASTMOD_RE = new RegExp(`<${PREFIX}lastmod\\b[^>]*>([\\s\\S]*?)<\\/${PREFIX}lastmod\\s*>`, "i");
+
+function findLoc(block: string): string | null {
+  for (const match of block.matchAll(LOC_RE)) {
+    const prefix = (match[1] ?? "").replace(/:$/, "").toLowerCase();
+    if (prefix && EXTENSION_PREFIXES.has(prefix)) continue;
+    const value = elementText(match[2] ?? "");
+    if (value) return value;
+  }
+  return null;
+}
+
+/**
+ * The one sitemap parser: urlset and sitemapindex documents, with entity
+ * decoding, CDATA, attributes and namespace prefixes on elements, and XML
+ * comments ignored.
+ */
+export function parseSitemap(xml: string): ParsedSitemap {
+  const result: ParsedSitemap = { kind: "unknown", entries: [], sitemaps: [] };
+  if (!xml) return result;
+
+  const text = xml.replace(/<!--[\s\S]*?-->/g, "");
+
+  if (new RegExp(`<${PREFIX}sitemapindex[\\s>]`, "i").test(text)) {
+    result.kind = "sitemapindex";
+  } else if (new RegExp(`<${PREFIX}urlset[\\s>]`, "i").test(text)) {
+    result.kind = "urlset";
+  }
+
+  for (const match of text.matchAll(URL_BLOCK_RE)) {
+    const block = match[1];
+    const loc = findLoc(block);
+    if (!loc) continue;
+    const lastmodRaw = block.match(LASTMOD_RE)?.[1];
+    const lastmod = lastmodRaw !== undefined ? elementText(lastmodRaw) || null : null;
+    result.entries.push({ url: loc, lastmod });
+  }
+
+  for (const match of text.matchAll(SITEMAP_BLOCK_RE)) {
+    const loc = findLoc(match[1]);
+    if (loc) result.sitemaps.push(loc);
+  }
+
+  return result;
+}
 
 export function parseSitemapXml(xml: string): SitemapEntry[] {
-  const out: SitemapEntry[] = [];
-  if (!xml) return out;
-  for (const match of xml.matchAll(URL_RE)) {
-    const block = match[1];
-    const loc = block.match(LOC_RE)?.[1]?.trim();
-    if (!loc) continue;
-    const lastmod = block.match(LASTMOD_RE)?.[1]?.trim() ?? null;
-    out.push({ url: loc, lastmod });
-  }
-  return out;
+  return parseSitemap(xml).entries;
 }
 
 export function parseSitemapIndex(xml: string): string[] {
-  const out: string[] = [];
-  if (!xml) return out;
-  for (const match of xml.matchAll(SITEMAP_RE)) {
-    const loc = match[1].match(LOC_RE)?.[1]?.trim();
-    if (loc) out.push(loc);
-  }
-  return out;
+  return parseSitemap(xml).sitemaps;
 }
 
 const STALE_THRESHOLD_MS = 365 * 24 * 60 * 60 * 1000;

@@ -8,7 +8,7 @@ export const DEFAULT_LIGHTHOUSE_PAGE_COUNT = 1;
 export const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:142.0) Gecko/20100101 Firefox/142.0";
 export const MAX_QUEUE_FACTOR = 20;
-export const MAX_SITEMAP_FILES = 20;
+export const MAX_SITEMAP_FILES = 50;
 export const MAX_REDIRECT_HOPS = 10;
 export const RETRY_BASE_DELAY_MS = 250;
 export const RETRYABLE_STATUS_CODES = new Set([408, 425, 429, 500, 502, 503, 504]);
