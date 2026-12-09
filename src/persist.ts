@@ -1,5 +1,5 @@
+import { configDir } from "./config-dir.js";
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdir, readdir, readFile, writeFile, stat } from "node:fs/promises";
 import type { SiteReport } from "./types.js";
@@ -11,7 +11,7 @@ import type { SiteReport } from "./types.js";
 export function crawlsDir(): string {
   const override = process.env.SEO_AUDIT_CRAWLS_DIR;
   if (override && override.trim().length > 0) return override;
-  return join(homedir(), ".config", "seo-audit", "crawls");
+  return join(configDir(), "crawls");
 }
 
 /** @deprecated Use crawlsDir(). */
