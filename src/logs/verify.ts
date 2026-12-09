@@ -1,4 +1,5 @@
 import type { DnsResolver, VerifiedBot } from "../types.js";
+import { ipEquals } from "./ip.js";
 
 export interface BotVerdict {
   bot: VerifiedBot["name"] | null;
@@ -87,7 +88,7 @@ export function createBotVerifier(opts: {
         const forwardIps = await withTimeout(dnsResolver.resolve4(matchingPtr).catch(() => [] as string[]));
         const forward6   = await withTimeout(dnsResolver.resolve6(matchingPtr).catch(() => [] as string[]));
         const allForward = [...forwardIps, ...forward6];
-        const v: BotVerdict = allForward.includes(ip)
+        const v: BotVerdict = allForward.some((f) => ipEquals(f, ip))
           ? { bot: claimedBot, verified: true }
           : { bot: null, verified: true };
         cache.set(cacheKey, v);

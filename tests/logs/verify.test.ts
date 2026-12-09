@@ -87,4 +87,15 @@ describe("createBotVerifier", () => {
     const v = await verifier.verify("1.2.3.4", "googlebot");
     expect(v).toEqual({ bot: null, verified: false });
   });
+
+  it("forward-confirms IPv6 and IPv4-mapped addresses regardless of spelling", async () => {
+    const r: DnsResolver = {
+      reverse: async () => ["crawl-x.googlebot.com"],
+      resolve4: async () => ["66.249.66.1"],
+      resolve6: async () => ["2001:4860:4801:10::1"],
+    };
+    const verifier = createBotVerifier({ dnsResolver: r });
+    expect((await verifier.verify("2001:4860:4801:0010:0000:0000:0000:0001", "googlebot")).bot).toBe("googlebot");
+    expect((await verifier.verify("::ffff:66.249.66.1", "googlebot")).bot).toBe("googlebot");
+  });
 });
