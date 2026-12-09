@@ -51,3 +51,23 @@ describe("canonicalized and noindex pages", () => {
     });
   });
 });
+
+describe("trailing-slash redirects", () => {
+  it("are not reported, while other single redirects still are", async () => {
+    await withSite({
+      "/": { body: html('<a href="/privacy">Privacy</a> <a href="/old-guide/">Old guide</a>') },
+      "/privacy": { status: 301, headers: { location: "/privacy/" } },
+      "/privacy/": { body: html('<a href="/">Home page</a>') },
+      "/old-guide/": { status: 301, headers: { location: "/guide/" } },
+      "/guide/": { body: html('<a href="/">Home page</a>') },
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 5, concurrency: 1, seedSitemap: false });
+      const home = report.pages.find((page) => page.finalUrl === `${origin}/`);
+      const privacy = report.pages.find((page) => page.finalUrl === `${origin}/privacy/`);
+      const homeRedirects = home?.issues.find((issue) => issue.code === "INTERNAL_LINK_REDIRECTS");
+      expect(homeRedirects?.message).toContain("/old-guide/");
+      expect(homeRedirects?.message).not.toContain("/privacy");
+      expect(codes(privacy)).not.toContain("URL_REDIRECTED");
+    });
+  });
+});

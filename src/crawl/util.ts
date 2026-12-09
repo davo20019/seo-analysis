@@ -1,4 +1,4 @@
-import type { HreflangAlternate, Issue, PageChecks, PageReport, Severity } from "../types.js";
+import type { HreflangAlternate, Issue, RedirectHop, PageChecks, PageReport, Severity } from "../types.js";
 
 export const DEFAULT_TIMEOUT_MS = 10_000;
 export const DEFAULT_MAX_PAGES = 10;
@@ -122,6 +122,23 @@ export function normalizeUrl(rawUrl: string): string {
   }
 
   return parsed.toString();
+}
+
+/**
+ * True when a single redirect only adds or drops a trailing slash on the same
+ * URL (/about -> /about/). Servers do this for every directory-style URL; a
+ * link written without the slash costs one cheap hop and is not worth a finding.
+ */
+export function isTrailingSlashRedirect(hops: RedirectHop[]): boolean {
+  if (hops.length !== 1) return false;
+  try {
+    const from = new URL(hops[0].fromUrl);
+    const to = new URL(hops[0].toUrl);
+    if (from.origin !== to.origin || from.search !== to.search) return false;
+    return from.pathname + "/" === to.pathname || to.pathname + "/" === from.pathname;
+  } catch {
+    return false;
+  }
 }
 
 export function truncate(value: string, maxLength = 90): string {

@@ -66,6 +66,7 @@ import {
   inferExpectedLocale,
   isHtmlContentType,
   isNonDescriptiveAnchorText,
+  isTrailingSlashRedirect,
   makeIssue,
   normalizeLangTag,
   hostVariants,
@@ -456,7 +457,7 @@ export function analyzeHtml(
     );
   }
 
-  if (response.redirectChain.length === 1) {
+  if (response.redirectChain.length === 1 && !isTrailingSlashRedirect(response.redirectChain)) {
     pushIssue(
       issues,
       makeIssue(

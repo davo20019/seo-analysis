@@ -22,7 +22,9 @@ describe("trailing-slash redirects", () => {
       expect(about?.redirectChain).toHaveLength(1);
       const home = report.pages.find((page) => page.finalUrl === `${origin}/`);
       expect(codes(home)).not.toContain("INTERNAL_LINK_BROKEN");
-      expect(codes(home)).toContain("INTERNAL_LINK_REDIRECTS");
+      // A slash-only hop is not worth a finding on either side.
+      expect(codes(home)).not.toContain("INTERNAL_LINK_REDIRECTS");
+      expect(codes(about)).not.toContain("URL_REDIRECTED");
     });
   });
 

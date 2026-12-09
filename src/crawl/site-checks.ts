@@ -7,6 +7,7 @@ import {
   getPrimaryLangTag,
   isHtmlContentType,
   isIndexableHtmlPage,
+  isTrailingSlashRedirect,
   makeIssue,
   normalizeUrl,
   pageHasAnyIssue,
@@ -137,7 +138,11 @@ export function applyInternalLinkIssues(pages: PageReport[]): void {
         continue;
       }
 
-      if (targetPage.url === targetUrl && targetPage.finalUrl !== targetUrl) {
+      if (
+        targetPage.url === targetUrl &&
+        targetPage.finalUrl !== targetUrl &&
+        !isTrailingSlashRedirect(targetPage.redirectChain)
+      ) {
         const label = `${targetUrl} -> ${targetPage.finalUrl}`;
 
         if (targetPage.redirectChain.length > 1) {
