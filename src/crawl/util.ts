@@ -167,6 +167,20 @@ export function getPrimaryLangTag(value: string | null | undefined): string | nu
   return normalized.split("-")[0] ?? null;
 }
 
+const LANGUAGE_NAMES = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
+
+// Two-letter path segments that are real ISO 639-1 codes but far more often
+// ordinary English words in URLs ("/my/account", "/to/...").
+const AMBIGUOUS_LOCALE_SEGMENTS = new Set(["my", "to", "is", "so", "be", "am", "as", "or", "an", "on"]);
+
+function isKnownLanguageCode(code: string): boolean {
+  try {
+    return LANGUAGE_NAMES.of(code) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 export function inferExpectedLocale(url: string): string | null {
   const [firstSegment] = new URL(url).pathname.split("/").filter(Boolean);
 
@@ -174,7 +188,16 @@ export function inferExpectedLocale(url: string): string | null {
     return null;
   }
 
-  return getPrimaryLangTag(firstSegment);
+  const primary = getPrimaryLangTag(firstSegment);
+  if (!primary || !isKnownLanguageCode(primary)) {
+    return null;
+  }
+  // A bare ambiguous word ("/my") is not a locale; a region-qualified one ("/my-mm") is.
+  if (!firstSegment.includes("-") && AMBIGUOUS_LOCALE_SEGMENTS.has(primary)) {
+    return null;
+  }
+
+  return primary;
 }
 
 export function shouldSkipUrl(url: URL): boolean {
