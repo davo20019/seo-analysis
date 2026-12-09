@@ -123,6 +123,18 @@ describe("JSONLD_PARSE_ERROR", () => {
     expect(err!.severity).toBe("medium");
     expect(err!.message).toMatch(/JSON/);
   });
+
+  it("reports an empty JSON-LD block as low", () => {
+    const issues = checkJsonLdValidation(["  ", `{"@type":"Thing","name":"x"}`]);
+    const err = issues.find((i) => i.code === "JSONLD_PARSE_ERROR");
+    expect(err?.severity).toBe("low");
+    expect(err?.message).toMatch(/empty/);
+  });
+
+  it("strips HTML comment wrappers and a BOM before parsing", () => {
+    const issues = checkJsonLdValidation([`﻿<!-- {"@type":"Thing","name":"x"} -->`]);
+    expect(issues.find((i) => i.code === "JSONLD_PARSE_ERROR")).toBeUndefined();
+  });
 });
 
 describe("validateProduct (product snippet / merchant listing)", () => {
@@ -268,6 +280,8 @@ describe("validateFaq", () => {
     const issues = validateFaq({ "@type": "FAQPage" });
     const i = issues.find((x) => x.code === "SCHEMA_FAQ_NO_QUESTIONS");
     expect(i?.severity).toBe("low");
+    expect(i?.message).toMatch(/Invalid FAQPage markup/);
+    expect(`${i?.message} ${i?.recommendation}`).not.toMatch(/rich[- ]result/i);
   });
 
   it("flags Q&A entries missing question text or answer", () => {
@@ -305,7 +319,7 @@ describe("deprecated / retired rich result types", () => {
       mainEntity: { "@type": "Question", name: "Q?", acceptedAnswer: { "@type": "Answer", text: "A" } },
     }]);
     const dep = issues.find((i) => i.code === "SCHEMA_DEPRECATED_RICH_RESULT");
-    expect(dep?.severity).toBe("low");
+    expect(dep?.severity).toBe("info");
     expect(dep?.message).toMatch(/FAQ/);
   });
 
