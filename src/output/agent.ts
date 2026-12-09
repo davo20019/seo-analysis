@@ -198,7 +198,7 @@ function policy(a: Assessment): string[] {
     const fmt = (xs: Array<{ value: string; pages: number }>) => (xs.length ? xs.map((x) => `${x.value}:${x.pages}`).join(",") : "none");
     out.push(`  BING ai-training=${fmt(p.bing.aiTraining)} ai-grounding=${fmt(p.bing.aiGrounding)} legacy=${fmt(p.bing.legacy)} (value:pages)`);
   }
-  if (p.snippetOptOutUrls.length > 0) out.push(...urlLines("  ", "SNIPPET_OPTOUT", a.origin, p.snippetOptOutUrls));
+  if (p.snippetOptOutUrls.length > 0) out.push(...urlLines("  ", "NOSNIPPET", a.origin, p.snippetOptOutUrls));
   for (const n of p.notes) out.push(`  NOTE ${oneLine(n)}`);
   out.push(`PROTOCOLS ${a.scorecards.agent.protocolsCaption}`);
   for (const row of a.scorecards.agent.protocols) {
