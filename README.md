@@ -52,7 +52,7 @@ Every successful audit is auto-persisted to `~/.config/seo-audit/crawls/`; `seo-
 - optional AI-agent readiness scoring (`--agent-readiness`) covering AI-bot rules, llms.txt depth, `llms-full.txt`, markdown content negotiation, well-known endpoints (`agent-skills`, `api-catalog`, `mcp/server-card`, OAuth discovery), Web Bot Auth, and `Link:` headers
 - optional Google Search Console enrichment (`--gsc`) merging clicks/impressions/CTR/avg-position per crawled URL, plus a "Priority issues" summary that ranks high/medium-severity issues by traffic exposure
 - optional Google Analytics 4 enrichment (`--ga4`) merging sessions/pageviews/users/engagement-rate per crawled URL; feeds the "Priority issues" summary as a fallback when GSC isn't available
-- crawl persistence + diffing: every audit auto-saves to `~/.config/seo-audit/crawls/<host>/<timestamp>.json`; `seo-audit diff <url>` auto-picks the two most recent crawls, and `--fail-on <severity>` gates CI/cron against regressions vs. the previous persisted crawl
+- crawl persistence + diffing: every audit auto-saves to `~/.config/seo-audit/crawls/<host>/<timestamp>__<scope-key>.json`; `seo-audit diff <url>` auto-picks the two most recent crawls of the same start URL and crawl scope, and `--fail-on <severity>` gates CI/cron on new issues vs. the previous persisted crawl
 - near-duplicate content detection (MinHash, Jaccard ≥ 0.85 over 5-word shingles): clusters of pages with substantially similar body text get a "Content duplicates" summary section + medium-severity `CONTENT_NEAR_DUPLICATE` per-page issue. Skip with `--no-content-dedup`.
 - internal link equity (PageRank, damping 0.85, 20 iterations): per-page `pageRank` score plus an "underlinked important pages" highlight for high-content pages with below-median rank — the "your money page gets 1 internal link" insight. Skip with `--no-link-graph`.
 
@@ -70,6 +70,20 @@ Install globally:
 npm install -g @davo20019/seo-audit
 seo-audit https://example.com --max-pages 25
 ```
+
+Requires Node.js >= 20.18.1.
+
+**Optional dependencies.** The core audit only needs `cheerio`. Two features
+use optional peer dependencies that are *not* installed automatically:
+
+| Feature | Install |
+|---|---|
+| `--render`, `--pdf-report` (headless Chromium) | `npm i playwright && npx playwright install chromium` |
+| `--lighthouse` | `npm i lighthouse` |
+
+Install them next to the CLI (globally with `-g` if the CLI is global). If one
+is missing, the CLI stops before crawling with the exact install command.
+`--html-report` does not need Playwright.
 
 Add to a project (use as a library too):
 
@@ -104,13 +118,16 @@ Build the CLI:
 
 ```bash
 npm run build
-npm run start -- https://example.com --max-pages 20
+node dist/cli.js https://example.com --max-pages 20
 ```
+
+The examples below use the installed `seo-audit` command; from a source
+checkout, `npm run dev -- <args>` is equivalent.
 
 Write JSON output to a file:
 
 ```bash
-npm run dev -- https://example.com --json --output report.json
+seo-audit https://example.com --json --output report.json
 ```
 
 Interactive terminal runs show a single updating crawl progress line on stderr.
@@ -122,45 +139,64 @@ machine-readable for agents and scripts.
 
 | Flag | Description |
 |---|---|
-| `--output <path>` | Write JSON report to a file (default: stdout). |
+| `--format <text\|json>` | Output format. `--json` is an alias for `--format json`. |
+| `--output <path>` | Write the report to a file instead of stdout. stdout stays empty; a one-line `Report written to …` note goes to stderr. |
 | `--extract <json>` | Inline JSON of extraction rules. Mutually exclusive with `--extract-file`. |
 | `--extract-file <path>` | JSON file of extraction rules. |
 | `--no-progress` | Disable the interactive stderr crawl progress line. |
 | `--no-persist` | Skip persisting the crawl to `~/.config/seo-audit/crawls/`. Default: every successful audit is persisted. Set `SEO_AUDIT_NO_PERSIST=1` to default the same. |
-| `--fail-on <severity>` | Exit non-zero if issues at `<severity>` increased. Fresh-audit mode: compares to the previous persisted crawl. Diff mode: compares the two passed report files. One of: `high`, `medium`, `low`. |
+| `--fail-on <severity>` | Exit 1 if **new** issue instances at `<severity>` or above appeared (pre-existing issues never fail). Audit mode: compares to the previous persisted crawl of the same start URL and crawl scope. Diff mode: compares the two report files. One of: `high`, `medium`, `low`. All reports are written before exiting. |
+| `--html-report <path>` | HTML report. Multi-URL runs produce one document with a section per site. |
+| `-v`, `--version` | Print the version. |
+| `-h`, `--help` | Show all flags, the credential lookup order and exit codes. |
+
+Flag values can be given as `--flag value` or `--flag=value` (values may contain
+`=`). Integer flags are strict and range-checked. A value that starts with `-`
+must use the `=` form, e.g. `--exclude-path=-draft`.
+
+**Exit codes:** `0` success, `1` `--fail-on` tripped, `2` usage error (bad
+flag/argument, nothing crawled), `3` runtime error (a site could not be audited,
+network/IO failure, missing optional dependency). In a multi-URL run a failing
+site does not stop the others: its JSON entry is `{ "startUrl": …, "error": … }`
+and the run exits `3` at the end.
+
+**Google credentials (GSC/GA4), first match wins:** `--gsc-service-account-key-file`
+/ `--ga4-service-account-key-file`, then `GOOGLE_APPLICATION_CREDENTIALS` (file
+path), then inline JSON in `GOOGLE_APPLICATION_CREDENTIALS_JSON` or
+`GSC_SERVICE_ACCOUNT_KEY`.
 
 ```bash
 # Faster crawl with retries and sitemap seeding
-npm run dev -- https://example.com --max-pages 50 --concurrency 6 --retries 2
+seo-audit https://example.com --max-pages 50 --concurrency 6 --retries 2
 
 # Crawl every URL surfaced by discovered sitemap files
-npm run dev -- https://example.com --full-sitemap --concurrency 12
+seo-audit https://example.com --full-sitemap --concurrency 12
 
 # Sample representative sitemap URLs up to --max-pages
-npm run dev -- https://example.com --sample-sitemap --max-pages 25
+seo-audit https://example.com --sample-sitemap --max-pages 25
 
 # Limit the crawl to a site section
-npm run dev -- https://example.com --include-path '^/blog'
+seo-audit https://example.com --include-path '^/blog'
 
 # Skip utility or archive paths
-npm run dev -- https://example.com --exclude-path '/tag/' --exclude-path '/page/[0-9]+'
+seo-audit https://example.com --exclude-path '/tag/' --exclude-path '/page/[0-9]+'
 
 # Add Lighthouse for a few representative pages
-npm run dev -- https://example.com --lighthouse --lighthouse-pages 3
+seo-audit https://example.com --lighthouse --lighthouse-pages 3
 
 # Override the User-Agent string sent by the crawler
-npm run dev -- https://example.com --user-agent "Mozilla/5.0 (compatible; MyCrawler/1.0)"
+seo-audit https://example.com --user-agent "Mozilla/5.0 (compatible; MyCrawler/1.0)"
 ```
 
 ```bash
 # Render pages with headless Chromium (Playwright) — needed for SPAs,
 # JS-challenge sites (Cloudflare turnstile), and pages whose final DOM
 # depends on JS. Slower and heavier than the default static fetch.
-npm run dev -- https://example.com --render --max-pages 5
+seo-audit https://example.com --render --max-pages 5
 ```
 
 Notes on `--render`:
-- First `npm install` auto-downloads Chromium (~300MB). To skip (e.g. CI), set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` and run `npx playwright install chromium` later.
+- Playwright is an optional peer dependency and is not installed with this package. Install it and its Chromium build (~150MB download) with `npm i playwright && npx playwright install chromium`.
 - Rendering is slower than raw fetch (typical: 2–10s per page). Use `--max-pages` to scope.
 - Render uses `--retries` (default 3) with exponential backoff on transient failures (navigation timeouts, ad-script hangs).
 - Known limitation: `redirectChain` is not captured for rendered pages in v1. The `finalUrl` is still accurate.
@@ -249,18 +285,18 @@ in-memory only; no telemetry.
 
 ```bash
 # Query Google's CrUX API for real-user Core Web Vitals (requires CRUX_API_KEY env var)
-CRUX_API_KEY=your-google-api-key npm run dev -- https://example.com --crux --max-pages 5
+CRUX_API_KEY=your-google-api-key seo-audit https://example.com --crux --max-pages 5
 ```
 
 ```bash
 # Score the site for AI-agent readiness (llms.txt depth, AI-bot policy, well-known endpoints)
-npm run dev -- https://example.com --agent-readiness --max-pages 25
+seo-audit https://example.com --agent-readiness --max-pages 25
 ```
 
 ```bash
 # Enrich with Google Search Console traffic data (priority-rank issues by impressions)
 GOOGLE_APPLICATION_CREDENTIALS=./gsc-service-account.json \
-  npm run dev -- https://example.com --gsc --max-pages 100
+  seo-audit https://example.com --gsc --max-pages 100
 ```
 
 The `--gsc` flag pulls clicks, impressions, CTR, and average position from Search Console for every crawled URL and adds a **Priority issues** section to the summary — high/medium-severity issues sorted by impressions, so the audit answers "which problem affects pages that actually get traffic?" rather than just "what problems exist?".
@@ -337,13 +373,13 @@ Each bucket is scored 0–100 and averaged into a single `score` (also 0–100).
 
 ```bash
 # Generate a polished HTML report (open in any browser, email to a client)
-npm run dev -- https://example.com --max-pages 25 --html-report report.html
+seo-audit https://example.com --max-pages 25 --html-report report.html
 
-# Generate a PDF report (uses Playwright/Chromium under the hood)
-npm run dev -- https://example.com --max-pages 25 --pdf-report report.pdf
+# Generate a PDF report (needs: npm i playwright && npx playwright install chromium)
+seo-audit https://example.com --max-pages 25 --pdf-report report.pdf
 
 # Generate both at once
-npm run dev -- https://example.com --max-pages 25 --html-report report.html --pdf-report report.pdf
+seo-audit https://example.com --max-pages 25 --html-report report.html --pdf-report report.pdf
 ```
 
 ## Diff Reports
@@ -351,22 +387,33 @@ npm run dev -- https://example.com --max-pages 25 --html-report report.html --pd
 Compare two crawl reports to see what changed between runs:
 
 ```bash
+# Compare the two most recent persisted crawls of a URL (same scope)
+seo-audit diff https://example.com
+
 # Compare last week's crawl to this week's
-npm run dev -- diff old-report.json new-report.json
+seo-audit diff old-report.json new-report.json
 
 # Output as JSON for piping into another tool
-npm run dev -- diff old.json new.json --json --output diff.json
+seo-audit diff old.json new.json --json --output diff.json
 
-# Fail (non-zero exit) if any high-severity issues were added — useful in CI
-npm run dev -- diff old.json new.json --fail-on high
+# Exit 1 if new high-severity issues appeared — useful in CI
+seo-audit diff old.json new.json --fail-on high
 ```
 
-The diff highlights:
-- New issue codes (didn't appear in old)
-- Resolved issue codes (appeared in old, not in new)
-- Counts that increased or decreased
+Issues are compared as instances: page issues by (page URL, issue code),
+site-wide infrastructure issues by code. The diff shows:
+- New / resolved / persisting issue instances per severity
+- Each new and resolved issue with its page (or `site-wide`)
 - HTTP status changes on common pages
-- Pages added or removed from the crawl
+- Pages crawled in each report, pages added or removed
+- A warning when the start URL or crawl scope (include/exclude paths,
+  max-pages, full/sample sitemap, sitemap seeding, render) differs, or when
+  page coverage differs; issues on pages crawled only once count as new or
+  resolved
+
+`--fail-on <severity>` fails on new instances at that severity or above.
+`diff <url>` compares the newest crawl with the newest earlier crawl that used
+the same start URL and scope, and says so on stderr when it had to skip some.
 
 ## GitHub Action
 
@@ -386,7 +433,32 @@ jobs:
         with:
           url: https://staging.mysite.com
           max-pages: 50
-          fail-on: high   # block PRs that introduce high-severity issues
+          fail-on: high   # fail if any high-severity issue exists
+          exclude-paths: |
+            ^/tag/
+            ^/page/\d{1,3}$
+```
+
+Two gates are available:
+
+- `fail-on` — absolute: fails if **any** issue at that severity or above
+  exists in this audit.
+- `fail-on-regression` — relative (the CLI's `--fail-on`): fails only if
+  **new** issues at that severity or above appeared since the previous
+  persisted crawl of the same URL and scope. Runners start empty, so keep
+  the crawl history between runs, for example:
+
+```yaml
+      - uses: actions/cache@v4
+        with:
+          path: .seo-crawls
+          key: seo-crawls-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: seo-crawls-${{ github.ref_name }}-
+      - uses: davo20019/seo-analysis@v1
+        with:
+          url: https://staging.mysite.com
+          crawls-dir: .seo-crawls
+          fail-on-regression: medium
 ```
 
 ### Inputs
@@ -396,8 +468,11 @@ jobs:
 | `url` | (required) | URL to crawl |
 | `max-pages` | `50` | Maximum pages to crawl |
 | `concurrency` | (CLI default) | Pages fetched in parallel |
-| `render` | `false` | Use Playwright for JS rendering |
-| `fail-on` | (none) | Fail the workflow if issues at this severity exist (`high`, `medium`, `low`) |
+| `node-version` | `22` | Node.js version used to run the audit (>= 20.18.1) |
+| `render` | `false` | Use Playwright for JS rendering (installs Chromium only when set) |
+| `fail-on` | (none) | Fail if any issue at this severity or above exists (`high`, `medium`, `low`) |
+| `fail-on-regression` | (none) | Fail only on new issues at this severity or above vs. the previous persisted crawl |
+| `crawls-dir` | `~/.config/seo-audit/crawls` | Crawl history directory for `fail-on-regression`; cache it between runs |
 | `crux` | `false` | Query Google CrUX for real-user Core Web Vitals |
 | `crux-api-key` | (none) | API key for CrUX (use a repo secret) |
 | `agent-readiness` | `false` | Score AI-agent readiness (llms.txt depth, AI-bot rules, well-known endpoints) |
@@ -410,10 +485,16 @@ jobs:
 | `ga4-days` | `90` | Days of GA4 data to query |
 | `ga4-service-account-key` | (none) | Service-account JSON for GA4 (use a repo secret); the SA email needs Viewer role on the property |
 | `user-agent` | (default) | Override the crawler's User-Agent |
-| `include-paths` | (none) | Comma-separated regex; only crawl matching URLs |
-| `exclude-paths` | (none) | Comma-separated regex; skip matching URLs |
+| `include-paths` | (none) | Regex patterns, one per line; only crawl matching URLs. A single line without newlines is split on commas (legacy), so use one-per-line for patterns containing commas such as `{1,3}` |
+| `exclude-paths` | (none) | Regex patterns, one per line; skip matching URLs (same comma rule) |
 | `output-json` | `seo-report.json` | Where to write the JSON report |
 | `output-html` | (none) | Optional path for the HTML report |
+| `output-pdf` | (none) | Optional path for a PDF report (installs Chromium) |
+
+Service-account keys are written to a temporary file and passed with the
+explicit `--*-service-account-key-file` flags, so they win over any
+`GOOGLE_APPLICATION_CREDENTIALS` already set on the runner. Inputs are
+validated before dependencies are installed.
 
 ### Outputs
 
@@ -431,13 +512,13 @@ Search for specific keywords across a site:
 
 ```bash
 # Search for keywords
-npm run dev -- https://example.com --keyword "seo audit" --keyword "site speed"
+seo-audit https://example.com --keyword "seo audit" --keyword "site speed"
 
 # Load keywords from a file (one per line, # comments supported)
-npm run dev -- https://example.com --keyword-file keywords.txt
+seo-audit https://example.com --keyword-file keywords.txt
 
 # Combine keyword search with term extraction
-npm run dev -- https://example.com --keyword-file keywords.txt --extract-terms --top-terms 30
+seo-audit https://example.com --keyword-file keywords.txt --extract-terms --top-terms 30
 ```
 
 ## Offline Search
@@ -449,8 +530,8 @@ Search pre-downloaded HTML files for faster repeated searches:
 httrack "https://example.com" -O "./site_backup"
 
 # Search the local copy (no network requests)
-npm run dev -- --from-directory ./site_backup --keyword-file keywords.txt
-npm run dev -- --from-directory ./site_backup --extract-terms
+seo-audit --from-directory ./site_backup --keyword-file keywords.txt
+seo-audit --from-directory ./site_backup --extract-terms
 ```
 
 ## Crawl Behavior
@@ -479,19 +560,28 @@ This tool does not collect telemetry. No analytics, no phone-home, no install tr
 
 - HTTP fetches to the URLs you ask the tool to crawl
 - Optional: Google's CrUX API when you pass `--crux` (sends an origin string + your API key)
-- Optional: Chromium downloads from Microsoft's Playwright CDN on first install
+- Optional: Chromium downloads from Microsoft's Playwright CDN when you run `npx playwright install chromium` yourself
 
 If a future version ever adds opt-in telemetry, it will be exactly that — opt-in, with explicit disclosure.
 
 ### Persistence
 
-Every successful audit is auto-saved to `~/.config/seo-audit/crawls/<host>/<timestamp>.json`
-(mode `0700`, alongside the existing `gsc-key.json`). This enables:
+Every successful audit is auto-saved to
+`~/.config/seo-audit/crawls/<host>/<timestamp>__<url-hash>-<scope-hash>.json`
+(mode `0700`, alongside the existing `gsc-key.json`; override the directory with
+`SEO_AUDIT_CRAWLS_DIR`). The file also records the crawl scope (`crawlScope`:
+normalized start URL, include/exclude paths, max-pages, full/sample sitemap,
+sitemap seeding, render). Crawls are only compared with crawls of the same start
+URL and scope, so auditing `/blog` and `/docs` of one host, or the same URL with
+different `--max-pages`, never compare against each other. Files written by
+older versions (`<timestamp>.json`) are still read by `diff <url>` as a
+fallback and by `seo-audit logs`, but are not used as a `--fail-on` baseline.
+This enables:
 
-- `seo-audit diff <url>` — compare the two most recent crawls of a host without
-  having to remember file paths.
-- `seo-audit <url> --fail-on <severity>` — gate cron / CI runs against
-  regressions vs. the previous persisted crawl.
+- `seo-audit diff <url>` — compare the two most recent same-scope crawls
+  without having to remember file paths.
+- `seo-audit <url> --fail-on <severity>` — gate cron / CI runs on new issues
+  vs. the previous persisted crawl.
 
 **The persisted JSON contains everything the audit captured**, including page
 metadata, GSC/GA4 traffic data when enriched (`--gsc` / `--ga4`), and the full
