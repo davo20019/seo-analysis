@@ -24,6 +24,36 @@ export type IssuePillar =
  */
 export type EvidenceLevel = "official" | "emerging" | "practitioner";
 
+/** Platforms the crawler can detect; used to phrase fixes for the site's stack. */
+export type PlatformId =
+  | "wordpress"
+  | "shopify"
+  | "nextjs"
+  | "nuxt"
+  | "astro"
+  | "gatsby"
+  | "hugo"
+  | "jekyll"
+  | "drupal"
+  | "joomla"
+  | "webflow"
+  | "squarespace"
+  | "wix"
+  | "ghost"
+  | "framer"
+  | "sveltekit"
+  | "remix"
+  | "angular"
+  | "vue"
+  | "react-spa"
+  | "magento"
+  | "bigcommerce"
+  | "woocommerce"
+  | "hubspot"
+  | "cloudflare-pages"
+  | "vercel"
+  | "netlify";
+
 export interface IssueDefinition {
   code: string;
   /** Default severity. Checks may emit a different one for a specific case. */
@@ -33,8 +63,10 @@ export interface IssueDefinition {
   title: string;
   /** Why it matters, 1–3 sentences, no hype. */
   why: string;
-  /** Generic fix. Platform-specific fixes live elsewhere. */
+  /** Generic fix that works on any stack. */
   fix: string;
+  /** Optional stack-specific fix text (which file, plugin, setting or config to change). */
+  platformFixes?: Partial<Record<PlatformId, string>>;
   evidence: EvidenceLevel;
   /** Primary-source URLs backing the check. */
   sources: string[];
