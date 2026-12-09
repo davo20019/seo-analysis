@@ -900,6 +900,13 @@ ever want to reset.
   diffs, logs or the GitHub Action.
 - **Changed:** reports are deterministic: issue and page ordering is stable,
   and the soft-404 probe path is derived from the origin.
+- **Added:** `CANONICAL_TARGET_BROKEN` for a same-site canonical that returns
+  an error (uncrawled targets are fetched, at most 20).
+- **Fixed:** redirects that only add or drop a trailing slash are no longer
+  reported; links to a URL that redirects to an already-crawled page now get
+  `INTERNAL_LINK_REDIRECTS` / `INTERNAL_LINK_REDIRECT_CHAIN`; pages that
+  canonicalize elsewhere or are noindex no longer count as duplicate titles,
+  descriptions or orphans.
 - **Removed:** codes replaced in v0.9: `AGENT_AI_SEARCH_BOTS_BLOCKED` (now
   `AI_SEARCH_CRAWLERS_BLOCKED`), `AGENT_TRAINING_OPTOUT_BLOCKS_SEARCH`,
   `SNIPPET_RESTRICTED`, `SNIPPET_LIMITED` (now `AI_SNIPPET_OPTOUT`) and
