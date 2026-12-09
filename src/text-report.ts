@@ -1,3 +1,5 @@
+import type { Assessment } from "./assess/index.js";
+import { formatAssessmentSummary } from "./output/text.js";
 import type {
   AgentReadinessReport,
   ContentDedupReport,
@@ -230,7 +232,10 @@ function formatAgentReadiness(readiness: AgentReadinessReport): string[] {
   } else {
     lines.push(
       `  AI bot policy: ${explicitBots
-        .map((b) => `${b.userAgent}=${b.status}`)
+        .map((b) => {
+          const tags = [b.category, b.source === "wildcard" ? "via *" : b.source === "specific" ? "own group" : null].filter(Boolean);
+          return `${b.userAgent}=${b.status}${tags.length ? ` [${tags.join(", ")}]` : ""}`;
+        })
         .join(", ")}`
     );
   }
@@ -312,9 +317,12 @@ function formatTopTerms(terms: TermFrequency[]): string[] {
   return lines;
 }
 
-function formatPage(page: SiteReport["pages"][number]): string {
+function formatPage(page: SiteReport["pages"][number], siteWide: Set<string> = new Set()): string {
+  const own = page.issues.filter((issue) => !siteWide.has(issue.code));
+  const hidden = page.issues.length - own.length;
   const issuePreview =
-    page.issues.length > 0 ? page.issues.slice(0, 5).map((issue) => issue.code).join(", ") : "none";
+    (own.length > 0 ? own.slice(0, 5).map((issue) => issue.code).join(", ") : "none") +
+    (hidden > 0 ? ` (+${hidden} site-wide, see Root causes)` : "");
   const lines = [
     `- ${page.finalUrl}`,
     `  status=${page.status} redirects=${page.redirectChain.length} words=${page.checks.wordCount} h1s=${page.checks.h1s.length} internal_links=${page.checks.internalLinks} incoming_internal_links=${page.checks.incomingInternalLinks} issues=${page.issues.length}`,
@@ -341,7 +349,8 @@ function formatPage(page: SiteReport["pages"][number]): string {
   return lines.join("\n");
 }
 
-export function formatTextReport(report: SiteReport): string {
+export function formatTextReport(report: SiteReport, assessment?: Assessment): string {
+  const siteWide = new Set((assessment?.findings ?? []).filter((f) => f.siteWide).map((f) => f.code));
   const topIssues =
     report.summary.topIssues.length > 0
       ? report.summary.topIssues.map((issue) => `${issue.code} (${issue.count})`).join(", ")
@@ -349,8 +358,9 @@ export function formatTextReport(report: SiteReport): string {
 
   const lines = [
     `Site: ${report.startUrl}`,
+    ...(assessment ? [...formatAssessmentSummary(assessment), ""] : []),
     `Crawled pages: ${report.summary.crawledPages}`,
-    `Issue totals: high=${report.summary.issueTotals.high} medium=${report.summary.issueTotals.medium} low=${report.summary.issueTotals.low}`,
+    `Issue totals: high=${report.summary.issueTotals.high} medium=${report.summary.issueTotals.medium} low=${report.summary.issueTotals.low}${report.summary.issueTotals.info ? ` info=${report.summary.issueTotals.info}` : ""}`,
     `Pages with noindex: ${report.summary.pagesWithNoindex}`,
     `Pages missing title: ${report.summary.pagesMissingTitle}`,
     `Pages missing description: ${report.summary.pagesMissingDescription}`,
@@ -371,7 +381,7 @@ export function formatTextReport(report: SiteReport): string {
     ...formatLighthouseReport(report.lighthouse),
     "",
     "Pages:",
-    ...report.pages.map(formatPage)
+    ...report.pages.map((p) => formatPage(p, siteWide))
   ];
 
   if (report.infrastructure.issues.length > 0) {
@@ -428,11 +438,33 @@ export function formatLogAnalysisReport(r: LogAnalysisReport): string {
   lines.push(`Total lines:     ${r.totalLines} (parse errors: ${r.parseErrors})`);
   lines.push(`Spoofed hits:    ${r.spoofedHits}`);
   lines.push(`Unverified hits: ${r.unverifiedBotHits}`);
+  if (r.aiTraffic) {
+    const a = r.aiTraffic;
+    lines.push(`AI traffic:      crawlers=${a.crawlerHits} (verified ${a.crawlerVerifiedHits}), user fetches=${a.userFetchHits} (verified ${a.userFetchVerifiedHits})`);
+  }
   lines.push("");
   lines.push("Bots:");
   if (r.bots.length === 0) lines.push("  (none)");
   for (const b of r.bots) {
-    lines.push(`  ${b.name.padEnd(16)} hits=${b.hits} urls=${b.uniqueUrls} ips=${b.uniqueIps}`);
+    const extra =
+      (b.category ? ` category=${b.category}` : "") +
+      (b.verifiedHits !== undefined ? ` verified=${b.verifiedHits}` : "") +
+      (b.unverifiedHits !== undefined ? ` unverified=${b.unverifiedHits}` : "");
+    lines.push(`  ${b.name.padEnd(16)} hits=${b.hits} urls=${b.uniqueUrls} ips=${b.uniqueIps}${extra}`);
+  }
+  if (r.botVerification && r.botVerification.length > 0) {
+    lines.push("", "Bot verification:");
+    for (const v of r.botVerification) {
+      lines.push(`  ${v.name.padEnd(16)} ${v.vendor} method=${v.method} verified=${v.verifiedHits} spoofed=${v.spoofedHits} unverifiable=${v.unverifiableHits}`);
+    }
+  }
+  if (r.parseErrorSamples && r.parseErrorSamples.length > 0) {
+    lines.push("", "Unparsed line samples (check --log-format):");
+    for (const sample of r.parseErrorSamples) lines.push(`  ${sample}`);
+  }
+  if (r.issues.length > 0) {
+    lines.push("", `Findings (${r.issues.length}):`);
+    for (const i of r.issues) lines.push(`  [${i.severity}] ${i.code}: ${i.message}`);
   }
   if (r.orphans.length > 0) {
     lines.push("", `Orphan pages (${r.orphans.length}):`);

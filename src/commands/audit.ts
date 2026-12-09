@@ -17,16 +17,20 @@ import {
   type CrawlScope,
   type CrawlScopeOptions,
 } from "../persist.js";
-import { formatTextReport } from "../text-report.js";
-import type { ExtractionRule, SiteReport } from "../types.js";
+import { assessReport, type Assessment } from "../assess/index.js";
+import { toolInfo } from "../cli/version.js";
+import { renderResults, type OutputContext, type SiteResult } from "../output/index.js";
+import type { AnalyzeOptions, ExtractionRule, SiteReport } from "../types.js";
+import { decideRenderAuto, defaultHtmlFetcher, findSpaMarkerUrls, type HtmlFetcher } from "./render-auto.js";
 
 export interface AuditDeps {
   /** Injected in tests; defaults to the real crawler. */
   analyzeSite?: typeof defaultAnalyzeSite;
+  /** Injected in tests; fetches raw HTML for --render auto marker checks. */
+  fetchHtml?: HtmlFetcher;
+  /** Injected in tests; defaults to the current time. */
+  now?: () => Date;
 }
-
-/** One entry per requested URL: either a report or the error that stopped it. */
-type SiteResult = { url: string; report: SiteReport } | { url: string; error: string };
 
 async function loadKeywords(
   cliKeywords: string[],
@@ -35,7 +39,7 @@ async function loadKeywords(
   const keywords = [...cliKeywords];
 
   if (keywordFilePath) {
-    const content = await readFile(keywordFilePath, "utf8");
+    const content = (await readFile(keywordFilePath, "utf8")).replace(/^\uFEFF/, "");
     const fileKeywords = content
       .split(/\r?\n/)
       .map((line) => line.trim())
@@ -79,12 +83,41 @@ async function preflightOptionalDependencies(options: AuditOptions): Promise<voi
     const reason = lighthouseUnavailableReason();
     if (reason) throw new MissingDependencyError(reason);
   }
-  if (options.render || options.pdfReportPath) {
+  if (options.renderMode === "on" || options.pdfReportPath) {
     await loadChromium();
   }
 }
 
-function scopeOptions(options: AuditOptions): CrawlScopeOptions {
+/** Options echoed in JSON output. Leaves out local file paths and debug toggles. */
+export function auditOptionsEcho(options: AuditOptions): Record<string, unknown> {
+  return {
+    urls: options.urls,
+    maxPages: options.maxPages,
+    fullSitemap: options.fullSitemap,
+    sampleSitemap: options.sampleSitemap,
+    seedSitemap: options.seedSitemap,
+    includePathPatterns: options.includePathPatterns,
+    excludePathPatterns: options.excludePathPatterns,
+    concurrency: options.concurrency,
+    retries: options.retries,
+    timeoutMs: options.timeoutMs,
+    render: options.renderMode,
+    lighthouse: options.lighthouse,
+    crux: options.crux,
+    agentReadiness: options.agentReadiness,
+    gsc: options.gsc,
+    ga4: options.ga4,
+    contentDedup: !options.noContentDedup,
+    linkGraph: !options.noLinkGraph,
+    includeBodyText: options.includeBodyText,
+    experimental: options.experimental,
+    keywords: options.keywords.length,
+    format: options.format,
+    failOn: options.failOnSeverity,
+  };
+}
+
+function scopeOptions(options: AuditOptions, rendered = options.renderMode === "on"): CrawlScopeOptions {
   return {
     includePathPatterns: options.includePathPatterns,
     excludePathPatterns: options.excludePathPatterns,
@@ -92,7 +125,7 @@ function scopeOptions(options: AuditOptions): CrawlScopeOptions {
     fullSitemap: options.fullSitemap,
     sampleSitemap: options.sampleSitemap,
     seedSitemap: options.seedSitemap,
-    render: options.render,
+    render: rendered,
   };
 }
 
@@ -104,14 +137,63 @@ function isPersistDisabled(options: AuditOptions): boolean {
   );
 }
 
-function renderOutput(options: AuditOptions, results: SiteResult[]): string {
-  if (options.format === "json") {
-    const entries = results.map((r) => ("report" in r ? r.report : { startUrl: r.url, error: r.error }));
-    return JSON.stringify(entries, null, 2);
-  }
-  return results
-    .map((r) => ("report" in r ? formatTextReport(r.report) : `Site: ${r.url}\nError: ${r.error}`))
-    .join("\n\n");
+function analyzeOptionsFor(
+  options: AuditOptions,
+  keywords: string[],
+  extractRules: Record<string, ExtractionRule> | undefined,
+  render: boolean,
+  onProgress: AnalyzeOptions["onProgress"] | undefined,
+): AnalyzeOptions {
+  const base: AnalyzeOptions = {
+    ...(options.concurrency !== null ? { concurrency: options.concurrency } : {}),
+    excludePathPatterns: options.excludePathPatterns,
+    fullSitemap: options.fullSitemap,
+    includePathPatterns: options.includePathPatterns,
+    keywords,
+    extractTerms: options.extractTerms,
+    topTermsCount: options.topTerms,
+    lighthouse: options.lighthouse,
+    lighthousePageCount: options.lighthousePages,
+    maxPages: options.maxPages,
+    crux: options.crux,
+    ...(process.env.CRUX_API_KEY ? { cruxApiKey: process.env.CRUX_API_KEY } : {}),
+    agentReadiness: options.agentReadiness,
+    gsc: options.gsc,
+    ...(options.gscProperty ? { gscProperty: options.gscProperty } : {}),
+    ...(options.gscDays !== null ? { gscDays: options.gscDays } : {}),
+    ...mapToGscCreds(resolveGoogleCredentialOptions(options.gscServiceAccountKeyFile)),
+    ga4: options.ga4,
+    ...(options.ga4Property ? { ga4Property: options.ga4Property } : {}),
+    ...(options.ga4Days !== null ? { ga4Days: options.ga4Days } : {}),
+    ...mapToGa4Creds(resolveGoogleCredentialOptions(options.ga4ServiceAccountKeyFile)),
+    contentDedup: !options.noContentDedup,
+    linkGraph: !options.noLinkGraph,
+    ...(extractRules ? { extract: extractRules } : {}),
+    render,
+    ...(options.renderTimeoutMs !== null ? { renderTimeoutMs: options.renderTimeoutMs } : {}),
+    retries: options.retries,
+    sampleSitemap: options.sampleSitemap,
+    seedSitemap: options.seedSitemap,
+    timeoutMs: options.timeoutMs,
+    ...(options.userAgent ? { userAgent: options.userAgent } : {}),
+    ...(onProgress ? { onProgress } : {}),
+    ...(options.hardMaxPages !== null ? { hardMaxPages: options.hardMaxPages } : {}),
+    ...(options.maxBodyBytes !== null ? { maxBodyBytes: options.maxBodyBytes } : {}),
+    ...(options.includeBodyText ? { includeBodyText: true } : {}),
+  };
+  // Options the crawl layer is adding in v0.9; passed through untyped until then.
+  const extra: Record<string, unknown> = {
+    ...(options.gscMaxRows !== null ? { gscMaxRows: options.gscMaxRows } : {}),
+    ...(options.experimental ? { experimental: true } : {}),
+  };
+  return { ...base, ...extra } as AnalyzeOptions;
+}
+
+interface Audited {
+  url: string;
+  report: SiteReport;
+  rendered: boolean;
+  spaMarkerUrls: string[];
 }
 
 export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Promise<number> {
@@ -119,57 +201,57 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
   const keywords = await loadKeywords(options.keywords, options.keywordFile);
   const extractRules = await loadExtractRules(options);
   if (!options.fromDirectory) await preflightOptionalDependencies(options);
-  const results: SiteResult[] = [];
+
+  const audited: Audited[] = [];
+  const errors: Array<{ url: string; error: string }> = [];
+  const order: string[] = [];
 
   if (options.fromDirectory) {
     const report = await scanDirectory(options.fromDirectory, {
       keywords,
       extractTerms: options.extractTerms,
       topTermsCount: options.topTerms,
+      ...(options.includeBodyText ? { includeBodyText: true } : {}),
     });
-    results.push({ url: options.fromDirectory, report });
+    audited.push({ url: options.fromDirectory, report, rendered: false, spaMarkerUrls: [] });
+    order.push(options.fromDirectory);
   } else {
     for (const url of options.urls) {
+      order.push(url);
       const progress = createCliProgressReporter(options);
       try {
-        const report = await analyzeSite(url, {
-          ...(options.concurrency !== null ? { concurrency: options.concurrency } : {}),
-          excludePathPatterns: options.excludePathPatterns,
-          fullSitemap: options.fullSitemap,
-          includePathPatterns: options.includePathPatterns,
-          keywords,
-          extractTerms: options.extractTerms,
-          topTermsCount: options.topTerms,
-          lighthouse: options.lighthouse,
-          lighthousePageCount: options.lighthousePages,
-          maxPages: options.maxPages,
-          crux: options.crux,
-          ...(process.env.CRUX_API_KEY ? { cruxApiKey: process.env.CRUX_API_KEY } : {}),
-          agentReadiness: options.agentReadiness,
-          gsc: options.gsc,
-          ...(options.gscProperty ? { gscProperty: options.gscProperty } : {}),
-          ...(options.gscDays !== null ? { gscDays: options.gscDays } : {}),
-          ...mapToGscCreds(resolveGoogleCredentialOptions(options.gscServiceAccountKeyFile)),
-          ga4: options.ga4,
-          ...(options.ga4Property ? { ga4Property: options.ga4Property } : {}),
-          ...(options.ga4Days !== null ? { ga4Days: options.ga4Days } : {}),
-          ...mapToGa4Creds(resolveGoogleCredentialOptions(options.ga4ServiceAccountKeyFile)),
-          contentDedup: !options.noContentDedup,
-          linkGraph: !options.noLinkGraph,
-          ...(extractRules ? { extract: extractRules } : {}),
-          render: options.render,
-          ...(options.renderTimeoutMs !== null ? { renderTimeoutMs: options.renderTimeoutMs } : {}),
-          retries: options.retries,
-          sampleSitemap: options.sampleSitemap,
-          seedSitemap: options.seedSitemap,
-          timeoutMs: options.timeoutMs,
-          ...(options.userAgent ? { userAgent: options.userAgent } : {}),
-          ...(progress.onProgress ? { onProgress: progress.onProgress } : {}),
-        });
-        results.push({ url, report });
+        const renderFirst = options.renderMode === "on";
+        let report = await analyzeSite(url, analyzeOptionsFor(options, keywords, extractRules, renderFirst, progress.onProgress));
+        let rendered = renderFirst;
+        let spaMarkerUrls: string[] = [];
+        if (options.renderMode === "auto") {
+          const fetchHtml = deps.fetchHtml ?? defaultHtmlFetcher(options.userAgent, options.timeoutMs);
+          spaMarkerUrls = await findSpaMarkerUrls(report, fetchHtml);
+          const decision = decideRenderAuto(report, spaMarkerUrls);
+          if (decision.rerender) {
+            let chromiumReady = true;
+            try {
+              await loadChromium();
+            } catch (err) {
+              chromiumReady = false;
+              process.stderr.write(`--render auto: ${decision.reason}, but rendering is unavailable (${(err as Error).message}). Keeping the static crawl.\n`);
+            }
+            if (chromiumReady) {
+              process.stderr.write(`--render auto: ${decision.reason}; re-crawling ${url} with rendering.\n`);
+              report = await analyzeSite(url, analyzeOptionsFor(options, keywords, extractRules, true, progress.onProgress));
+              rendered = true;
+            }
+          } else if (decision.candidates.length > 0) {
+            process.stderr.write(`--render auto: ${decision.reason}.\n`);
+          }
+        }
+        if (report.gsc?.truncated) {
+          process.stderr.write(`Warning: GSC rows for ${url} hit the row cap; some pages got no GSC data. Raise --gsc-max-rows.\n`);
+        }
+        audited.push({ url, report, rendered, spaMarkerUrls });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        results.push({ url, error: message });
+        errors.push({ url, error: message });
         process.stderr.write(`Error: failed to audit ${url}: ${message}\n`);
         if (options.debug && err instanceof Error && err.stack) process.stderr.write(`${err.stack}\n`);
       } finally {
@@ -178,16 +260,36 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
     }
   }
 
+  const assessments = new Map<SiteReport, Assessment>();
+  for (const a of audited) {
+    assessments.set(
+      a.report,
+      assessReport(a.report, {
+        maxPages: options.fullSitemap ? null : options.maxPages,
+        render: a.rendered,
+        spaMarkerUrls: a.spaMarkerUrls,
+      }),
+    );
+  }
+  const results: SiteResult[] = order.map((url) => {
+    const ok = audited.find((a) => a.url === url);
+    if (ok) return { url, report: ok.report, assessment: assessments.get(ok.report)! };
+    return { url, error: errors.find((e) => e.url === url)?.error ?? "unknown error" };
+  });
+  const renderedByReport = new Map(audited.map((a) => [a.report, a.rendered]));
+
   const reports = results.flatMap((r) => ("report" in r ? [r.report] : []));
   const failedSites = results.length - reports.length;
 
   // 1. Persist every successful crawl (never for --from-directory scans) and
   //    remember the previous same-scope crawl for the --fail-on gate.
-  const scope = scopeOptions(options);
   const previousByReport = new Map<SiteReport, string | null>();
+  const scopeByReport = new Map<SiteReport, CrawlScopeOptions>();
   if (!options.fromDirectory) {
     const persistDisabled = isPersistDisabled(options);
     for (const report of reports) {
+      const scope = scopeOptions(options, renderedByReport.get(report) ?? false);
+      scopeByReport.set(report, scope);
       let previousPath: string | null = null;
       if (!persistDisabled) {
         try {
@@ -241,7 +343,12 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
   }
 
   // 3. Write outputs.
-  const output = renderOutput(options, results);
+  const ctx: OutputContext = {
+    tool: toolInfo(),
+    generatedAt: (deps.now ?? (() => new Date()))().toISOString(),
+    options: auditOptionsEcho(options),
+  };
+  const output = renderResults(options.format, results, ctx);
   if (options.outputPath) {
     await writeFile(options.outputPath, `${output}\n`, "utf8");
     process.stderr.write(`Report written to ${options.outputPath}\n`);
@@ -251,13 +358,13 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
 
   if (options.htmlReportPath && reports.length > 0) {
     const { renderMultiSiteHtmlReport } = await import("../report.js");
-    await writeFile(options.htmlReportPath, renderMultiSiteHtmlReport(reports), "utf8");
+    await writeFile(options.htmlReportPath, renderMultiSiteHtmlReport(reports, reports.map((r) => assessments.get(r)!)), "utf8");
     process.stderr.write(`HTML report written to ${options.htmlReportPath}\n`);
   }
 
   if (options.pdfReportPath && reports.length === 1) {
     const { renderPdfReport } = await import("../report.js");
-    const buf = await renderPdfReport(reports[0]);
+    const buf = await renderPdfReport(reports[0], assessments.get(reports[0]));
     await writeFile(options.pdfReportPath, buf);
     process.stderr.write(`PDF report written to ${options.pdfReportPath}\n`);
   }

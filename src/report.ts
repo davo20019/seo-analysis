@@ -12,6 +12,18 @@ import type {
   SiteReport,
 } from "./types.js";
 import { launchChromium } from "./playwright-loader.js";
+import { assessReport, type Assessment } from "./assess/index.js";
+import {
+  ASSESSMENT_STYLES,
+  renderActionPlan,
+  renderBlindSpots,
+  renderFindings,
+  renderPolicyPanel,
+  renderProtocols,
+  renderRootCauses,
+  renderScorecards,
+  type HtmlHelpers,
+} from "./output/html-sections.js";
 
 export function escapeHtml(str: string): string {
   return str
@@ -68,7 +80,7 @@ const STYLES = `
   details summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
   details ul { margin: 4px 0 12px; padding-left: 20px; }
   code { background: #f3f4f6; padding: 1px 6px; border-radius: 4px; font-size: 13px; }
-`;
+${ASSESSMENT_STYLES}`;
 
 function documentShell(title: string, body: string): string {
   return `<!doctype html>
@@ -84,10 +96,21 @@ ${body}
 </html>`;
 }
 
-function renderSiteSections(report: SiteReport): string {
+const HELPERS: HtmlHelpers = { escapeHtml, linkTo, safeHref };
+
+function renderSiteSections(report: SiteReport, assessment: Assessment = assessReport(report)): string {
   const summary = report.summary;
-  const issueByCode = collectIssuesByCode(report);
-  return `<h2>Summary</h2>
+  const a = assessment;
+  return `<h2>Scorecards</h2>
+${renderScorecards(a, HELPERS)}
+
+<h2>Action plan</h2>
+${renderActionPlan(a, HELPERS)}
+
+<h2>Root causes</h2>
+${renderRootCauses(a, HELPERS)}
+
+<h2>Summary</h2>
 <div class="grid">
   <div class="card"><div class="label">High</div><div class="value">${summary.issueTotals.high}</div></div>
   <div class="card"><div class="label">Medium</div><div class="value">${summary.issueTotals.medium}</div></div>
@@ -102,8 +125,8 @@ function renderSiteSections(report: SiteReport): string {
 <h2>Top Issues</h2>
 ${renderTopIssuesTable(summary.topIssues)}
 
-<h2>Issue Catalog</h2>
-${renderIssueCatalog(issueByCode)}
+<h2>All findings</h2>
+${renderFindings(a, HELPERS)}
 
 <h2>Pages</h2>
 ${renderPages(report)}
@@ -119,22 +142,31 @@ ${(report.gsc || report.ga4) && report.summary.priorityIssues && report.summary.
   ? `\n<h2>Priority issues</h2>\n${renderPriorityIssues(report.summary.priorityIssues)}`
   : ""}
 ${report.agentReadiness ? `\n<h2>Agent Readiness</h2>\n${renderAgentReadiness(report.agentReadiness)}` : ""}
+
+<h2>AI usage policy (not scored)</h2>
+${renderPolicyPanel(a, HELPERS)}
+
+<h2>Agent protocols (inventory, not scored)</h2>
+${renderProtocols(a, HELPERS)}
+
+<h2>What this audit can't see</h2>
+${renderBlindSpots(a, HELPERS)}
 `;
 }
 
-export function renderHtmlReport(report: SiteReport): string {
+export function renderHtmlReport(report: SiteReport, assessment?: Assessment): string {
   const date = new Date().toISOString().slice(0, 10);
   return documentShell(`SEO Audit — ${report.startUrl}`, `<header>
   <h1>SEO Audit Report</h1>
   <p class="muted">${escapeHtml(report.startUrl)} · ${date} · ${report.summary.crawledPages} pages crawled</p>
 </header>
 
-${renderSiteSections(report)}`);
+${renderSiteSections(report, assessment)}`);
 }
 
 /** One valid HTML document with a section per site (multi-URL runs). */
-export function renderMultiSiteHtmlReport(reports: SiteReport[]): string {
-  if (reports.length === 1) return renderHtmlReport(reports[0]);
+export function renderMultiSiteHtmlReport(reports: SiteReport[], assessments: Assessment[] = []): string {
+  if (reports.length === 1) return renderHtmlReport(reports[0], assessments[0]);
   const date = new Date().toISOString().slice(0, 10);
   const toc = reports
     .map((r, i) => `<li><a href="#site-${i + 1}">${escapeHtml(r.startUrl)}</a> <span class="muted">(${r.summary.crawledPages} pages)</span></li>`)
@@ -143,7 +175,7 @@ export function renderMultiSiteHtmlReport(reports: SiteReport[]): string {
     .map((r, i) => `<section class="site" id="site-${i + 1}">
 <h1>${escapeHtml(r.startUrl)}</h1>
 <p class="muted">${r.summary.crawledPages} pages crawled</p>
-${renderSiteSections(r)}
+${renderSiteSections(r, assessments[i])}
 </section>`)
     .join("\n");
   return documentShell(`SEO Audit — ${reports.length} sites`, `<header>
@@ -282,10 +314,15 @@ function renderAgentReadiness(readiness: AgentReadinessReport): string {
 </div>`;
 
   const botRows = readiness.botAccessControl.aiBots
-    .map((b) => `<tr><td><code>${escapeHtml(b.userAgent)}</code></td><td>${b.status}</td></tr>`)
+    .map(
+      (b) =>
+        `<tr><td><code>${escapeHtml(b.userAgent)}</code></td><td>${escapeHtml(b.operator ?? "")}</td><td>${escapeHtml(b.category ?? "")}</td><td>${escapeHtml(b.status)}</td><td>${escapeHtml(
+          b.source === "specific" ? "own group" : b.source === "wildcard" ? "* fallback" : b.source === "none" ? "no group" : "",
+        )}${b.matchedRule ? ` <code>${escapeHtml(b.matchedRule)}</code>` : ""}</td></tr>`,
+    )
     .join("");
   const botTable = `<h3>AI bot policy (robots.txt)</h3>
-<table><thead><tr><th>User-agent</th><th>Status</th></tr></thead><tbody>${botRows}</tbody></table>`;
+<table><thead><tr><th>User-agent</th><th>Operator</th><th>Category</th><th>Status</th><th>Decided by</th></tr></thead><tbody>${botRows}</tbody></table>`;
 
   const signals = readiness.botAccessControl.contentSignals;
   const contentSignalsBlock = `<p class="muted">Content signals: search=${signals.search} · ai-train=${signals.aiTrain} · ai-input=${signals.aiInput}</p>`;
@@ -337,50 +374,6 @@ function renderTopIssuesTable(top: Array<{ code: string; count: number }>): stri
     .map((t) => `<tr><td><code>${escapeHtml(t.code)}</code></td><td>${t.count}</td></tr>`)
     .join("");
   return `<table><thead><tr><th>Code</th><th>Count</th></tr></thead><tbody>${rows}</tbody></table>`;
-}
-
-interface IssueGroup {
-  code: string;
-  severity: Severity;
-  message: string;
-  recommendation: string;
-  urls: string[];
-}
-
-function collectIssuesByCode(report: SiteReport): IssueGroup[] {
-  const map = new Map<string, IssueGroup>();
-  for (const page of report.pages) {
-    for (const issue of page.issues) {
-      let g = map.get(issue.code);
-      if (!g) {
-        g = { code: issue.code, severity: issue.severity, message: issue.message, recommendation: issue.recommendation, urls: [] };
-        map.set(issue.code, g);
-      }
-      g.urls.push(page.finalUrl);
-    }
-  }
-  return Array.from(map.values()).sort((a, b) => {
-    const sa = SEVERITY_ORDER.indexOf(a.severity);
-    const sb = SEVERITY_ORDER.indexOf(b.severity);
-    if (sa !== sb) return sa - sb;
-    return b.urls.length - a.urls.length;
-  });
-}
-
-function renderIssueCatalog(groups: IssueGroup[]): string {
-  if (groups.length === 0) return `<p class="muted">No per-page issues.</p>`;
-  return groups.map((g) => {
-    const urlsHtml = g.urls.slice(0, 50)
-      .map((u) => `<li>${linkTo(u)}</li>`)
-      .join("");
-    const more = g.urls.length > 50 ? `<li class="muted">… and ${g.urls.length - 50} more</li>` : "";
-    return `<details>
-<summary><span class="badge ${g.severity}">${g.severity}</span> <code>${escapeHtml(g.code)}</code> — ${g.urls.length} page(s)</summary>
-<p>${escapeHtml(g.message)}</p>
-<p class="muted">Recommendation: ${escapeHtml(g.recommendation)}</p>
-<ul>${urlsHtml}${more}</ul>
-</details>`;
-  }).join("\n");
 }
 
 function renderPages(report: SiteReport): string {
@@ -442,15 +435,24 @@ export async function htmlToPdf(html: string): Promise<Buffer> {
   }
 }
 
-export async function renderPdfReport(report: SiteReport): Promise<Buffer> {
-  return htmlToPdf(renderHtmlReport(report));
+export async function renderPdfReport(report: SiteReport, assessment?: Assessment): Promise<Buffer> {
+  return htmlToPdf(renderHtmlReport(report, assessment));
 }
 
 export function renderLogAnalysisReport(r: LogAnalysisReport): string {
   const date = new Date().toISOString().slice(0, 19).replace("T", " ");
   const botRows = r.bots
-    .map((b) => `<tr><td><code>${escapeHtml(b.name)}</code></td><td>${b.hits}</td><td>${b.uniqueUrls}</td><td>${b.uniqueIps}</td></tr>`)
+    .map((b) => `<tr><td><code>${escapeHtml(b.name)}</code></td><td>${escapeHtml(b.category ?? "")}</td><td>${b.hits}</td><td>${b.verifiedHits ?? ""}</td><td>${b.uniqueUrls}</td><td>${b.uniqueIps}</td></tr>`)
     .join("\n");
+  const verificationRows = (r.botVerification ?? [])
+    .map((v) => `<tr><td><code>${escapeHtml(v.name)}</code></td><td>${escapeHtml(v.vendor)}</td><td>${escapeHtml(v.method)}</td><td>${v.verifiedHits}</td><td>${v.spoofedHits}</td><td>${v.unverifiableHits}</td></tr>`)
+    .join("\n");
+  const aiTraffic = r.aiTraffic
+    ? `<p>AI crawler hits: ${r.aiTraffic.crawlerHits} (verified ${r.aiTraffic.crawlerVerifiedHits}) · AI user fetches: ${r.aiTraffic.userFetchHits} (verified ${r.aiTraffic.userFetchVerifiedHits})</p>`
+    : "";
+  const parseSamples = (r.parseErrorSamples ?? []).length
+    ? `<h2>Unparsed line samples</h2><ul>${(r.parseErrorSamples ?? []).map((x) => `<li><code>${escapeHtml(x)}</code></li>`).join("")}</ul>`
+    : "";
   const orphanRows = r.orphans
     .map((o) => `<tr><td>${linkTo(o.url)}</td><td>${o.hits}</td><td>${escapeHtml(o.bots.join(", "))}</td></tr>`)
     .join("\n");
@@ -473,8 +475,12 @@ export function renderLogAnalysisReport(r: LogAnalysisReport): string {
 ${baseline}
 <p>Total lines: ${r.totalLines} · parse errors: ${r.parseErrors} · spoofed hits: ${r.spoofedHits} · unverified: ${r.unverifiedBotHits}</p>
 
+${aiTraffic}
 <h2>Bots</h2>
-<table><thead><tr><th>Bot</th><th>Hits</th><th>Unique URLs</th><th>Unique IPs</th></tr></thead><tbody>${botRows}</tbody></table>
+<table><thead><tr><th>Bot</th><th>Category</th><th>Hits</th><th>Verified</th><th>Unique URLs</th><th>Unique IPs</th></tr></thead><tbody>${botRows}</tbody></table>
+${verificationRows ? `<h2>Bot verification</h2>
+<table><thead><tr><th>Bot</th><th>Vendor</th><th>Method</th><th>Verified</th><th>Spoofed</th><th>Unverifiable</th></tr></thead><tbody>${verificationRows}</tbody></table>` : ""}
+${parseSamples}
 
 ${r.orphans.length > 0 ? `<h2>Orphan pages (${r.orphans.length})</h2>
 <table><thead><tr><th>URL</th><th>Hits</th><th>Bots</th></tr></thead><tbody>${orphanRows}</tbody></table>` : ""}

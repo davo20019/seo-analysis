@@ -10,3 +10,9 @@ export function readPackageVersion(): string {
   const pkg = require("../../package.json") as { version?: string };
   return pkg.version ?? "unknown";
 }
+
+export const TOOL_NAME = "@davo20019/seo-audit";
+
+export function toolInfo(): { name: string; version: string } {
+  return { name: TOOL_NAME, version: readPackageVersion() };
+}

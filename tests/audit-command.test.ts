@@ -66,7 +66,8 @@ describe("runAudit multi-URL error isolation", () => {
       "https://bad.test/",
       "https://good-2.test/",
     ]);
-    expect(json[1]).toEqual({ startUrl: "https://bad.test/", error: "boom: DNS lookup failed" });
+    expect(json[1]).toMatchObject({ schemaVersion: "1.0", startUrl: "https://bad.test/", error: "boom: DNS lookup failed" });
+    expect(json[1].pages).toBeUndefined();
     expect(stderr).toMatch(/https:\/\/bad\.test\/.*boom/);
   });
 

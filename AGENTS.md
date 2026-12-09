@@ -1,0 +1,121 @@
+# seo-audit for AI agents
+
+`seo-audit` crawls a website and returns a finished audit: scores, a ranked
+action plan, root causes with stack-specific fixes, and every finding with
+every affected URL. Use its output as the analysis; you should not need to
+re-derive priorities from raw issues.
+
+This file is for agents that run the CLI. Contributors: see README.md.
+
+## Run an audit
+
+```bash
+npx -y @davo20019/seo-audit https://example.com --format agent
+```
+
+- `--max-pages <n>` (default 10). Use 25-100 for a real audit.
+- `--sample-sitemap` picks representative sitemap URLs up to `--max-pages`.
+- `--render auto` re-crawls with headless Chromium only if pages look
+  client-rendered (needs Playwright; otherwise it keeps the static crawl and
+  says so on stderr). `--render` always renders.
+- `--agent-readiness` adds AI-bot policy per vendor, llms.txt depth and
+  well-known agent endpoints. Recommended for AEO work.
+- `--gsc` / `--ga4` rank the plan by real traffic (needs a service account).
+
+Time and cost: a static crawl runs about 6 pages in parallel; 25 pages usually
+take well under a minute. `--render` is several times slower. The tool makes
+no paid API calls; `--crux`, `--gsc` and `--ga4` use the user's own Google
+credentials.
+
+## Output formats
+
+`--format text|json|agent|markdown|ndjson` (`--json` = `--format json`).
+
+- `agent`: use this by default. Compact and complete. Every line starts with a
+  stable tag; indented lines belong to the block above. Paths are relative to
+  `ORIGIN`. `URLS <dir> [n]: a b` means `ORIGIN<dir>a` and `ORIGIN<dir>b`;
+  `.` is the directory itself. Main tags: `TOOL`, `SITE`, `ORIGIN`,
+  `PLATFORM`, `COVERAGE`, `TOTALS`, `SCORE`, `GATE`, `DEDUCT`, `PLAN`,
+  `ACTION`, `ROOT_CAUSE`, `FINDING`, `MESSAGE`, `URLS`, `AT`, `SITE_WIDE`,
+  `EXCEPT`, `POLICY`, `PROTOCOL`, `CANT_SEE`, `NEXT`, `PAGES`, `END`.
+- `json`: an array, one entry per site: the full report plus `assessment`,
+  `schemaVersion` ("1.0"), `tool`, `generatedAt`, `options`. Failed sites are
+  `{startUrl, error, ...}`. Schema: `schema/report.schema.json`.
+- `markdown`: a client-ready report.
+- `ndjson`: one line per issue instance, then a `{"type":"summary"}` line.
+
+A finding that fires with the same message on at least 80% of crawled HTML
+pages is shown once as a site-wide root cause, with the pages that do not have
+it listed as exceptions. It is one fix at the server, CDN or framework config.
+JSON keeps every per-page instance.
+
+## Scores
+
+- `seo` (0-100): crawl, index and on-page basics, weighted by severity,
+  evidence and share of pages affected.
+- `aeo`: gates first (`indexable`, `ai-search-crawlers`, `snippets`,
+  `js-content`, `log-ai-bots`, `robots-reachable`), then extractability. Any
+  failed gate caps extractability at 40. It measures readiness for AI answer
+  engines, not citations. Do not tell users it predicts citations.
+- `agent_usability` (0-100): whether browser agents can read and operate the
+  pages. Protocols (llms.txt, MCP, OAuth discovery...) are an unscored
+  inventory.
+
+Evidence levels: `official` (vendor docs), `emerging`, `practitioner`.
+Practitioner findings are listed but cost no points.
+
+## Drill down without recrawling
+
+Each audit is saved in the seo-audit config directory (`~/.config/seo-audit`,
+or `%LOCALAPPDATA%\seo-audit` on Windows; override with `SEO_AUDIT_HOME`)
+unless `--no-persist` is set.
+
+```bash
+seo-audit issues --last https://example.com --code TITLE_MISSING --format agent
+seo-audit issues --last https://example.com --severity medium --pillar aeo
+seo-audit issues --from report.json --url /blog/
+seo-audit explain HEADER_HSTS_MISSING            # meaning, why, fix, per-platform fixes, sources
+seo-audit codes --format json                    # the whole catalog
+seo-audit report --last https://example.com --format markdown --output audit.md
+seo-audit report --last https://example.com --format html --output audit.html
+seo-audit diff https://example.com               # the two newest same-scope crawls
+```
+
+## Logs
+
+```bash
+seo-audit logs access.log --site https://example.com --log-format combined --format agent
+```
+
+`--log-format auto|combined|json|cloudflare|fastly` picks the input;
+`--format` picks the output. Fills the `log-ai-bots` gate the site audit
+cannot check.
+
+## Gating and exit codes
+
+- `0` success
+- `1` `--fail-on <high|medium|low>` tripped: new issues at or above that
+  severity compared with the previous saved crawl of the same scope (audit) or
+  the older report (diff), or any log finding at that level (logs). Reports are
+  written first.
+- `2` usage error (bad flag or argument). Nothing was crawled.
+- `3` runtime error: a site could not be audited (other sites are still
+  reported), I/O failure, missing optional dependency, no saved crawl.
+
+## Conventions
+
+- stdout carries only the report in the chosen format. Progress, warnings and
+  "written to" notes go to stderr.
+- Nothing prompts when stdin is not a TTY (`--gsc-setup` fails fast instead).
+- Output is deterministic for the same crawl, apart from `generatedAt` and
+  timing fields.
+
+## MCP
+
+`seo-audit mcp` runs an MCP server on stdio (protocol 2025-11-25). Tools:
+`audit_site`, `list_issues`, `explain_issue`, `diff_crawls`, `analyze_logs`,
+`render_report`.
+
+```bash
+claude mcp add seo-audit -- npx -y @davo20019/seo-audit mcp
+```
