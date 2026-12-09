@@ -106,6 +106,7 @@ export function auditOptionsEcho(options: AuditOptions): Record<string, unknown>
     crux: options.crux,
     agentReadiness: options.agentReadiness,
     gsc: options.gsc,
+    gscInspect: options.gscInspect,
     ga4: options.ga4,
     contentDedup: !options.noContentDedup,
     linkGraph: !options.noLinkGraph,
@@ -164,6 +165,7 @@ function analyzeOptionsFor(
     ...(options.gscProperty ? { gscProperty: options.gscProperty } : {}),
     ...(options.gscDays !== null ? { gscDays: options.gscDays } : {}),
     ...mapToGscCreds(resolveGoogleCredentialOptions(options.gscServiceAccountKeyFile)),
+    ...(options.gscInspect ? { gscInspect: true, gscInspectPageCount: options.gscInspectPages } : {}),
     ga4: options.ga4,
     ...(options.ga4Property ? { ga4Property: options.ga4Property } : {}),
     ...(options.ga4Days !== null ? { ga4Days: options.ga4Days } : {}),
@@ -246,6 +248,13 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
           } else if (decision.candidates.length > 0) {
             process.stderr.write(`--render auto: ${decision.reason}.\n`);
           }
+        }
+        const inspection = report.gscInspection;
+        if (inspection?.error) process.stderr.write(`Warning: ${inspection.error}\n`);
+        if (inspection?.quotaExhausted) {
+          process.stderr.write(
+            `Warning: GSC URL Inspection quota exhausted for ${inspection.property}; ${inspection.notInspected.length} page(s) not inspected. Try again tomorrow or lower --gsc-inspect-pages.\n`,
+          );
         }
         if (report.gsc?.truncated) {
           process.stderr.write(`Warning: GSC rows for ${url} hit the row cap; some pages got no GSC data. Raise --gsc-max-rows.\n`);

@@ -1,4 +1,5 @@
 import { DEFAULT_LIGHTHOUSE_PAGE_COUNT } from "../crawl/util.js";
+import { DEFAULT_GSC_INSPECT_PAGES, MAX_GSC_INSPECT_PAGES } from "../enrichment/gsc-inspect.js";
 import {
   bool,
   int,
@@ -32,6 +33,10 @@ export interface AuditOptions {
   gscProperty: string | null;
   gscDays: number | null;
   gscServiceAccountKeyFile: string | null;
+  /** --gsc-inspect: Google's URL Inspection verdict for the most important pages. */
+  gscInspect: boolean;
+  /** --gsc-inspect-pages (1-2000). */
+  gscInspectPages: number;
   ga4: boolean;
   ga4Property: string | null;
   ga4Days: number | null;
@@ -188,6 +193,8 @@ export const AUDIT_TABLE: OptionTable = {
   "gsc-days": { type: "string", int: { min: 1, max: 486 } },
   "gsc-service-account-key-file": { type: "string" },
   "gsc-setup": { type: "boolean" },
+  "gsc-inspect": { type: "boolean" },
+  "gsc-inspect-pages": { type: "string", int: { min: 1, max: MAX_GSC_INSPECT_PAGES } },
   ga4: { type: "boolean" },
   "ga4-property": { type: "string" },
   "ga4-days": { type: "string", int: { min: 1, max: 3650 } },
@@ -535,6 +542,8 @@ function parseAudit(argv: string[]): Command {
     gscProperty: str(values, "gsc-property"),
     gscDays: int(values, "gsc-days"),
     gscServiceAccountKeyFile: str(values, "gsc-service-account-key-file"),
+    gscInspect: bool(values, "gsc-inspect"),
+    gscInspectPages: int(values, "gsc-inspect-pages") ?? DEFAULT_GSC_INSPECT_PAGES,
     ga4: bool(values, "ga4"),
     ga4Property: str(values, "ga4-property"),
     ga4Days: int(values, "ga4-days"),

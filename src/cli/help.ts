@@ -51,6 +51,10 @@ Audit options:
   --gsc-property <url>       Override GSC property auto-detection (URL-prefix or sc-domain:example.com)
   --gsc-days <n>             Days of GSC data to query (1-486). Default: 90
   --gsc-service-account-key-file <path>  Path to service-account JSON for GSC (see "Google credentials" below)
+  --gsc-inspect              Ask Google's URL Inspection API for the index status of the most important pages
+                             (start page, top GSC clicks, one per URL template); same credentials and property as --gsc.
+                             Findings: GSC_NOT_INDEXED, GSC_FETCH_FAILED, GSC_CANONICAL_MISMATCH, rich result issues
+  --gsc-inspect-pages <n>    Pages to inspect (1-2000). Default: 20. Google allows about 2,000 per property per day
   --gsc-setup                Interactive wizard to create a GSC service account and print the next steps
                              (needs a terminal; fails fast when stdin/stdout is not a TTY)
   --ga4                      Enrich crawled pages with Google Analytics 4 sessions/pageviews/users/engagement (service-account auth; reuses --gsc-setup's SA)
