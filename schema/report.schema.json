@@ -49,6 +49,139 @@
         "recommendation": { "type": "string" }
       }
     },
+    "robotsDirectiveGroup": {
+      "type": "object",
+      "required": ["agent", "source", "directives"],
+      "properties": {
+        "agent": { "type": "string", "description": "\"*\" for <meta name=\"robots\"> and unscoped X-Robots-Tag rules; otherwise the lower-case bot token." },
+        "source": { "type": "string", "enum": ["meta", "header"] },
+        "directives": { "type": "object", "additionalProperties": { "type": ["string", "boolean"] } }
+      }
+    },
+    "contentSignals": {
+      "type": "object",
+      "required": ["search", "aiTrain", "aiInput"],
+      "properties": {
+        "search": { "type": "string", "enum": ["yes", "no", "unspecified"] },
+        "aiTrain": { "type": "string", "enum": ["yes", "no", "unspecified"] },
+        "aiInput": { "type": "string", "enum": ["yes", "no", "unspecified"] },
+        "invalid": { "type": "array", "items": { "type": "string" } },
+        "byGroup": { "type": "object" }
+      }
+    },
+    "botPolicy": {
+      "type": "object",
+      "required": ["userAgent", "status"],
+      "properties": {
+        "userAgent": { "type": "string" },
+        "status": { "type": "string", "enum": ["allowed", "blocked", "partial", "unspecified"] },
+        "matchedRule": { "type": "string" },
+        "category": { "type": "string", "enum": ["training", "search", "user", "agent", "legacy", "info"] },
+        "operator": { "type": "string" },
+        "source": { "type": "string", "enum": ["specific", "wildcard", "none"] },
+        "blockedPaths": { "type": "array", "items": { "type": "string" } },
+        "note": { "type": "string" }
+      }
+    },
+    "wellKnownProbe": {
+      "type": "object",
+      "required": ["name", "url", "present", "status"],
+      "properties": {
+        "name": { "type": "string" },
+        "url": { "type": "string" },
+        "present": { "type": "boolean", "description": "2xx and a valid document for that endpoint." },
+        "status": { "type": ["integer", "null"] },
+        "contentType": { "type": ["string", "null"] },
+        "valid": { "type": "boolean" },
+        "invalidReason": { "type": "string" },
+        "legacy": { "type": "boolean" },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "aiPolicy": {
+      "type": "object",
+      "description": "AI usage preferences and crawler access for the policy panel. Opt-outs are choices, not defects, and are not scored.",
+      "required": ["snippetOptOutPages", "bingAiTraining", "bingAiGrounding", "bingLegacy", "usageAiTrainingGroup", "contentSignals", "contentUsage", "bots"],
+      "properties": {
+        "snippetOptOutPages": { "type": "array", "items": { "type": "string" } },
+        "bingAiTraining": { "type": "object", "additionalProperties": { "type": "integer" } },
+        "bingAiGrounding": { "type": "object", "additionalProperties": { "type": "integer" } },
+        "bingLegacy": { "type": "object", "additionalProperties": { "type": "integer" } },
+        "usageAiTrainingGroup": { "type": "boolean" },
+        "contentSignals": { "$ref": "#/definitions/contentSignals" },
+        "contentUsage": {
+          "type": "object",
+          "required": ["rules", "invalid"],
+          "properties": {
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["path", "prefs"],
+                "properties": {
+                  "path": { "type": ["string", "null"] },
+                  "prefs": { "type": "object", "additionalProperties": { "type": "string", "enum": ["y", "n"] } }
+                }
+              }
+            },
+            "invalid": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "bots": { "type": "array", "items": { "$ref": "#/definitions/botPolicy" } }
+      }
+    },
+    "offsiteRedirect": {
+      "type": "object",
+      "required": ["url", "finalUrl", "status", "firstHopStatus", "inSitemap", "sourcePages"],
+      "properties": {
+        "url": { "type": "string" },
+        "finalUrl": { "type": "string" },
+        "status": { "type": "integer" },
+        "firstHopStatus": { "type": "integer" },
+        "inSitemap": { "type": "boolean" },
+        "sourcePages": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "originProbes": {
+      "type": "object",
+      "description": "Default origin probes (skipped with --no-probes): at most `budget` extra requests per origin.",
+      "required": ["soft404", "wellKnown", "markdownNegotiation", "requests", "budget"],
+      "properties": {
+        "soft404": {
+          "type": ["object", "null"],
+          "required": ["url", "status", "finalUrl", "soft404"],
+          "properties": {
+            "url": { "type": "string" },
+            "status": { "type": "integer" },
+            "finalUrl": { "type": "string" },
+            "soft404": { "type": "boolean" }
+          }
+        },
+        "wellKnown": { "type": "array", "items": { "$ref": "#/definitions/wellKnownProbe" } },
+        "markdownNegotiation": {
+          "type": ["object", "null"],
+          "required": ["supported", "alternates"],
+          "properties": {
+            "supported": { "type": "boolean" },
+            "contentType": { "type": ["string", "null"] },
+            "vary": { "type": ["string", "null"] },
+            "alternates": { "type": "array" }
+          }
+        },
+        "requests": { "type": "integer", "minimum": 0 },
+        "budget": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "platform": {
+      "type": ["object", "null"],
+      "required": ["id", "confidence", "evidence"],
+      "properties": {
+        "id": { "type": "string" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "evidence": { "type": "array", "items": { "type": "string" } },
+        "alsoDetected": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "page": {
       "type": "object",
       "required": ["url", "finalUrl", "status", "redirectChain", "checks", "issues"],
@@ -64,10 +197,25 @@
           "properties": {
             "title": { "type": ["string", "null"] },
             "wordCount": { "type": "number" },
-            "bodyText": { "type": ["string", "null"] }
+            "bodyText": { "type": ["string", "null"] },
+            "mainWordCount": { "type": "number", "minimum": 0, "description": "Words in the main content (nav, header, footer and asides removed)." },
+            "htmlBytes": { "type": "integer", "minimum": 0, "description": "Decoded HTML size in bytes as read (capped by --max-body-bytes)." },
+            "robotsDirectives": {
+              "type": "array",
+              "description": "Robots directives per source: one group per <meta name> and per X-Robots-Tag user-agent scope.",
+              "items": { "$ref": "#/definitions/robotsDirectiveGroup" }
+            }
           }
         },
         "issues": { "type": "array", "items": { "$ref": "#/definitions/issue" } }
+      }
+    },
+    "policyCell": {
+      "type": "object",
+      "required": ["state", "signals"],
+      "properties": {
+        "state": { "type": "string", "enum": ["allowed", "blocked", "partial", "no rule (allowed)", "not controllable by robots.txt", "unknown"] },
+        "signals": { "type": "array", "items": { "type": "string" } }
       }
     },
     "scorecard": {
@@ -141,7 +289,7 @@
     },
     "assessment": {
       "type": "object",
-      "required": ["site", "origin", "platform", "coverage", "totals", "scorecards", "actionPlan", "rootCauses", "findings", "policy", "render", "blindSpots", "nextCommands"],
+      "required": ["site", "origin", "platform", "coverage", "totals", "scorecards", "actionPlan", "rootCauses", "findings", "policy", "render", "renderOnly", "blindSpots", "nextCommands"],
       "properties": {
         "site": { "type": "string" },
         "origin": { "type": "string" },
@@ -216,9 +364,19 @@
                 { "$ref": "#/definitions/scorecard" },
                 {
                   "type": "object",
-                  "required": ["protocols", "protocolsCaption"],
+                  "required": ["protocols", "protocolsCaption", "edgeProbe"],
                   "properties": {
                     "protocolsCaption": { "type": "string" },
+                    "edgeProbe": {
+                      "type": "object",
+                      "description": "Opt-in check (--probe-ai-user-agents) that sends requests identifying as AI crawlers. not-checked unless it ran.",
+                      "required": ["status", "userAgents", "detail"],
+                      "properties": {
+                        "status": { "type": "string", "enum": ["pass", "fail", "not-checked"] },
+                        "userAgents": { "type": "array", "items": { "type": "string" } },
+                        "detail": { "type": "string" }
+                      }
+                    },
                     "protocols": {
                       "type": "array",
                       "items": {
@@ -268,11 +426,51 @@
         "findings": { "type": "array", "items": { "$ref": "#/definitions/finding" } },
         "policy": {
           "type": "object",
-          "required": ["available", "rows", "contentSignals", "snippetOptOutPages", "notes"]
+          "description": "AI usage policy panel. Not scored.",
+          "required": ["available", "source", "rows", "contentSignals", "contentUsage", "usageAiTrainingGroup", "bing", "snippetOptOutPages", "snippetOptOutUrls", "notes"],
+          "properties": {
+            "available": { "type": "boolean" },
+            "source": { "type": ["string", "null"], "enum": ["aiPolicy", "agentReadiness", null] },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["vendor", "training", "search", "user", "agent"],
+                "properties": {
+                  "vendor": { "type": "string" },
+                  "training": { "$ref": "#/definitions/policyCell" },
+                  "search": { "$ref": "#/definitions/policyCell" },
+                  "user": { "$ref": "#/definitions/policyCell" },
+                  "agent": { "$ref": "#/definitions/policyCell" }
+                }
+              }
+            },
+            "contentSignals": { "type": ["object", "null"] },
+            "contentUsage": { "type": "array", "items": { "type": "string" } },
+            "usageAiTrainingGroup": { "type": "boolean" },
+            "bing": { "type": ["object", "null"], "required": ["aiTraining", "aiGrounding", "legacy"] },
+            "snippetOptOutPages": { "type": "integer", "minimum": 0 },
+            "snippetOptOutUrls": { "type": "array", "items": { "type": "string" } },
+            "notes": { "type": "array", "items": { "type": "string" } }
+          }
         },
         "render": {
           "type": "object",
           "required": ["rendered", "suggested", "candidates"]
+        },
+        "renderOnly": {
+          "type": "array",
+          "description": "Render-only checks that did not (fully) run because the crawl was not rendered. Empty when rendered.",
+          "items": {
+            "type": "object",
+            "required": ["code", "coverage", "label", "detail"],
+            "properties": {
+              "code": { "type": "string" },
+              "coverage": { "type": "string", "enum": ["none", "partial"] },
+              "label": { "type": "string", "const": "needs --render" },
+              "detail": { "type": "string" }
+            }
+          }
         },
         "blindSpots": { "type": "array", "items": { "type": "string" } },
         "nextCommands": { "type": "array", "items": { "type": "string" } }
@@ -289,7 +487,10 @@
             "infrastructure": {
               "type": "object",
               "required": ["robotsTxt", "sitemap", "llmsTxt", "issues"],
-              "properties": { "issues": { "type": "array", "items": { "$ref": "#/definitions/issue" } } }
+              "properties": {
+                "issues": { "type": "array", "items": { "$ref": "#/definitions/issue" } },
+                "originProbes": { "$ref": "#/definitions/originProbes" }
+              }
             },
             "summary": {
               "type": "object",
@@ -300,9 +501,42 @@
             "lighthouse": { "type": "array" },
             "agentReadiness": {
               "type": "object",
-              "properties": { "issues": { "type": "array", "items": { "$ref": "#/definitions/issue" } } }
+              "description": "On by default since v0.9. score and subscores are deprecated.",
+              "properties": {
+                "issues": { "type": "array", "items": { "$ref": "#/definitions/issue" } },
+                "botAccessControl": {
+                  "type": "object",
+                  "properties": {
+                    "aiBots": { "type": "array", "items": { "$ref": "#/definitions/botPolicy" } },
+                    "contentSignals": { "$ref": "#/definitions/contentSignals" }
+                  }
+                },
+                "capabilities": {
+                  "type": "object",
+                  "properties": { "probes": { "type": "array", "items": { "$ref": "#/definitions/wellKnownProbe" } } }
+                },
+                "aiUserAgentProbe": {
+                  "type": "object",
+                  "description": "Present only with --probe-ai-user-agents: requests were sent identifying as these AI crawlers.",
+                  "required": ["userAgents", "urls"],
+                  "properties": {
+                    "userAgents": { "type": "array", "items": { "type": "string" } },
+                    "urls": { "type": "array", "items": { "type": "string" } }
+                  }
+                }
+              }
             },
-            "platform": { "type": ["object", "null"] },
+            "platform": { "$ref": "#/definitions/platform" },
+            "aiPolicy": { "$ref": "#/definitions/aiPolicy" },
+            "offsiteRedirects": {
+              "type": "array",
+              "description": "Internal URLs whose redirect chain left the site. Not crawled; reported once as URL_REDIRECTS_OFFSITE (info).",
+              "items": { "$ref": "#/definitions/offsiteRedirect" }
+            },
+            "gsc": {
+              "type": "object",
+              "properties": { "truncated": { "type": "boolean", "description": "True when --gsc-max-rows was hit and some pages got no GSC data." } }
+            },
             "assessment": { "$ref": "#/definitions/assessment" }
           }
         }
