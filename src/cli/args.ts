@@ -4,11 +4,11 @@ import { parseArgs as nodeParseArgs } from "node:util";
  * Stable process exit codes. Documented in --help; scripts and agents rely on them.
  */
 export const EXIT_OK = 0;
-/** The audit ran but found a failure condition (--fail-on tripped, or a site failed in a multi-URL run). */
+/** --fail-on tripped (all outputs are written before exiting). */
 export const EXIT_FAILURE = 1;
 /** Bad flags / arguments. Nothing was crawled. */
 export const EXIT_USAGE = 2;
-/** Runtime failure: network/IO error, missing optional dependency, unreadable input file. */
+/** Runtime failure: a site could not be audited, network/IO error, missing optional dependency, unreadable input file. */
 export const EXIT_RUNTIME = 3;
 
 export class UsageError extends Error {

@@ -48,25 +48,24 @@ const STYLES = `
   code { background: #f3f4f6; padding: 1px 6px; border-radius: 4px; font-size: 13px; }
 `;
 
-export function renderHtmlReport(report: SiteReport): string {
-  const date = new Date().toISOString().slice(0, 10);
-  const summary = report.summary;
-  const issueByCode = collectIssuesByCode(report);
-
+function documentShell(title: string, body: string): string {
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>SEO Audit — ${escapeHtml(report.startUrl)}</title>
+<title>${escapeHtml(title)}</title>
 <style>${STYLES}</style>
 </head>
 <body>
-<header>
-  <h1>SEO Audit Report</h1>
-  <p class="muted">${escapeHtml(report.startUrl)} · ${date} · ${summary.crawledPages} pages crawled</p>
-</header>
+${body}
+</body>
+</html>`;
+}
 
-<h2>Summary</h2>
+function renderSiteSections(report: SiteReport): string {
+  const summary = report.summary;
+  const issueByCode = collectIssuesByCode(report);
+  return `<h2>Summary</h2>
 <div class="grid">
   <div class="card"><div class="label">High</div><div class="value">${summary.issueTotals.high}</div></div>
   <div class="card"><div class="label">Medium</div><div class="value">${summary.issueTotals.medium}</div></div>
@@ -98,8 +97,39 @@ ${(report.gsc || report.ga4) && report.summary.priorityIssues && report.summary.
   ? `\n<h2>Priority issues</h2>\n${renderPriorityIssues(report.summary.priorityIssues)}`
   : ""}
 ${report.agentReadiness ? `\n<h2>Agent Readiness</h2>\n${renderAgentReadiness(report.agentReadiness)}` : ""}
-</body>
-</html>`;
+`;
+}
+
+export function renderHtmlReport(report: SiteReport): string {
+  const date = new Date().toISOString().slice(0, 10);
+  return documentShell(`SEO Audit — ${report.startUrl}`, `<header>
+  <h1>SEO Audit Report</h1>
+  <p class="muted">${escapeHtml(report.startUrl)} · ${date} · ${report.summary.crawledPages} pages crawled</p>
+</header>
+
+${renderSiteSections(report)}`);
+}
+
+/** One valid HTML document with a section per site (multi-URL runs). */
+export function renderMultiSiteHtmlReport(reports: SiteReport[]): string {
+  if (reports.length === 1) return renderHtmlReport(reports[0]);
+  const date = new Date().toISOString().slice(0, 10);
+  const toc = reports
+    .map((r, i) => `<li><a href="#site-${i + 1}">${escapeHtml(r.startUrl)}</a> <span class="muted">(${r.summary.crawledPages} pages)</span></li>`)
+    .join("");
+  const sections = reports
+    .map((r, i) => `<section class="site" id="site-${i + 1}">
+<h1>${escapeHtml(r.startUrl)}</h1>
+<p class="muted">${r.summary.crawledPages} pages crawled</p>
+${renderSiteSections(r)}
+</section>`)
+    .join("\n");
+  return documentShell(`SEO Audit — ${reports.length} sites`, `<header>
+  <h1>SEO Audit Report</h1>
+  <p class="muted">${date} · ${reports.length} sites</p>
+  <ul>${toc}</ul>
+</header>
+${sections}`);
 }
 
 function renderGscSection(gsc: GscEnrichmentReport): string {

@@ -96,9 +96,10 @@ Google credentials (GSC / GA4), first match wins:
 
 Exit codes:
   0  Success
-  1  Audit failure: --fail-on tripped, or a site failed in a multi-URL run
+  1  --fail-on tripped (reports are still written first)
   2  Usage error (bad flag or argument); nothing was crawled
-  3  Runtime error (network/IO failure, missing optional dependency)
+  3  Runtime error: a site could not be audited (other sites are still
+     reported), network/IO failure, missing optional dependency
 
 Output conventions:
   stdout carries only the report (text or JSON). Progress, warnings and

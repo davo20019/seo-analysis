@@ -1,16 +1,30 @@
 import { readFile, writeFile } from "node:fs/promises";
 
-import { analyzeSite } from "../analyzer.js";
-import { EXIT_FAILURE, EXIT_OK, UsageError } from "../cli/args.js";
+import { analyzeSite as defaultAnalyzeSite } from "../analyzer.js";
+import { EXIT_FAILURE, EXIT_OK, EXIT_RUNTIME, UsageError } from "../cli/args.js";
 import { mapToGa4Creds, mapToGscCreds, resolveGoogleCredentialOptions } from "../cli/credentials.js";
 import type { AuditOptions } from "../cli/options.js";
 import { createCliProgressReporter } from "../cli/progress.js";
 import { evaluateFailOn } from "../diff.js";
 import { scanDirectory } from "../directory-scanner.js";
 import { parseExtractionRules } from "../extract.js";
-import { loadCrawl, persistCrawl, recentCrawlsForUrl } from "../persist.js";
+import {
+  loadCrawlWithScope,
+  persistCrawl,
+  recentCrawlsForScope,
+  type CrawlScope,
+  type CrawlScopeOptions,
+} from "../persist.js";
 import { formatTextReport } from "../text-report.js";
 import type { ExtractionRule, SiteReport } from "../types.js";
+
+export interface AuditDeps {
+  /** Injected in tests; defaults to the real crawler. */
+  analyzeSite?: typeof defaultAnalyzeSite;
+}
+
+/** One entry per requested URL: either a report or the error that stopped it. */
+type SiteResult = { url: string; report: SiteReport } | { url: string; error: string };
 
 async function loadKeywords(
   cliKeywords: string[],
@@ -30,19 +44,7 @@ async function loadKeywords(
   return [...new Set(keywords)];
 }
 
-async function maybeWriteOutput(outputPath: string | null, contents: string): Promise<void> {
-  if (!outputPath) {
-    return;
-  }
-
-  await writeFile(outputPath, contents, "utf8");
-}
-
-export async function runAudit(options: AuditOptions): Promise<number> {
-  const keywords = await loadKeywords(options.keywords, options.keywordFile);
-  const reports: SiteReport[] = [];
-
-  let extractRules: Record<string, ExtractionRule> | undefined;
+async function loadExtractRules(options: AuditOptions): Promise<Record<string, ExtractionRule> | undefined> {
   if (options.extractFile !== null) {
     let contents: string;
     try {
@@ -51,17 +53,56 @@ export async function runAudit(options: AuditOptions): Promise<number> {
       throw new Error(`Failed to read --extract-file: ${(err as Error).message}`);
     }
     try {
-      extractRules = parseExtractionRules(contents);
+      return parseExtractionRules(contents);
     } catch (err) {
       throw new UsageError(`Failed to parse --extract-file: ${(err as Error).message}`);
     }
-  } else if (options.extract !== null) {
+  }
+  if (options.extract !== null) {
     try {
-      extractRules = parseExtractionRules(options.extract);
+      return parseExtractionRules(options.extract);
     } catch (err) {
       throw new UsageError(`Failed to parse --extract: ${(err as Error).message}`);
     }
   }
+  return undefined;
+}
+
+function scopeOptions(options: AuditOptions): CrawlScopeOptions {
+  return {
+    includePathPatterns: options.includePathPatterns,
+    excludePathPatterns: options.excludePathPatterns,
+    maxPages: options.maxPages,
+    fullSitemap: options.fullSitemap,
+    sampleSitemap: options.sampleSitemap,
+    seedSitemap: options.seedSitemap,
+    render: options.render,
+  };
+}
+
+function isPersistDisabled(options: AuditOptions): boolean {
+  return (
+    options.noPersist ||
+    process.env.SEO_AUDIT_NO_PERSIST === "1" ||
+    process.env.SEO_AUDIT_NO_PERSIST === "true"
+  );
+}
+
+function renderOutput(options: AuditOptions, results: SiteResult[]): string {
+  if (options.format === "json") {
+    const entries = results.map((r) => ("report" in r ? r.report : { startUrl: r.url, error: r.error }));
+    return JSON.stringify(entries, null, 2);
+  }
+  return results
+    .map((r) => ("report" in r ? formatTextReport(r.report) : `Site: ${r.url}\nError: ${r.error}`))
+    .join("\n\n");
+}
+
+export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Promise<number> {
+  const analyzeSite = deps.analyzeSite ?? defaultAnalyzeSite;
+  const keywords = await loadKeywords(options.keywords, options.keywordFile);
+  const extractRules = await loadExtractRules(options);
+  const results: SiteResult[] = [];
 
   if (options.fromDirectory) {
     const report = await scanDirectory(options.fromDirectory, {
@@ -69,12 +110,12 @@ export async function runAudit(options: AuditOptions): Promise<number> {
       extractTerms: options.extractTerms,
       topTermsCount: options.topTerms,
     });
-    reports.push(report);
+    results.push({ url: options.fromDirectory, report });
   } else {
     for (const url of options.urls) {
       const progress = createCliProgressReporter(options);
       try {
-        reports.push(await analyzeSite(url, {
+        const report = await analyzeSite(url, {
           ...(options.concurrency !== null ? { concurrency: options.concurrency } : {}),
           excludePathPatterns: options.excludePathPatterns,
           fullSitemap: options.fullSitemap,
@@ -100,103 +141,117 @@ export async function runAudit(options: AuditOptions): Promise<number> {
           linkGraph: !options.noLinkGraph,
           ...(extractRules ? { extract: extractRules } : {}),
           render: options.render,
-          ...(options.renderTimeoutMs ? { renderTimeoutMs: options.renderTimeoutMs } : {}),
+          ...(options.renderTimeoutMs !== null ? { renderTimeoutMs: options.renderTimeoutMs } : {}),
           retries: options.retries,
           sampleSitemap: options.sampleSitemap,
           seedSitemap: options.seedSitemap,
           timeoutMs: options.timeoutMs,
           ...(options.userAgent ? { userAgent: options.userAgent } : {}),
           ...(progress.onProgress ? { onProgress: progress.onProgress } : {}),
-        }));
+        });
+        results.push({ url, report });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        results.push({ url, error: message });
+        process.stderr.write(`Error: failed to audit ${url}: ${message}\n`);
+        if (options.debug && err instanceof Error && err.stack) process.stderr.write(`${err.stack}\n`);
       } finally {
         progress.finish();
       }
     }
   }
 
-  // Phase 3: persist every report first, then run fail-on checks. Two-pass
-  // ordering matters in the multi-URL case: if URL1 regresses, we don't want
-  // to skip persisting URL2 just because process.exit fires mid-loop.
-  const persistDisabled =
-    options.noPersist ||
-    process.env.SEO_AUDIT_NO_PERSIST === "1" ||
-    process.env.SEO_AUDIT_NO_PERSIST === "true";
+  const reports = results.flatMap((r) => ("report" in r ? [r.report] : []));
+  const failedSites = results.length - reports.length;
 
+  // 1. Persist every successful crawl (never for --from-directory scans) and
+  //    remember the previous same-scope crawl for the --fail-on gate.
+  const scope = scopeOptions(options);
   const previousByReport = new Map<SiteReport, string | null>();
-
-  for (const report of reports) {
-    let previousPath: string | null = null;
-    if (!persistDisabled) {
-      try {
-        const result = await persistCrawl(report);
-        previousPath = result.previousPath;
-        if (result.isFirstForHost) {
-          console.error(
-            `Persisting crawl to ${result.path}. Use --no-persist (or SEO_AUDIT_NO_PERSIST=1) to opt out.`,
-          );
+  if (!options.fromDirectory) {
+    const persistDisabled = isPersistDisabled(options);
+    for (const report of reports) {
+      let previousPath: string | null = null;
+      if (!persistDisabled) {
+        try {
+          const result = await persistCrawl(report, { scope });
+          previousPath = result.previousPath;
+          if (result.isFirstForHost) {
+            process.stderr.write(
+              `Persisting crawl to ${result.path}. Use --no-persist (or SEO_AUDIT_NO_PERSIST=1) to opt out.\n`,
+            );
+          }
+        } catch (err) {
+          process.stderr.write(`Warning: failed to persist crawl: ${(err as Error).message}\n`);
         }
-      } catch (err) {
-        console.error(`Warning: failed to persist crawl: ${(err as Error).message}`);
+      } else if (options.failOnSeverity) {
+        try {
+          previousPath = (await recentCrawlsForScope(report.startUrl, scope, 1))[0]?.path ?? null;
+        } catch (err) {
+          process.stderr.write(`Warning: could not read crawl history: ${(err as Error).message}\n`);
+        }
       }
-    } else if (options.failOnSeverity) {
-      try {
-        const recent = await recentCrawlsForUrl(report.startUrl, 1);
-        previousPath = recent[0]?.path ?? null;
-      } catch (err) {
-        console.error(`Warning: could not read crawl history: ${(err as Error).message}`);
-      }
+      previousByReport.set(report, previousPath);
     }
-    previousByReport.set(report, previousPath);
   }
 
-  if (options.failOnSeverity) {
+  // 2. Decide the --fail-on gate, but do not exit yet: every output is
+  //    written first so CI keeps the reports of a failing run.
+  const gateFailures: string[] = [];
+  if (options.failOnSeverity && !options.fromDirectory) {
     for (const report of reports) {
       const previousPath = previousByReport.get(report) ?? null;
       let previous: SiteReport | null = null;
+      let previousScope: CrawlScope | null = null;
       if (previousPath) {
         try {
-          previous = await loadCrawl(previousPath);
+          ({ report: previous, scope: previousScope } = await loadCrawlWithScope(previousPath));
         } catch (err) {
-          console.error(`Warning: could not read previous crawl at ${previousPath}: ${(err as Error).message}`);
+          process.stderr.write(
+            `Warning: could not read previous crawl at ${previousPath}: ${(err as Error).message}\n`,
+          );
         }
       }
-      const decision = evaluateFailOn(report, previous, options.failOnSeverity);
       if (!previous) {
-        console.error(
-          `No prior crawl found for ${report.startUrl}; skipping --fail-on regression check.`,
+        process.stderr.write(
+          `No prior crawl with the same start URL and scope for ${report.startUrl}; skipping --fail-on regression check.\n`,
         );
-      } else if (decision.shouldFail) {
-        console.error(`--fail-on ${options.failOnSeverity}: ${decision.reason}`);
-        process.exit(1);
+        continue;
       }
+      const decision = evaluateFailOn(report, previous, options.failOnSeverity, { oldScope: previousScope });
+      if (decision.shouldFail) gateFailures.push(`${report.startUrl}: ${decision.reason}`);
     }
   }
 
-  const output = options.format === "json"
-    ? JSON.stringify(reports, null, 2)
-    : reports.map(formatTextReport).join("\n\n");
-
-  await maybeWriteOutput(options.outputPath, output);
-
-  if (options.htmlReportPath) {
-    const { renderHtmlReport } = await import("../report.js");
-    const html = reports.length === 1
-      ? renderHtmlReport(reports[0])
-      : reports.map(renderHtmlReport).join("\n<hr>\n");
-    await writeFile(options.htmlReportPath, html, "utf8");
-    console.error(`HTML report written to ${options.htmlReportPath}`);
+  // 3. Write outputs.
+  const output = renderOutput(options, results);
+  if (options.outputPath) {
+    await writeFile(options.outputPath, `${output}\n`, "utf8");
+    process.stderr.write(`Report written to ${options.outputPath}\n`);
+  } else {
+    process.stdout.write(`${output}\n`);
   }
 
-  if (options.pdfReportPath) {
-    if (reports.length !== 1) {
-      throw new Error(`--pdf-report requires exactly one URL (got ${reports.length}).`);
-    }
+  if (options.htmlReportPath && reports.length > 0) {
+    const { renderMultiSiteHtmlReport } = await import("../report.js");
+    await writeFile(options.htmlReportPath, renderMultiSiteHtmlReport(reports), "utf8");
+    process.stderr.write(`HTML report written to ${options.htmlReportPath}\n`);
+  }
+
+  if (options.pdfReportPath && reports.length === 1) {
     const { renderPdfReport } = await import("../report.js");
     const buf = await renderPdfReport(reports[0]);
     await writeFile(options.pdfReportPath, buf);
-    console.error(`PDF report written to ${options.pdfReportPath}`);
+    process.stderr.write(`PDF report written to ${options.pdfReportPath}\n`);
   }
 
-  console.log(output);
-  return EXIT_OK;
+  // 4. Exit status.
+  for (const message of gateFailures) {
+    process.stderr.write(`--fail-on ${options.failOnSeverity}: ${message}\n`);
+  }
+  if (failedSites > 0) {
+    process.stderr.write(`${failedSites} of ${results.length} site(s) could not be audited.\n`);
+    return EXIT_RUNTIME;
+  }
+  return gateFailures.length > 0 ? EXIT_FAILURE : EXIT_OK;
 }
