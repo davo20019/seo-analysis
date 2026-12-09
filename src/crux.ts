@@ -2,8 +2,11 @@ import type { Issue } from "./types.js";
 
 export interface CruxMetrics {
   lcpMs: number | null;
+  /** Interaction to Next Paint p75 (INP replaced FID as a Core Web Vital in March 2024). */
   inpMs: number | null;
   cls: number | null;
+  /** True when CrUX has no field data for the origin (API 404). */
+  noData?: boolean;
 }
 
 export function parseCruxResponse(raw: unknown): CruxMetrics {
@@ -30,6 +33,18 @@ export function parseCruxResponse(raw: unknown): CruxMetrics {
 
 export function checkCruxMetrics(metrics: CruxMetrics): Issue[] {
   const issues: Issue[] = [];
+
+  if (metrics.noData === true) {
+    issues.push({
+      code: "CRUX_NO_DATA",
+      severity: "low",
+      message:
+        "CrUX has no field data for this origin: not enough real-user traffic from Chrome users in the last 28 days (or the origin isn't publicly discoverable).",
+      recommendation:
+        "Use lab data (Lighthouse) for now. Field data appears once the origin has sufficient Chrome traffic; check the exact origin (http vs https, www vs non-www).",
+    });
+    return issues;
+  }
 
   if (metrics.lcpMs !== null) {
     if (metrics.lcpMs > 4000) {
@@ -95,19 +110,28 @@ export async function queryCrux(
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<CruxMetrics> {
-  const url = `${CRUX_ENDPOINT}?key=${encodeURIComponent(apiKey)}`;
-  const response = await fetchImpl(url, {
+  // The key goes in a header, not the query string, so it can't end up in URLs
+  // that get logged or echoed in error messages.
+  const response = await fetchImpl(CRUX_ENDPOINT, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({ origin }),
   });
 
   if (response.status === 404) {
-    return { lcpMs: null, inpMs: null, cls: null };
+    return { lcpMs: null, inpMs: null, cls: null, noData: true };
   }
 
   if (!response.ok) {
-    throw new Error(`CrUX API returned ${response.status}`);
+    let detail = "";
+    try {
+      const body = (await response.json()) as { error?: { message?: unknown } };
+      if (typeof body?.error?.message === "string") detail = `: ${body.error.message}`;
+    } catch {
+      // non-JSON error body
+    }
+    if (apiKey !== "") detail = detail.split(apiKey).join("[redacted]");
+    throw new Error(`CrUX API returned ${response.status}${detail.slice(0, 300)}`);
   }
 
   const json = await response.json();

@@ -60,7 +60,9 @@ describe("queryCrux", () => {
     const fakeFetch: typeof fetch = async (input, _init) => {
       const url = typeof input === "string" ? input : input.toString();
       expect(url).toContain("chromeuxreport.googleapis.com");
-      expect(url).toContain("key=test-key");
+      // key goes in a header, never in the URL (URLs end up in logs and error messages)
+      expect(url).not.toContain("test-key");
+      expect(new Headers(_init?.headers).get("x-goog-api-key")).toBe("test-key");
       return new Response(
         JSON.stringify({
           record: {
@@ -82,7 +84,25 @@ describe("queryCrux", () => {
     const fakeFetch: typeof fetch = async () =>
       new Response(JSON.stringify({ error: { code: 404 } }), { status: 404 });
     const result = await queryCrux("https://nodata", "k", fakeFetch);
-    expect(result).toEqual({ lcpMs: null, inpMs: null, cls: null });
+    expect(result).toMatchObject({ lcpMs: null, inpMs: null, cls: null, noData: true });
+    const issues = checkCruxMetrics(result);
+    expect(issues).toHaveLength(1);
+    expect(issues[0].code).toBe("CRUX_NO_DATA");
+    expect(issues[0].message).toMatch(/not enough real-user traffic/i);
+  });
+
+  it("never leaks the API key in thrown errors", async () => {
+    const fakeFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ error: { message: "API key not valid: secret-key-123" } }), { status: 400 });
+    const err = await queryCrux("https://x", "secret-key-123", fakeFetch).catch((e: Error) => e);
+    expect((err as Error).message).toMatch(/400/);
+    expect((err as Error).message).not.toContain("secret-key-123");
+  });
+
+  it("reports INP (not FID)", () => {
+    const r = parseCruxResponse({ record: { metrics: { first_input_delay: { percentiles: { p75: 999 } } } } });
+    expect(r.inpMs).toBeNull();
+    expect(Object.keys(r)).not.toContain("fidMs");
   });
 
   it("throws on non-200 non-404 errors", async () => {
