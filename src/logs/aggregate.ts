@@ -1,4 +1,5 @@
 import type { VerifiedBot, LogTimeWindow } from "../types.js";
+import { isPageHit } from "./url-key.js";
 
 export interface VerifiedLogEntry {
   ip: string;
@@ -9,10 +10,16 @@ export interface VerifiedLogEntry {
   userAgent: string;
   bot: VerifiedBot["name"];
   verified: boolean;
+  /** Join key (see url-key.ts). Defaults to `url`. */
+  key?: string;
 }
 
 export interface UrlAgg {
+  /** Display URL (first seen form). Falls back to the map key when absent. */
+  url?: string;
   hits: number;
+  /** Hits that were 2xx responses to GET/HEAD. Derived from statusCounts when absent. */
+  pageHits?: number;
   bots: Set<string>;
   statusCounts: Map<number, number>;
   firstSeen: string;
@@ -47,11 +54,14 @@ export function createAggregator(): {
 
   return {
     add(entry) {
-      let u = urls.get(entry.url);
+      const key = entry.key ?? entry.url;
+      let u = urls.get(key);
       const ms = Date.parse(entry.timestamp);
       if (u === undefined) {
         u = {
+          url: entry.url,
           hits: 0,
+          pageHits: 0,
           bots: new Set(),
           statusCounts: new Map(),
           firstSeen: entry.timestamp,
@@ -59,9 +69,10 @@ export function createAggregator(): {
           firstSeenMs: ms,
           lastSeenMs: ms
         };
-        urls.set(entry.url, u);
+        urls.set(key, u);
       }
       u.hits += 1;
+      if (isPageHit(entry.method, entry.status)) u.pageHits = (u.pageHits ?? 0) + 1;
       u.bots.add(entry.bot);
       u.statusCounts.set(entry.status, (u.statusCounts.get(entry.status) ?? 0) + 1);
       if (!Number.isNaN(ms)) {
@@ -75,7 +86,7 @@ export function createAggregator(): {
         bots.set(entry.bot, b);
       }
       b.hits += 1;
-      b.urls.add(entry.url);
+      b.urls.add(key);
       b.ips.add(entry.ip);
 
       if (!Number.isNaN(ms)) {

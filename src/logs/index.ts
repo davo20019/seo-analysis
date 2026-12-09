@@ -16,6 +16,7 @@ import { classifyBotFromUserAgent, createBotVerifier, probeDnsAvailable } from "
 import { createAggregator, type VerifiedLogEntry } from "./aggregate.js";
 import { findOrphans, findStalePriorities, findStatusMismatches } from "./findings.js";
 import { recentCrawlsForUrl, loadCrawl } from "../persist.js";
+import { resolveLogUrl, urlJoinKey } from "./url-key.js";
 
 type LogInput = string | Readable;
 
@@ -110,8 +111,8 @@ export async function analyzeLogs(
       bot = claimed;
       unverifiedBotHits += 1;
     }
-    const resolvedUrl = resolveLogEntryUrl(entry.url, site);
-    aggregator.add({ ...entry, url: resolvedUrl, bot, verified });
+    const resolvedUrl = resolveLogUrl(entry.url, site);
+    aggregator.add({ ...entry, url: resolvedUrl, key: urlJoinKey(resolvedUrl), bot, verified });
 
     if (totalLines - lastReport >= 5_000) {
       lastReport = totalLines;
@@ -212,17 +213,6 @@ function unsanitizeIsoTimestamp(stamp: string): string {
   // both replaced by `-` for filesystem safety. Reverse the substitution so
   // Date.parse can read it.
   return stamp.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z$/, "T$1:$2:$3.$4Z");
-}
-
-function resolveLogEntryUrl(rawUrl: string, site: string): string {
-  // Log entries from Combined Log Format / Cloudflare / Fastly are usually paths
-  // (e.g., "/index.html"). Crawls store full URLs. Normalize to full URLs against
-  // the --site option so the join in findOrphans / findStatusMismatches works.
-  try {
-    return new URL(rawUrl, site).toString();
-  } catch {
-    return rawUrl;
-  }
 }
 
 const DETECT_SAMPLE_LINES = 10;

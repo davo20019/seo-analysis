@@ -137,4 +137,27 @@ describe("analyzeLogs integration", () => {
     expect(r.parseErrors).toBe(2);
     expect(r.parseErrorSamples).toEqual(["garbage line one", "garbage line two"]);
   });
+
+  it("joins log paths to a trailing-slash-stripped crawl (and vice versa)", async () => {
+    const page = (url: string, pageRank?: number) => ({
+      url, finalUrl: url, status: 200, contentType: "text/html", redirectChain: [],
+      checks: {} as never, issues: [], discoveredLinks: [],
+      ...(pageRank !== undefined ? { linkGraph: { pageRank, incomingInternalLinks: 0, outgoingInternalLinks: 0, wordCount: 1 } } : {}),
+    });
+    await persistCrawl({
+      startUrl: SITE,
+      pages: [page("https://example.com/about", 0.9), page("https://example.com/blog/", 0.8)],
+      summary: {} as never, infrastructure: {} as never, lighthouse: [],
+    } as never);
+    const ua = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+    const log = [
+      `66.249.66.1 - - [25/Apr/2026:10:15:23 +0000] "GET /about/ HTTP/1.1" 200 1 "-" "${ua}"`,
+      `66.249.66.1 - - [25/Apr/2026:10:15:24 +0000] "GET /blog HTTP/1.1" 200 1 "-" "${ua}"`,
+      `66.249.66.1 - - [25/Apr/2026:10:15:25 +0000] "GET /about/?utm_source=x HTTP/1.1" 200 1 "-" "${ua}"`,
+      "",
+    ].join("\n");
+    const r = await analyzeLogs(streamFrom(log), { site: SITE, format: "combined", verifyBots: false });
+    expect(r.orphans).toEqual([]);
+    expect(r.stalePriorities).toEqual([]);
+  });
 });

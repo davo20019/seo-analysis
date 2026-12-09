@@ -6,7 +6,7 @@
  *  - lowercase scheme + host
  *  - drop default ports (80/443)
  *  - drop fragments
- *  - sort query parameters; drop common tracking params (utm_*, gclid, fbclid)
+ *  - sort query parameters; drop tracking params (utm_*, gclid, fbclid, srsltid, …)
  *  - keep trailing slash exactly as-is on non-root paths (GSC preserves it)
  */
 export function canonicalizeForMatch(rawUrl: string): string {
@@ -39,15 +39,22 @@ export function canonicalizeForMatch(rawUrl: string): string {
   return parsed.toString();
 }
 
-function isTrackingParam(key: string): boolean {
+const TRACKING_PARAMS = new Set([
+  "gclid", "gclsrc", "gbraid", "wbraid", "dclid", // Google Ads
+  "srsltid",                                      // Google Shopping / Merchant listings
+  "fbclid", "msclkid", "yclid", "twclid", "ttclid", "li_fat_id", "igshid", "epik",
+  "mc_cid", "mc_eid",                             // Mailchimp
+  "_ga", "_gl",                                   // GA cross-domain linker
+  "_hsenc", "_hsmi", "mkt_tok", "oly_anon_id", "oly_enc_id", "vero_id", "rb_clickid",
+]);
+
+/**
+ * Query parameters that only carry attribution data and never change the page.
+ * `ref` is deliberately NOT included: some sites use it for real content.
+ */
+export function isTrackingParam(key: string): boolean {
   const lower = key.toLowerCase();
-  return (
-    lower.startsWith("utm_") ||
-    lower === "gclid" ||
-    lower === "fbclid" ||
-    lower === "mc_cid" ||
-    lower === "mc_eid"
-  );
+  return lower.startsWith("utm_") || TRACKING_PARAMS.has(lower);
 }
 
 /**
