@@ -31,6 +31,11 @@ npx -y @davo20019/seo-audit https://example.com --format agent
 - `--experimental` adds checks marked experimental (render-blocking head
   scripts, `autocomplete`, WebMCP declarations, security-header baseline,
   discovery conformance). Results may change between versions.
+- `--lighthouse` (needs `npm i lighthouse` and Chrome) runs Lighthouse on the
+  start page and one page per URL template (`--lighthouse-pages`, default 3).
+  Failing audits become `LH_*` findings with the resources involved; the
+  `LIGHTHOUSE` block has per-page scores, metrics and the LCP element. Lab
+  data varies between runs; `--crux` gives field data.
 - `--gsc` / `--ga4` rank the plan by real traffic (needs a service account).
 
 Time and cost: a static crawl runs about 6 pages in parallel; 25 pages usually
@@ -49,7 +54,8 @@ credentials.
   `PLATFORM`, `COVERAGE`, `TOTALS`, `SCORE`, `GATE`, `DEDUCT`, `PLAN`,
   `ACTION`, `ROOT_CAUSE`, `FINDING`, `MESSAGE`, `URLS`, `AT`, `SITE_WIDE`, `SOURCES`, `SOURCE`,
   `EXCEPT`, `POLICY`, `VENDOR`, `SIGNAL`, `PROTOCOL`, `EDGE_PROBE`,
-  `PROBES`, `NEEDS_RENDER`, `RENDER`, `CANT_SEE`, `NEXT`, `PAGES`, `END`.
+  `PROBES`, `NEEDS_RENDER`, `RENDER`, `CANT_SEE`, `NEXT`, `PAGES`,
+  `LIGHTHOUSE`, `LH_PAGE`, `LCP_ELEMENT`, `FAILED`, `END`.
   `NEEDS_RENDER` marks checks that did not fully run because the crawl was not
   rendered (`RENDER_SEO_TAGS_CHANGED`, the full `CONTENT_JS_DEPENDENT`).
 - `json`: an array, one entry per site: the full report plus `assessment`,

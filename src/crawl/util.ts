@@ -4,7 +4,7 @@ export const DEFAULT_TIMEOUT_MS = 10_000;
 export const DEFAULT_MAX_PAGES = 10;
 export const DEFAULT_CONCURRENCY = 6;
 export const DEFAULT_RETRIES = 2;
-export const DEFAULT_LIGHTHOUSE_PAGE_COUNT = 1;
+export const DEFAULT_LIGHTHOUSE_PAGE_COUNT = 3;
 export const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:142.0) Gecko/20100101 Firefox/142.0";
 export const MAX_QUEUE_FACTOR = 20;

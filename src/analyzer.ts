@@ -1,5 +1,6 @@
 import { buildKeywordSummary, extractTermFrequencies } from "./keywords.js";
 import { runLighthouseAudits } from "./lighthouse.js";
+import { applyLighthouseIssues } from "./lighthouse-findings.js";
 import { checkUrlAgainstRobots, isAllowed, type RobotsGroup } from "./checks/robots-checks.js";
 import {
   buildAgentReadinessReport,
@@ -791,6 +792,7 @@ export async function analyzeSite(
     lighthouse = await runLighthouseAudits(
       pickLighthouseUrls(pages, rawOptions.lighthousePageCount ?? DEFAULT_LIGHTHOUSE_PAGE_COUNT)
     );
+    applyLighthouseIssues(pages, lighthouse);
     emitProgress({ phase: "analysis-complete", stage: "lighthouse" });
   }
 

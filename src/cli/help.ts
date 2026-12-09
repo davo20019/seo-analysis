@@ -40,9 +40,10 @@ Audit options:
   --include-path <regex>     Only crawl discovered URLs whose path matches the regex (repeatable)
   --exclude-path <regex>     Skip discovered URLs whose path matches the regex (repeatable)
   --no-sitemap-seed          Do not seed the crawl queue from sitemap URLs
-  --lighthouse               Run optional Lighthouse audits on a small set of crawled pages
+  --lighthouse               Run Lighthouse (mobile, lab) on the start page and one page per
+                             URL template; every failing audit becomes a finding
                              (requires the optional peer dependency: npm i lighthouse)
-  --lighthouse-pages <n>     Number of crawled pages to send through Lighthouse (1-100). Default: 1
+  --lighthouse-pages <n>     Number of pages to send through Lighthouse (1-100). Default: 3
   --crux                     Query Google's CrUX API for real-user Core Web Vitals (requires CRUX_API_KEY env var)
   --agent-readiness          (On by default since v0.9; accepted for compatibility.) AI crawler policy from robots.txt,
                              llms.txt depth and well-known agent endpoints, within the 25-request probe budget

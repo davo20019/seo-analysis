@@ -25,6 +25,7 @@ function legend(): string[] {
     "# Paths are relative to ORIGIN. 'URLS <dir> [n]: a b' means ORIGIN<dir>a and ORIGIN<dir>b (every URL is listed); '.' is the directory itself.",
     "# 'SITE_WIDE ... except [n]: ...' means every crawled HTML page in PAGES except the ones listed.",
     "# Findings are computed from the fetched responses; MESSAGE and AT lines carry the observed values, so there is no need to re-fetch pages to confirm them.",
+    "# LH_* findings come from Lighthouse (--lighthouse): lab data from one simulated mobile load per page.",
     "# ACTION lines rank the FINDING blocks (same code); the fix and affected URLs are in the FINDING block. SOURCES ids refer to the SOURCE lines at the end of the site.",
   ];
 }
@@ -194,6 +195,46 @@ function pagesBlock(report: SiteReport, a: Assessment): string[] {
   return out;
 }
 
+function lighthouseBlock(report: SiteReport, a: Assessment): string[] {
+  const runs = report.lighthouse ?? [];
+  if (runs.length === 0) return [];
+  const first = runs.find((r) => !r.error);
+  const out = [
+    `LIGHTHOUSE pages=${runs.length} form_factor=${first?.formFactor ?? "unknown"} version=${first?.lighthouseVersion ?? "unknown"}` +
+      " (lab data from one simulated load per page; values vary between runs; failing audits are LH_* FINDING blocks)",
+  ];
+  for (const r of runs) {
+    const path = relativeTo(a.origin, r.finalUrl);
+    if (r.error) {
+      out.push(`  LH_PAGE ${path} error=${quoted(r.error)}`);
+      continue;
+    }
+    const s = r.scores;
+    const ms = (v: number | null) => (v === null ? "n/a" : String(Math.round(v)));
+    const m = {
+      largestContentfulPaintMs: ms(r.metrics.largestContentfulPaintMs),
+      firstContentfulPaintMs: ms(r.metrics.firstContentfulPaintMs),
+      totalBlockingTimeMs: ms(r.metrics.totalBlockingTimeMs),
+      speedIndexMs: ms(r.metrics.speedIndexMs),
+      cumulativeLayoutShift: r.metrics.cumulativeLayoutShift,
+    };
+    out.push(
+      `  LH_PAGE ${path} performance=${s.performance ?? "n/a"} accessibility=${s.accessibility ?? "n/a"} best_practices=${s.bestPractices ?? "n/a"} seo=${s.seo ?? "n/a"}` +
+        ` lcp_ms=${m.largestContentfulPaintMs ?? "n/a"} fcp_ms=${m.firstContentfulPaintMs ?? "n/a"} tbt_ms=${m.totalBlockingTimeMs ?? "n/a"} cls=${m.cumulativeLayoutShift ?? "n/a"} si_ms=${m.speedIndexMs ?? "n/a"}`,
+    );
+    if (r.lcpElement) {
+      const phases = r.lcpElement.phases ? ` phases=${quoted(Object.entries(r.lcpElement.phases).map(([k, v]) => `${k}:${v}`).join(","))}` : "";
+      out.push(`    LCP_ELEMENT ${quoted(r.lcpElement.selector ?? r.lcpElement.snippet ?? "")}${r.lcpElement.label ? ` label=${quoted(r.lcpElement.label)}` : ""}${phases}`);
+    }
+    const failing = r.audits ?? [];
+    for (const cat of ["performance", "accessibility", "best-practices", "seo"] as const) {
+      const ids = failing.filter((x) => x.category === cat).map((x) => x.id);
+      if (ids.length > 0) out.push(`    FAILED ${cat} [${ids.length}]: ${ids.join(" ")}`);
+    }
+  }
+  return out;
+}
+
 function policy(a: Assessment): string[] {
   const p = a.policy;
   const out: string[] = [];
@@ -239,6 +280,8 @@ function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext): stri
   for (const f of a.findings) out.push(...finding(f, a, htmlPages, sources));
   if (a.findings.length > 0) out.push("");
   out.push(...pagesBlock(report, a), "");
+  const lh = lighthouseBlock(report, a);
+  if (lh.length > 0) out.push(...lh, "");
   out.push(...policy(a), "");
   out.push(
     `RENDER suggested=${yesNo(a.render.suggested)} rendered=${yesNo(a.render.rendered)} candidates=${a.render.candidates.length}` +

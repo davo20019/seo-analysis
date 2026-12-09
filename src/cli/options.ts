@@ -1,3 +1,4 @@
+import { DEFAULT_LIGHTHOUSE_PAGE_COUNT } from "../crawl/util.js";
 import {
   bool,
   int,
@@ -542,7 +543,7 @@ function parseAudit(argv: string[]): Command {
     htmlReportPath: str(values, "html-report"),
     includePathPatterns: list(values, "include-path"),
     lighthouse: bool(values, "lighthouse"),
-    lighthousePages: int(values, "lighthouse-pages") ?? 1,
+    lighthousePages: int(values, "lighthouse-pages") ?? DEFAULT_LIGHTHOUSE_PAGE_COUNT,
     noContentDedup: bool(values, "no-content-dedup"),
     noLinkGraph: bool(values, "no-link-graph"),
     noPersist: bool(values, "no-persist"),

@@ -208,6 +208,30 @@ export interface LighthouseMetrics {
   interactiveMs: number | null;
 }
 
+/** One failing Lighthouse audit (score below 0.9), with what it found. */
+export interface LighthouseAuditResult {
+  id: string;
+  category: "performance" | "accessibility" | "best-practices" | "seo";
+  title: string;
+  /** 0-1. */
+  score: number;
+  displayValue: string | null;
+  /** The audit's weight in its category score (0 for diagnostics). */
+  weight: number;
+  /** Estimated savings Lighthouse reports, when it does. */
+  savings: { lcpMs?: number; fcpMs?: number; tbtMs?: number; cls?: number; ms?: number; bytes?: number };
+  /** The resources or elements involved, already formatted (at most 10). */
+  items: string[];
+  itemCount: number;
+  docsUrl: string | null;
+}
+
+export interface LighthouseElement {
+  selector: string | null;
+  snippet: string | null;
+  label: string | null;
+}
+
 export interface LighthouseReport {
   requestedUrl: string;
   finalUrl: string;
@@ -215,6 +239,14 @@ export interface LighthouseReport {
   scores: LighthouseScores;
   metrics: LighthouseMetrics;
   error: string | null;
+  lighthouseVersion?: string | null;
+  formFactor?: string | null;
+  /** Every failing audit in the four categories (score < 0.9), worst first. */
+  audits?: LighthouseAuditResult[];
+  /** The LCP element and, when Lighthouse reports them, the LCP phases in ms. */
+  lcpElement?: (LighthouseElement & { phases?: Record<string, number> }) | null;
+  /** The elements that shifted most, with their shift scores. */
+  layoutShifts?: Array<LighthouseElement & { score: number }>;
 }
 
 export interface SiteSummary {

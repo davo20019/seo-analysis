@@ -220,6 +220,41 @@ function findingSection(f: Finding, a: Assessment, htmlPages: string[]): string[
   return out;
 }
 
+function lighthouseSection(report: SiteReport): string[] {
+  const runs = report.lighthouse ?? [];
+  if (runs.length === 0) return [];
+  const out = [
+    "## Lighthouse (lab)",
+    "",
+    "One simulated mobile load per page; values vary between runs. Field data (`--crux`) is what Google uses. Failing audits are listed with the other findings (codes starting with `LH_`).",
+    "",
+    "| Page | Performance | Accessibility | Best practices | SEO | LCP | TBT | CLS |",
+    "|---|---|---|---|---|---|---|---|",
+  ];
+  const na = (v: number | null, f: (n: number) => string = String) => (v === null ? "n/a" : f(v));
+  for (const r of runs) {
+    if (r.error) {
+      out.push(`| ${mdUrl(r.requestedUrl)} | error: ${cell(r.error)} | | | | | | |`);
+      continue;
+    }
+    const s = r.scores;
+    const m = r.metrics;
+    out.push(
+      `| ${mdUrl(r.finalUrl)} | ${na(s.performance)} | ${na(s.accessibility)} | ${na(s.bestPractices)} | ${na(s.seo)} | ${na(m.largestContentfulPaintMs, (v) => `${(v / 1000).toFixed(1)} s`)} | ${na(m.totalBlockingTimeMs, (v) => `${Math.round(v)} ms`)} | ${na(m.cumulativeLayoutShift)} |`,
+    );
+  }
+  out.push("");
+  for (const r of runs) {
+    if (r.error || !r.lcpElement) continue;
+    const phases = r.lcpElement.phases
+      ? ` (${Object.entries(r.lcpElement.phases).map(([k, v]) => `${md(k)} ${v} ms`).join(", ")})`
+      : "";
+    out.push(`- LCP element on ${mdUrl(r.finalUrl)}: ${code(r.lcpElement.selector ?? r.lcpElement.snippet ?? "")}${phases}`);
+  }
+  out.push("");
+  return out;
+}
+
 function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext, heading: string): string[] {
   const htmlPages = htmlPageUrls(report);
   const out = [
@@ -233,6 +268,7 @@ function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext, headi
     ...actionPlan(a),
     ...rootCauses(a),
     ...policyPanel(a),
+    ...lighthouseSection(report),
     "## What this audit can't see",
     "",
     ...a.blindSpots.map((b) => `- ${md(b)}`),

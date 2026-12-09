@@ -78,7 +78,9 @@ function formatLighthouseReport(lighthouse: LighthouseReport[]): string[] {
       return [
         `- ${entry.finalUrl}`,
         `  performance=${entry.scores.performance ?? "n/a"} accessibility=${entry.scores.accessibility ?? "n/a"} best_practices=${entry.scores.bestPractices ?? "n/a"} seo=${entry.scores.seo ?? "n/a"}`,
-        `  lcp_ms=${entry.metrics.largestContentfulPaintMs ?? "n/a"} cls=${entry.metrics.cumulativeLayoutShift ?? "n/a"} tbt_ms=${entry.metrics.totalBlockingTimeMs ?? "n/a"}`
+        `  lcp_ms=${entry.metrics.largestContentfulPaintMs ?? "n/a"} cls=${entry.metrics.cumulativeLayoutShift ?? "n/a"} tbt_ms=${entry.metrics.totalBlockingTimeMs ?? "n/a"}`,
+        ...(entry.lcpElement ? [`  lcp_element=${entry.lcpElement.selector ?? entry.lcpElement.snippet ?? "?"}`] : []),
+        ...((entry.audits ?? []).length > 0 ? [`  failing_audits=${(entry.audits ?? []).map((x) => x.id).join(",")}`] : [])
       ].join("\n");
     })
   ];

@@ -1,0 +1,1048 @@
+{
+ "lighthouseVersion": "12.8.2",
+ "finalDisplayedUrl": "https://example.com/",
+ "fetchTime": "2026-12-09T12:40:43.335Z",
+ "configSettings": {
+  "formFactor": "mobile"
+ },
+ "categories": {
+  "performance": {
+   "score": 0.71,
+   "auditRefs": [
+    {
+     "id": "first-contentful-paint",
+     "weight": 10,
+     "group": "metrics",
+     "acronym": "FCP"
+    },
+    {
+     "id": "largest-contentful-paint",
+     "weight": 25,
+     "group": "metrics",
+     "acronym": "LCP"
+    },
+    {
+     "id": "total-blocking-time",
+     "weight": 30,
+     "group": "metrics",
+     "acronym": "TBT"
+    },
+    {
+     "id": "cumulative-layout-shift",
+     "weight": 25,
+     "group": "metrics",
+     "acronym": "CLS"
+    },
+    {
+     "id": "speed-index",
+     "weight": 10,
+     "group": "metrics",
+     "acronym": "SI"
+    },
+    {
+     "id": "cache-insight",
+     "weight": 0,
+     "group": "hidden"
+    },
+    {
+     "id": "image-delivery-insight",
+     "weight": 0,
+     "group": "hidden"
+    },
+    {
+     "id": "render-blocking-insight",
+     "weight": 0,
+     "group": "hidden"
+    },
+    {
+     "id": "interactive",
+     "weight": 0,
+     "group": "hidden",
+     "acronym": "TTI"
+    },
+    {
+     "id": "render-blocking-resources",
+     "weight": 0,
+     "group": "diagnostics"
+    },
+    {
+     "id": "offscreen-images",
+     "weight": 0,
+     "group": "diagnostics"
+    },
+    {
+     "id": "unused-javascript",
+     "weight": 0,
+     "group": "diagnostics"
+    },
+    {
+     "id": "legacy-javascript",
+     "weight": 0,
+     "group": "diagnostics"
+    },
+    {
+     "id": "uses-long-cache-ttl",
+     "weight": 0,
+     "group": "diagnostics"
+    },
+    {
+     "id": "largest-contentful-paint-element",
+     "weight": 0,
+     "group": "diagnostics"
+    },
+    {
+     "id": "layout-shifts",
+     "weight": 0,
+     "group": "diagnostics"
+    }
+   ]
+  },
+  "accessibility": {
+   "score": 1,
+   "auditRefs": [
+    {
+     "id": "color-contrast",
+     "weight": 7,
+     "group": "a11y-color-contrast"
+    },
+    {
+     "id": "document-title",
+     "weight": 7,
+     "group": "a11y-names-labels"
+    }
+   ]
+  },
+  "best-practices": {
+   "score": 0.79,
+   "auditRefs": [
+    {
+     "id": "third-party-cookies",
+     "weight": 5,
+     "group": "best-practices-general"
+    }
+   ]
+  },
+  "seo": {
+   "score": 0.92,
+   "auditRefs": [
+    {
+     "id": "document-title",
+     "weight": 1,
+     "group": "seo-content"
+    },
+    {
+     "id": "link-text",
+     "weight": 1,
+     "group": "seo-content"
+    }
+   ]
+  }
+ },
+ "audits": {
+  "first-contentful-paint": {
+   "id": "first-contentful-paint",
+   "title": "First Contentful Paint",
+   "description": "First Contentful Paint marks the time at which the first text or image is painted. [Learn more about the First Contentful Paint metric](https://developer.chrome.com/docs/lighthouse/performance/first-contentful-paint/).",
+   "score": 0.64,
+   "scoreDisplayMode": "numeric",
+   "displayValue": "2.6\u00a0s",
+   "numericValue": 2581.47914
+  },
+  "largest-contentful-paint": {
+   "id": "largest-contentful-paint",
+   "title": "Largest Contentful Paint",
+   "description": "Largest Contentful Paint marks the time at which the largest text or image is painted. [Learn more about the Largest Contentful Paint metric](https://developer.chrome.com/docs/lighthouse/performance/lighthouse-largest-contentful-paint/)",
+   "score": 0.02,
+   "scoreDisplayMode": "numeric",
+   "displayValue": "8.2\u00a0s",
+   "numericValue": 8160.86244
+  },
+  "speed-index": {
+   "id": "speed-index",
+   "title": "Speed Index",
+   "description": "Speed Index shows how quickly the contents of a page are visibly populated. [Learn more about the Speed Index metric](https://developer.chrome.com/docs/lighthouse/performance/speed-index/).",
+   "score": 0.89,
+   "scoreDisplayMode": "numeric",
+   "displayValue": "3.4\u00a0s",
+   "numericValue": 3423.7037644081092
+  },
+  "total-blocking-time": {
+   "id": "total-blocking-time",
+   "title": "Total Blocking Time",
+   "description": "Sum of all time periods between FCP and Time to Interactive, when task length exceeded 50ms, expressed in milliseconds. [Learn more about the Total Blocking Time metric](https://developer.chrome.com/docs/lighthouse/performance/lighthouse-total-blocking-time/).",
+   "score": 1,
+   "scoreDisplayMode": "numeric",
+   "displayValue": "0\u00a0ms",
+   "numericValue": 2
+  },
+  "cumulative-layout-shift": {
+   "id": "cumulative-layout-shift",
+   "title": "Cumulative Layout Shift",
+   "description": "Cumulative Layout Shift measures the movement of visible elements within the viewport. [Learn more about the Cumulative Layout Shift metric](https://web.dev/articles/cls).",
+   "score": 1,
+   "scoreDisplayMode": "numeric",
+   "displayValue": "0",
+   "numericValue": 8.669117460191686e-05,
+   "details": {
+    "type": "debugdata",
+    "items": [
+     {
+      "cumulativeLayoutShiftMainFrame": 8.669117460191686e-05,
+      "newEngineResultDiffered": false
+     }
+    ]
+   }
+  },
+  "interactive": {
+   "id": "interactive",
+   "title": "Time to Interactive",
+   "description": "Time to Interactive is the amount of time it takes for the page to become fully interactive. [Learn more about the Time to Interactive metric](https://developer.chrome.com/docs/lighthouse/performance/interactive/).",
+   "score": 0.41,
+   "scoreDisplayMode": "numeric",
+   "displayValue": "8.2\u00a0s",
+   "numericValue": 8160.86244
+  },
+  "third-party-cookies": {
+   "id": "third-party-cookies",
+   "title": "Uses third-party cookies",
+   "description": "Third-party cookies may be blocked in some contexts. [Learn more about preparing for third-party cookie restrictions](https://privacysandbox.google.com/cookies/prepare/overview).",
+   "score": 0,
+   "scoreDisplayMode": "binary",
+   "displayValue": "8 cookies found",
+   "details": {
+    "type": "table",
+    "headings": [
+     {
+      "key": "name",
+      "valueType": "text",
+      "label": "Name"
+     },
+     {
+      "key": "url",
+      "valueType": "url",
+      "label": "URL"
+     }
+    ],
+    "items": [
+     {
+      "name": "CLID",
+      "url": "https://www.clarity.ms/tag/testtag?ref=npm"
+     },
+     {
+      "name": "SM",
+      "url": "https://c.clarity.ms/c.gif"
+     },
+     {
+      "name": "MUID",
+      "url": "https://c.clarity.ms/c.gif"
+     },
+     {
+      "name": "MUID",
+      "url": "https://c.bing.com/c.gif?ctsa=mr&CtsSyncId=A4189851FBAA45D99E3D1ACCE8A30E69&RedC=c.clarity.ms&MXFR=2D5D7ED03BCB68712CAD66FA3FCB668D"
+     },
+     {
+      "name": "MR",
+      "url": "https://c.bing.com/c.gif?ctsa=mr&CtsSyncId=A4189851FBAA45D99E3D1ACCE8A30E69&RedC=c.clarity.ms&MXFR=2D5D7ED03BCB68712CAD66FA3FCB668D"
+     },
+     {
+      "name": "SRM_B",
+      "url": "https://c.bing.com/c.gif?ctsa=mr&CtsSyncId=A4189851FBAA45D99E3D1ACCE8A30E69&RedC=c.clarity.ms&MXFR=2D5D7ED03BCB68712CAD66FA3FCB668D"
+     },
+     {
+      "name": "MR",
+      "url": "https://c.clarity.ms/c.gif?ctsa=mr&CtsSyncId=A4189851FBAA45D99E3D1ACCE8A30E69&MUID=17224154317E616E0344597E305F6045"
+     },
+     {
+      "name": "ANONCHK",
+      "url": "https://c.clarity.ms/c.gif?ctsa=mr&CtsSyncId=A4189851FBAA45D99E3D1ACCE8A30E69&MUID=17224154317E616E0344597E305F6045"
+     }
+    ]
+   }
+  },
+  "largest-contentful-paint-element": {
+   "id": "largest-contentful-paint-element",
+   "title": "Largest Contentful Paint element",
+   "description": "This is the largest contentful element painted within the viewport. [Learn more about the Largest Contentful Paint element](https://developer.chrome.com/docs/lighthouse/performance/lighthouse-largest-contentful-paint/)",
+   "score": 0,
+   "scoreDisplayMode": "metricSavings",
+   "displayValue": "8,160\u00a0ms",
+   "metricSavings": {
+    "LCP": 5650
+   },
+   "details": {
+    "type": "list",
+    "items": [
+     {
+      "type": "table",
+      "headings": [
+       {
+        "key": "node",
+        "valueType": "node",
+        "label": "Element"
+       }
+      ],
+      "items": [
+       {
+        "node": {
+         "type": "node",
+         "lhId": "page-0-P",
+         "path": "1,HTML,1,BODY,0,DIV,0,DIV,4,MAIN,0,DIV,0,DIV,0,SECTION,1,DIV,1,P",
+         "selector": "div.space-y-12 > section.text-center > div.space-y-4 > p.text-lg",
+         "boundingRect": {
+          "top": 317,
+          "bottom": 463,
+          "left": 16,
+          "right": 396,
+          "width": 380,
+          "height": 146
+         },
+         "snippet": "<p class=\"hero\">",
+         "nodeLabel": "Example hero text"
+        }
+       }
+      ]
+     },
+     {
+      "type": "table",
+      "headings": [
+       {
+        "key": "phase",
+        "valueType": "text",
+        "label": "Phase"
+       },
+       {
+        "key": "percent",
+        "valueType": "text",
+        "label": "% of LCP"
+       },
+       {
+        "key": "timing",
+        "valueType": "ms",
+        "label": "Timing"
+       }
+      ],
+      "items": [
+       {
+        "phase": "TTFB",
+        "timing": 614.151,
+        "percent": "8%"
+       },
+       {
+        "phase": "Load Delay",
+        "timing": 0,
+        "percent": "0%"
+       },
+       {
+        "phase": "Load Time",
+        "timing": 0,
+        "percent": "0%"
+       },
+       {
+        "phase": "Render Delay",
+        "timing": 7546.71144,
+        "percent": "92%"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "layout-shifts": {
+   "id": "layout-shifts",
+   "title": "Avoid large layout shifts",
+   "description": "Trimmed. [Learn more](https://developer.chrome.com/docs/lighthouse/)",
+   "score": 1,
+   "scoreDisplayMode": "informative",
+   "displayValue": "1 layout shift found",
+   "metricSavings": {
+    "CLS": 0
+   },
+   "details": {
+    "type": "table",
+    "headings": [
+     {
+      "key": "node",
+      "valueType": "node",
+      "subItemsHeading": {
+       "key": "extra"
+      },
+      "label": "Element"
+     },
+     {
+      "key": "score",
+      "valueType": "numeric",
+      "subItemsHeading": {
+       "key": "cause",
+       "valueType": "text"
+      },
+      "granularity": 0.001,
+      "label": "Layout shift score"
+     }
+    ],
+    "items": [
+     {
+      "node": {
+       "type": "node",
+       "lhId": "page-1-DIV",
+       "path": "1,HTML,1,BODY,0,DIV,0,DIV,3,HEADER,0,DIV,1,DIV",
+       "selector": "div.min-h-screen > header.lg:hidden > div.flex > div.flex",
+       "boundingRect": {
+        "top": 10,
+        "bottom": 46,
+        "left": 312,
+        "right": 396,
+        "width": 84,
+        "height": 36
+       },
+       "snippet": "<p class=\"hero\">",
+       "nodeLabel": "Example hero text"
+      },
+      "score": 8.669117460191686e-05,
+      "subItems": {
+       "type": "subitems",
+       "items": [
+        {
+         "extra": {
+          "type": "url",
+          "value": "https://fonts.gstatic.com/s/inter/v21/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1ZL7W0Q5nw.woff2"
+         },
+         "cause": "Web font loaded"
+        },
+        {
+         "extra": {
+          "type": "url",
+          "value": "https://cdn.fontshare.com/wf/LAFFD4SDUCDVQEXFPDC7C53EQ4ZELWQI/PXCT3G6LO6ICM5I3NTYENYPWJAECAWDD/GHM6WVH6MILNYOOCXHXB5GTSGNTMGXZR.woff2"
+         },
+         "cause": "Web font loaded"
+        },
+        {
+         "extra": {
+          "type": "url",
+          "value": "https://cdn.fontshare.com/wf/NHPGVFYUXYXE33DZ75OIT4JFGHITX5PE/PSUTMASCDJTVPERDYJZPN23BVUFUCQIF/J64QX5IPOHK56I2KYUNBQ5M2XWZEYKYX.woff2"
+         },
+         "cause": "Web font loaded"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "color-contrast": {
+   "id": "color-contrast",
+   "title": "Background and foreground colors have a sufficient contrast ratio",
+   "description": "Low-contrast text is difficult or impossible for many users to read. [Learn how to provide sufficient color contrast](https://dequeuniversity.com/rules/axe/4.10/color-contrast).",
+   "score": 1,
+   "scoreDisplayMode": "binary",
+   "details": {
+    "type": "table",
+    "headings": [
+     {
+      "key": "node",
+      "valueType": "node",
+      "subItemsHeading": {
+       "key": "relatedNode",
+       "valueType": "node"
+      },
+      "label": "Failing Elements"
+     }
+    ],
+    "items": []
+   }
+  },
+  "document-title": {
+   "id": "document-title",
+   "title": "Document has a `<title>` element",
+   "description": "The title gives screen reader users an overview of the page, and search engine users rely on it heavily to determine if a page is relevant to their search. [Learn more about document titles](https://dequeuniversity.com/rules/axe/4.10/document-title).",
+   "score": 1,
+   "scoreDisplayMode": "binary",
+   "details": {
+    "type": "table",
+    "headings": [
+     {
+      "key": "node",
+      "valueType": "node",
+      "subItemsHeading": {
+       "key": "relatedNode",
+       "valueType": "node"
+      },
+      "label": "Failing Elements"
+     }
+    ],
+    "items": []
+   }
+  },
+  "uses-long-cache-ttl": {
+   "id": "uses-long-cache-ttl",
+   "title": "Serve static assets with an efficient cache policy",
+   "description": "A long cache lifetime can speed up repeat visits to your page. [Learn more about efficient cache policies](https://developer.chrome.com/docs/lighthouse/performance/uses-long-cache-ttl/).",
+   "score": 0.5,
+   "scoreDisplayMode": "metricSavings",
+   "displayValue": "4 resources found",
+   "numericValue": 97567.125,
+   "details": {
+    "type": "table",
+    "headings": [
+     {
+      "key": "url",
+      "valueType": "url",
+      "label": "URL"
+     },
+     {
+      "key": "cacheLifetimeMs",
+      "valueType": "ms",
+      "label": "Cache TTL",
+      "displayUnit": "duration"
+     },
+     {
+      "key": "totalBytes",
+      "valueType": "bytes",
+      "label": "Transfer Size",
+      "displayUnit": "kb",
+      "granularity": 1
+     }
+    ],
+    "items": [
+     {
+      "url": "https://auth.example-cdn.com/__/auth/iframe.js",
+      "debugData": {
+       "type": "debugdata",
+       "max-age": 1800
+      },
+      "cacheLifetimeMs": 1800000,
+      "cacheHitProbability": 0.1375,
+      "totalBytes": 95290,
+      "wastedBytes": 82187.625
+     },
+     {
+      "url": "https://scripts.clarity.ms/0.8.78/clarity.js",
+      "debugData": {
+       "type": "debugdata",
+       "public": true,
+       "max-age": 86400
+      },
+      "cacheLifetimeMs": 86400000,
+      "cacheHitProbability": 0.6,
+      "totalBytes": 25777,
+      "wastedBytes": 10310.800000000001
+     },
+     {
+      "url": "https://cdn.fontshare.com/wf/LAFFD4SDUCDVQEXFPDC7C53EQ4ZELWQI/PXCT3G6LO6ICM5I3NTYENYPWJAECAWDD/GHM6WVH6MILNYOOCXHXB5GTSGNTMGXZR.woff2",
+      "debugData": {
+       "type": "debugdata",
+       "public": true,
+       "max-age": 604800
+      },
+      "cacheLifetimeMs": 604800000,
+      "cacheHitProbability": 0.9,
+      "totalBytes": 26270,
+      "wastedBytes": 2626.9999999999995
+     },
+     {
+      "url": "https://cdn.fontshare.com/wf/NHPGVFYUXYXE33DZ75OIT4JFGHITX5PE/PSUTMASCDJTVPERDYJZPN23BVUFUCQIF/J64QX5IPOHK56I2KYUNBQ5M2XWZEYKYX.woff2",
+      "debugData": {
+       "type": "debugdata",
+       "public": true,
+       "max-age": 604800
+      },
+      "cacheLifetimeMs": 604800000,
+      "cacheHitProbability": 0.9,
+      "totalBytes": 24417,
+      "wastedBytes": 2441.6999999999994
+     }
+    ]
+   }
+  },
+  "offscreen-images": {
+   "id": "offscreen-images",
+   "title": "Defer offscreen images",
+   "description": "Consider lazy-loading offscreen and hidden images after all critical resources have finished loading to lower time to interactive. [Learn how to defer offscreen images](https://developer.chrome.com/docs/lighthouse/performance/offscreen-images/).",
+   "score": 0.5,
+   "scoreDisplayMode": "metricSavings",
+   "displayValue": "Est savings of 4\u00a0KiB",
+   "numericValue": 0,
+   "metricSavings": {
+    "FCP": 0,
+    "LCP": 0
+   },
+   "details": {
+    "type": "opportunity",
+    "headings": [
+     {
+      "key": "node",
+      "valueType": "node",
+      "label": ""
+     },
+     {
+      "key": "url",
+      "valueType": "url",
+      "label": "URL"
+     },
+     {
+      "key": "totalBytes",
+      "valueType": "bytes",
+      "label": "Resource Size"
+     },
+     {
+      "key": "wastedBytes",
+      "valueType": "bytes",
+      "label": "Est Savings"
+     }
+    ],
+    "items": [
+     {
+      "node": {
+       "type": "node",
+       "lhId": "1-43-IMG",
+       "path": "1,HTML,1,BODY,0,DIV,0,DIV,4,MAIN,0,DIV,0,DIV,5,SECTION,0,DIV,1,DIV,0,DIV,0,DIV,0,IMG",
+       "selector": "div.w-full > div.rounded-2xl > div.flex > img.w-9",
+       "boundingRect": {
+        "top": 5376,
+        "bottom": 5412,
+        "left": 57,
+        "right": 93,
+        "width": 36,
+        "height": 36
+       },
+       "snippet": "<p class=\"hero\">",
+       "nodeLabel": "Example hero text"
+      },
+      "url": "https://example.com/les-avatar.webp",
+      "requestStartTime": 2224337386.705,
+      "totalBytes": 4560,
+      "wastedBytes": 4560,
+      "wastedPercent": 100
+     }
+    ],
+    "overallSavingsMs": 0,
+    "overallSavingsBytes": 4560
+   }
+  },
+  "render-blocking-resources": {
+   "id": "render-blocking-resources",
+   "title": "Eliminate render-blocking resources",
+   "description": "Resources are blocking the first paint of your page. Consider delivering critical JS/CSS inline and deferring all non-critical JS/styles. [Learn how to eliminate render-blocking resources](https://developer.chrome.com/docs/lighthouse/performance/render-blocking-resources/).",
+   "score": 0,
+   "scoreDisplayMode": "metricSavings",
+   "displayValue": "Est savings of 490\u00a0ms",
+   "numericValue": 486,
+   "metricSavings": {
+    "FCP": 500,
+    "LCP": 500
+   },
+   "details": {
+    "type": "opportunity",
+    "headings": [
+     {
+      "key": "url",
+      "valueType": "url",
+      "label": "URL"
+     },
+     {
+      "key": "totalBytes",
+      "valueType": "bytes",
+      "label": "Transfer Size"
+     },
+     {
+      "key": "wastedMs",
+      "valueType": "timespanMs",
+      "label": "Duration"
+     }
+    ],
+    "items": [
+     {
+      "url": "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap",
+      "totalBytes": 1234,
+      "wastedMs": 813
+     },
+     {
+      "url": "https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap",
+      "totalBytes": 1100,
+      "wastedMs": 794
+     },
+     {
+      "url": "https://example.com/assets/index-BmDO6Ybc.css",
+      "totalBytes": 16394,
+      "wastedMs": 486
+     }
+    ],
+    "overallSavingsMs": 486
+   }
+  },
+  "unused-javascript": {
+   "id": "unused-javascript",
+   "title": "Reduce unused JavaScript",
+   "description": "Reduce unused JavaScript and defer loading scripts until they are required to decrease bytes consumed by network activity. [Learn how to reduce unused JavaScript](https://developer.chrome.com/docs/lighthouse/performance/unused-javascript/).",
+   "score": 0,
+   "scoreDisplayMode": "metricSavings",
+   "displayValue": "Est savings of 121\u00a0KiB",
+   "numericValue": 490,
+   "metricSavings": {
+    "FCP": 150,
+    "LCP": 500
+   },
+   "details": {
+    "type": "opportunity",
+    "headings": [
+     {
+      "key": "url",
+      "valueType": "url",
+      "subItemsHeading": {
+       "key": "source",
+       "valueType": "code"
+      },
+      "label": "URL"
+     },
+     {
+      "key": "totalBytes",
+      "valueType": "bytes",
+      "subItemsHeading": {
+       "key": "sourceBytes"
+      },
+      "label": "Transfer Size"
+     },
+     {
+      "key": "wastedBytes",
+      "valueType": "bytes",
+      "subItemsHeading": {
+       "key": "sourceWastedBytes"
+      },
+      "label": "Est Savings"
+     }
+    ],
+    "items": [
+     {
+      "url": "https://www.googletagmanager.com/gtag/js?l=dataLayer&id=G-TEST000000",
+      "totalBytes": 166234,
+      "wastedBytes": 73294,
+      "wastedPercent": 44.09074972243324
+     },
+     {
+      "url": "https://example.com/assets/vendor-BNY9a-Jv.js",
+      "totalBytes": 118900,
+      "wastedBytes": 50189,
+      "wastedPercent": 42.211025233877294,
+      "subItems": {
+       "type": "subitems",
+       "items": [
+        {
+         "source": "\u2026react-dom/cjs/react-dom-client.production.js",
+         "sourceBytes": 50311,
+         "sourceWastedBytes": 17230
+        },
+        {
+         "source": "\u2026motion-dom/dist/es/projection/node/create-projection-node.mjs",
+         "sourceBytes": 6239,
+         "sourceWastedBytes": 5219
+        },
+        {
+         "source": "\u2026react-router/dist/development/chunk-JZWAC4HX.mjs",
+         "sourceBytes": 10324,
+         "sourceWastedBytes": 5144
+        },
+        {
+         "source": "\u2026canvas-confetti/dist/confetti.module.mjs",
+         "sourceBytes": 3386,
+         "sourceWastedBytes": 2744
+        },
+        {
+         "source": "\u2026@firebase/messaging/dist/esm/index.esm.js",
+         "sourceBytes": 3499,
+         "sourceWastedBytes": 2721
+        }
+       ]
+      }
+     }
+    ],
+    "overallSavingsMs": 490,
+    "overallSavingsBytes": 123483
+   }
+  },
+  "legacy-javascript": {
+   "id": "legacy-javascript",
+   "title": "Avoid serving legacy JavaScript to modern browsers",
+   "description": "Trimmed. [Learn more](https://developer.chrome.com/docs/lighthouse/)",
+   "score": 0.5,
+   "scoreDisplayMode": "metricSavings",
+   "displayValue": "",
+   "numericValue": 0,
+   "metricSavings": {
+    "FCP": 0,
+    "LCP": 0
+   },
+   "details": {
+    "type": "opportunity",
+    "headings": [
+     {
+      "key": "url",
+      "valueType": "url",
+      "subItemsHeading": {
+       "key": "location",
+       "valueType": "source-location"
+      },
+      "label": "URL"
+     },
+     {
+      "key": null,
+      "valueType": "code",
+      "subItemsHeading": {
+       "key": "signal"
+      },
+      "label": ""
+     },
+     {
+      "key": "wastedBytes",
+      "valueType": "bytes",
+      "label": "Est Savings"
+     }
+    ],
+    "items": [
+     {
+      "url": "https://apis.google.com/_/scs/abc-static/_/js/k=gapi.lb.en.smUXTMp7CeY.O/m=gapi_iframes/rt=j/sv=1/d=1/ed=1/rs=AHpOoo_-UMASGI-dbLvJPxfO6N46l3l46A/cb=gapi.loaded_0?le=scs",
+      "wastedBytes": 0,
+      "subItems": {
+       "type": "subitems",
+       "items": [
+        {
+         "signal": "@babel/plugin-transform-regenerator",
+         "location": {
+          "type": "source-location",
+          "url": "https://apis.google.com/_/scs/abc-static/_/js/k=gapi.lb.en.smUXTMp7CeY.O/m=gapi_iframes/rt=j/sv=1/d=1/ed=1/rs=AHpOoo_-UMASGI-dbLvJPxfO6N46l3l46A/cb=gapi.loaded_0?le=scs",
+          "urlProvider": "network",
+          "line": 38,
+          "column": 35
+         }
+        }
+       ]
+      },
+      "totalBytes": 0
+     },
+     {
+      "url": "https://www.googletagmanager.com/gtag/js?l=dataLayer&id=G-TEST000000",
+      "wastedBytes": 0,
+      "subItems": {
+       "type": "subitems",
+       "items": [
+        {
+         "signal": "@babel/plugin-transform-regenerator",
+         "location": {
+          "type": "source-location",
+          "url": "https://www.googletagmanager.com/gtag/js?l=dataLayer&id=G-TEST000000",
+          "urlProvider": "network",
+          "line": 200,
+          "column": 376
+         }
+        }
+       ]
+      },
+      "totalBytes": 0
+     }
+    ],
+    "overallSavingsMs": 0,
+    "overallSavingsBytes": 0
+   }
+  },
+  "link-text": {
+   "id": "link-text",
+   "title": "Links do not have descriptive text",
+   "description": "Descriptive link text helps search engines understand your content. [Learn how to make links more accessible](https://developer.chrome.com/docs/lighthouse/seo/link-text/).",
+   "score": 0,
+   "scoreDisplayMode": "binary",
+   "displayValue": "1 link found",
+   "details": {
+    "type": "table",
+    "headings": [
+     {
+      "key": "href",
+      "valueType": "url",
+      "label": "Link destination"
+     },
+     {
+      "key": "text",
+      "valueType": "text",
+      "label": "Link Text"
+     }
+    ],
+    "items": [
+     {
+      "href": "https://example.com/dashboard",
+      "text": "Start",
+      "textLang": "en"
+     }
+    ]
+   }
+  },
+  "cache-insight": {
+   "id": "cache-insight",
+   "title": "Use efficient cache lifetimes",
+   "description": "A long cache lifetime can speed up repeat visits to your page. [Learn more](https://web.dev/uses-long-cache-ttl/).",
+   "score": 0,
+   "scoreDisplayMode": "metricSavings",
+   "displayValue": "Est savings of 96\u00a0KiB",
+   "metricSavings": {
+    "FCP": 0,
+    "LCP": 500
+   },
+   "details": {
+    "type": "table",
+    "headings": [
+     {
+      "key": "url",
+      "valueType": "url",
+      "label": "Request"
+     },
+     {
+      "key": "cacheLifetimeMs",
+      "valueType": "ms",
+      "label": "Cache TTL",
+      "displayUnit": "duration"
+     },
+     {
+      "key": "totalBytes",
+      "valueType": "bytes",
+      "label": "Transfer Size",
+      "displayUnit": "kb",
+      "granularity": 1
+     }
+    ],
+    "items": [
+     {
+      "url": "https://auth.example-cdn.com/__/auth/iframe.js",
+      "cacheLifetimeMs": 1800000,
+      "totalBytes": 95290,
+      "wastedBytes": 82187.625
+     },
+     {
+      "url": "https://scripts.clarity.ms/0.8.78/clarity.js",
+      "cacheLifetimeMs": 86400000,
+      "totalBytes": 25777,
+      "wastedBytes": 10310.800000000001
+     },
+     {
+      "url": "https://cdn.fontshare.com/wf/LAFFD4SDUCDVQEXFPDC7C53EQ4ZELWQI/PXCT3G6LO6ICM5I3NTYENYPWJAECAWDD/GHM6WVH6MILNYOOCXHXB5GTSGNTMGXZR.woff2",
+      "cacheLifetimeMs": 604800000,
+      "totalBytes": 26270,
+      "wastedBytes": 2626.9999999999995
+     },
+     {
+      "url": "https://cdn.fontshare.com/wf/NHPGVFYUXYXE33DZ75OIT4JFGHITX5PE/PSUTMASCDJTVPERDYJZPN23BVUFUCQIF/J64QX5IPOHK56I2KYUNBQ5M2XWZEYKYX.woff2",
+      "cacheLifetimeMs": 604800000,
+      "totalBytes": 24417,
+      "wastedBytes": 2441.6999999999994
+     },
+     {
+      "url": "https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap",
+      "cacheLifetimeMs": 86400000,
+      "totalBytes": 1100,
+      "wastedBytes": 440
+     }
+    ]
+   }
+  },
+  "image-delivery-insight": {
+   "id": "image-delivery-insight",
+   "title": "Improve image delivery",
+   "description": "Reducing the download time of images can improve the perceived load time of the page and LCP. [Learn more about optimizing image size](https://developer.chrome.com/docs/lighthouse/performance/uses-optimized-images/)",
+   "score": 0.5,
+   "scoreDisplayMode": "metricSavings",
+   "displayValue": "Est savings of 4\u00a0KiB",
+   "metricSavings": {
+    "FCP": 0,
+    "LCP": 0
+   },
+   "details": {
+    "type": "table",
+    "headings": [
+     {
+      "key": "url",
+      "valueType": "url",
+      "label": "URL",
+      "subItemsHeading": {
+       "key": "reason",
+       "valueType": "text"
+      }
+     },
+     {
+      "key": "totalBytes",
+      "valueType": "bytes",
+      "label": "Resource Size"
+     },
+     {
+      "key": "wastedBytes",
+      "valueType": "bytes",
+      "label": "Est Savings",
+      "subItemsHeading": {
+       "key": "wastedBytes",
+       "valueType": "bytes"
+      }
+     }
+    ],
+    "items": [
+     {
+      "url": "https://example.com/les-avatar.webp",
+      "totalBytes": 4560,
+      "wastedBytes": 4344,
+      "subItems": {
+       "type": "subitems",
+       "items": [
+        {
+         "reason": "This image file is larger than it needs to be (128x128) for its displayed dimensions (36x36). Use responsive images to reduce the image download size.",
+         "wastedBytes": 4199
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "render-blocking-insight": {
+   "id": "render-blocking-insight",
+   "title": "Render blocking requests",
+   "description": "Requests are blocking the page's initial render, which may delay LCP. [Deferring or inlining](https://web.dev/learn/performance/understanding-the-critical-path#render-blocking_resources) can move these network requests out of the critical path.",
+   "score": 0,
+   "scoreDisplayMode": "metricSavings",
+   "displayValue": "Est savings of 820\u00a0ms",
+   "metricSavings": {
+    "FCP": 800,
+    "LCP": 800
+   },
+   "details": {
+    "type": "table",
+    "headings": [
+     {
+      "key": "url",
+      "valueType": "url",
+      "label": "URL"
+     },
+     {
+      "key": "totalBytes",
+      "valueType": "bytes",
+      "label": "Transfer Size"
+     },
+     {
+      "key": "wastedMs",
+      "valueType": "timespanMs",
+      "label": "Duration"
+     }
+    ],
+    "items": [
+     {
+      "url": "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap",
+      "totalBytes": 1234,
+      "wastedMs": 819
+     },
+     {
+      "url": "https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap",
+      "totalBytes": 1100,
+      "wastedMs": 799
+     },
+     {
+      "url": "https://example.com/assets/index-BmDO6Ybc.css",
+      "totalBytes": 16394,
+      "wastedMs": 492
+     }
+    ]
+   }
+  }
+ }
+}

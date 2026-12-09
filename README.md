@@ -85,7 +85,7 @@ cannot see.
 
 ## What It Checks
 
-The catalog has 214 issue codes (`seo-audit codes` lists them; `seo-audit
+The catalog has 246 issue codes (`seo-audit codes` lists them; `seo-audit
 explain <CODE>` prints why it matters, the fix, stack-specific fixes and
 sources). Each code belongs to one pillar and carries an evidence level.
 
@@ -324,8 +324,11 @@ seo-audit https://example.com --include-path '^/blog'
 # Skip utility or archive paths
 seo-audit https://example.com --exclude-path '/tag/' --exclude-path '/page/[0-9]+'
 
-# Add Lighthouse for a few representative pages
-seo-audit https://example.com --lighthouse --lighthouse-pages 3
+# Add Lighthouse: the start page plus one page per URL template (3 by default).
+# Every failing audit becomes a finding (LH_* codes) with the resources or
+# elements involved, estimated savings and a stack-specific fix; the LCP
+# element and its phases are reported per page.
+seo-audit https://example.com --lighthouse --lighthouse-pages 5
 
 # Override the User-Agent string sent by the crawler
 seo-audit https://example.com --user-agent "Mozilla/5.0 (compatible; MyCrawler/1.0)"
@@ -827,6 +830,24 @@ manageable. Delete the `crawls/<host>/` folder in the config directory if you
 ever want to reset.
 
 ## CHANGELOG
+
+### v0.9.1 (unreleased)
+
+- **Changed:** `--lighthouse` keeps everything Lighthouse finds, not just the
+  scores. Every failing audit in performance, accessibility, best practices and
+  SEO becomes a finding with the resources or elements involved and the
+  estimated savings: 23 performance audits get their own code and fix (e.g.
+  `LH_RENDER_BLOCKING_RESOURCES`, `LH_UNUSED_JAVASCRIPT`), the rest fall back
+  to one code per category. Lab LCP, FCP, TBT and CLS over Google's thresholds
+  are findings too (`LH_LAB_*`), with the LCP element and its phases and the
+  elements that shifted most.
+- **Changed:** `--lighthouse` runs on the start page plus one page per URL
+  template, biggest templates first, and defaults to 3 pages (was the first
+  crawled page only).
+- **Changed:** an issue catalog of 246 codes (32 new `LH_*` codes).
+- **Added:** a `LIGHTHOUSE` block in `--format agent` and a Lighthouse section
+  in `--format markdown` with per-page scores, metrics, the LCP element and
+  the failing audit ids.
 
 ### v0.9.0 — 2026-12-08
 

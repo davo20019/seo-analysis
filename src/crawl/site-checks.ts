@@ -509,22 +509,47 @@ export function buildSummary(
   };
 }
 
-export function pickLighthouseUrls(pages: PageReport[], maxPages: number): string[] {
-  const urls: string[] = [];
-
-  for (const page of pages) {
-    if (page.status < 200 || page.status >= 400 || !isHtmlContentType(page.contentType)) {
-      continue;
-    }
-
-    urls.push(page.finalUrl);
-
-    if (urls.length >= maxPages) {
-      break;
-    }
+/**
+ * Template signature of a URL path: "/" for the homepage, otherwise the path
+ * with its last segment replaced ("/blog/a-post" → "/blog/*", "/en/sounds/b" →
+ * "/en/sounds/*", "/about" → "/*").
+ */
+export function lighthouseTemplateKey(url: string): string {
+  let path: string;
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    return url;
   }
+  const segments = path.split("/").filter(Boolean);
+  if (segments.length === 0) return "/";
+  return `/${[...segments.slice(0, -1), "*"].join("/")}`;
+}
 
-  return urls;
+/**
+ * Pages to run Lighthouse on: the start page first, then one page from each URL
+ * template, biggest templates first, so a few runs cover the layouts most pages use.
+ */
+export function pickLighthouseUrls(pages: PageReport[], maxPages: number): string[] {
+  const eligible = pages.filter(
+    (page) => page.status >= 200 && page.status < 400 && isHtmlContentType(page.contentType),
+  );
+  const groups = new Map<string, { first: string; size: number; order: number }>();
+  for (const page of eligible) {
+    const key = lighthouseTemplateKey(page.finalUrl);
+    const group = groups.get(key);
+    if (group) group.size += 1;
+    else groups.set(key, { first: page.finalUrl, size: 1, order: groups.size });
+  }
+  const urls: string[] = [];
+  const start = eligible[0]?.finalUrl;
+  if (start) urls.push(start);
+  const ranked = [...groups.values()].sort((a, b) => b.size - a.size || a.order - b.order);
+  for (const group of ranked) {
+    if (urls.length >= maxPages) break;
+    if (!urls.includes(group.first)) urls.push(group.first);
+  }
+  return urls.slice(0, maxPages);
 }
 
 export function applyKeywordMatches(page: PageReport, keywords: string[]): void {

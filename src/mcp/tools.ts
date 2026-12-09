@@ -100,6 +100,12 @@ const auditSite: ToolDef = {
         description: "true renders every page with headless Chromium (needs Playwright); \"auto\" renders only if pages look client-rendered.",
         oneOf: [{ type: "boolean" }, { type: "string", enum: ["auto"] }],
       },
+      lighthouse: {
+        type: "boolean",
+        default: false,
+        description: "Run Lighthouse (mobile, lab) on the start page and one page per URL template; failing audits become LH_* findings. Needs `npm i lighthouse` and Chrome. Adds about 10-20 s per page.",
+      },
+      lighthousePages: { type: "integer", minimum: 1, maximum: 100, default: 3, description: "Pages to run Lighthouse on." },
       agentReadiness: { type: "boolean", default: true, description: "AI-bot policy, llms.txt depth and well-known agent endpoints (on by default; stays within the 25-request probe budget)." },
       probes: { type: "boolean", default: true, description: "Default origin probes (soft-404 baseline, well-known endpoints, markdown negotiation). false = --no-probes." },
       probeAiUserAgents: {
@@ -133,6 +139,10 @@ const auditSite: ToolDef = {
       includePathPatterns,
       excludePathPatterns,
       sampleSitemap: args.sampleSitemap === true,
+      lighthouse: args.lighthouse === true,
+      ...(args.lighthouse === true && typeof args.lighthousePages === "number" && Number.isInteger(args.lighthousePages)
+        ? { lighthousePageCount: Math.min(100, Math.max(1, args.lighthousePages)) }
+        : {}),
       onProgress: (e) => {
         if (e.phase === "page-complete") ctx.progress(e.crawledPages, e.maxPages ?? undefined, `Crawled ${e.crawledPages} page(s)`);
       },

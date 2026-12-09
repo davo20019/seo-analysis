@@ -107,7 +107,7 @@ describe("parseCommandLine: audit", () => {
     expect(o.maxPages).toBe(10);
     expect(o.timeoutMs).toBe(10_000);
     expect(o.retries).toBe(2);
-    expect(o.lighthousePages).toBe(1);
+    expect(o.lighthousePages).toBe(3);
     expect(o.topTerms).toBe(20);
     expect(o.seedSitemap).toBe(true);
     expect(o.concurrency).toBeNull();
