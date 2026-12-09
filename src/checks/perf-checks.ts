@@ -33,7 +33,7 @@ interface ImgCandidate {
   inCarousel: boolean;
 }
 
-function isEligible(el: DomNode, inHeaderNav: boolean): boolean {
+function isEligible(el: DomNode, inChrome: boolean): boolean {
   const a = el.attribs ?? {};
   const src = (a.src ?? "").trim();
   const srcset = (a.srcset ?? "").trim();
@@ -42,9 +42,10 @@ function isEligible(el: DomNode, inHeaderNav: boolean): boolean {
   const w = declaredSize(a.width);
   const h = declaredSize(a.height);
   if ((w !== null && w <= 1) || (h !== null && h <= 1)) return false;
-  if (inHeaderNav) {
-    if ((w !== null && w < 100) || (h !== null && h < 100)) return false;
-    // Logos and icons in the site header are rarely the LCP element.
+  // An image declared under 100px on a side is an icon or avatar, not the LCP element.
+  if ((w !== null && w < 100) || (h !== null && h < 100)) return false;
+  if (inChrome) {
+    // Logos and icons in the site header, nav or footer are rarely the LCP element.
     const hint = `${a.class ?? ""} ${a.id ?? ""} ${a.alt ?? ""} ${src}`;
     if (/logo|icon/i.test(hint)) return false;
   }
@@ -61,7 +62,7 @@ export function findLikelyLcpImage($: CheerioAPI, ogImage: string | null, baseUr
   let ogMatch: ImgCandidate | null = null;
 
   // Custom walk: we need header/nav/main/carousel ancestry, which the generic walker doesn't track.
-  type Frame = [DomNode, boolean, boolean, boolean, boolean]; // node, inHeaderNav, inMain, inCarousel, hidden
+  type Frame = [DomNode, boolean, boolean, boolean, boolean]; // node, inChrome (header/nav/footer), inMain, inCarousel, hidden
   const stack: Frame[] = [];
   const push = (n: DomNode, hn: boolean, m: boolean, c: boolean, hid: boolean) => {
     const kids = n.children;
@@ -77,7 +78,7 @@ export function findLikelyLcpImage($: CheerioAPI, ogImage: string | null, baseUr
     if (name === "template" || name === "head" || name === "noscript") continue;
     const a = el.attribs ?? {};
     const hidden = hid0 || a.hidden !== undefined || (a.style !== undefined && /display\s*:\s*none/i.test(a.style));
-    const hn = hn0 || name === "header" || name === "nav";
+    const hn = hn0 || name === "header" || name === "nav" || name === "footer";
     const m = m0 || name === "main" || (a.role ?? "").trim().toLowerCase() === "main";
     const c = c0 || CAROUSEL.test(a.class ?? "") || CAROUSEL.test(a.id ?? "");
     if (name === "img" && !hidden) {

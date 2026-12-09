@@ -46,6 +46,18 @@ describe("findLikelyLcpImage", () => {
 });
 
 describe("checkLcpImageLazy", () => {
+  it("ignores a small lazy footer logo when the page has no content image", () => {
+    const $ = load(`<html><body><header><img src="/logo.svg" alt="Site Logo" width="32" height="32" loading="eager"></header>
+      <main><h1>Hello</h1><p>Text only.</p></main>
+      <footer><img src="/logo.svg" alt="Site Logo" width="28" height="28" loading="lazy"></footer></body></html>`);
+    expect(checkLcpImageLazy($, null, BASE)).toEqual([]);
+  });
+
+  it("ignores small lazy images anywhere", () => {
+    const $ = load(`<html><body><main><img src="/avatar.jpg" width="48" height="48" loading="lazy"></main></body></html>`);
+    expect(checkLcpImageLazy($, null, BASE)).toEqual([]);
+  });
+
   it("stays silent when the likely LCP image is not lazy", () => {
     const $ = load(`<html><body><main><img src="/hero.jpg" fetchpriority="high"><img src="/b.jpg" loading="lazy"></main></body></html>`);
     expect(checkLcpImageLazy($, null, BASE)).toEqual([]);
