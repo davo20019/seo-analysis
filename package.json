@@ -26,7 +26,14 @@
     "playwright",
     "headless",
     "cli",
-    "open-source"
+    "open-source",
+    "mcp",
+    "ai-agents",
+    "aeo",
+    "geo",
+    "llms-txt",
+    "agent-readiness",
+    "claude-code"
   ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -41,6 +48,9 @@
   },
   "files": [
     "dist",
+    "schema",
+    "skills",
+    "AGENTS.md",
     "README.md",
     "LICENSE"
   ],

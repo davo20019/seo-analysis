@@ -1,0 +1,55 @@
+---
+name: seo-audit
+description: Audit a website for technical SEO, AI search readiness (AEO/GEO, llms.txt, AI crawler access) and agent usability with the seo-audit CLI. Use when the user asks to audit, check or fix a site's SEO, AI search visibility, robots.txt for AI bots, or to write an SEO report for a client.
+---
+
+# seo-audit
+
+Run the audit and use its output as the analysis. It already scores the site,
+ranks a fix-first plan, groups repeated findings into root causes and names
+the file or setting to change for the detected stack.
+
+## Steps
+
+1. Audit (25 pages is a good default; add `--agent-readiness` for AI search work):
+
+   ```bash
+   npx -y @davo20019/seo-audit https://example.com --max-pages 25 --agent-readiness --format agent
+   ```
+
+   If the site is a JavaScript app, add `--render auto`.
+
+2. Read the output top-down: `SCORE` and `GATE` lines, then `PLAN` /
+   `ACTION` (already ranked), then `ROOT_CAUSE`. Fix in that order. A
+   `SITE_WIDE` finding is one change at the server, CDN or framework config,
+   not one per page.
+
+3. Drill down without crawling again:
+
+   ```bash
+   npx -y @davo20019/seo-audit issues --last https://example.com --code <CODE> --format agent
+   npx -y @davo20019/seo-audit explain <CODE>
+   ```
+
+4. After making fixes, re-run step 1 and compare:
+
+   ```bash
+   npx -y @davo20019/seo-audit diff https://example.com
+   ```
+
+5. For a client deliverable:
+
+   ```bash
+   npx -y @davo20019/seo-audit report --last https://example.com --format markdown --output audit.md
+   ```
+
+## Rules
+
+- Do not describe the AEO score as a prediction of AI citations. It measures
+  whether AI answer engines can access, read and attribute the pages.
+- `practitioner` evidence findings are suggestions, not requirements; say so.
+- The audit only sees the crawled pages and public responses. Read the
+  `CANT_SEE` and `COVERAGE_NOTE` lines before claiming site-wide results.
+- Exit code 1 means `--fail-on` tripped, 2 a usage error, 3 a runtime error.
+
+See AGENTS.md in the package for every format, flag and tag.
