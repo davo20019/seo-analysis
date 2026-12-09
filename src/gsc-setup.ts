@@ -1,7 +1,7 @@
+import { configDir } from "./config-dir.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { chmod, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 
@@ -11,7 +11,7 @@ const execFileAsync = promisify(execFile);
 
 const SA_NAME = "seo-audit-bot";
 const SA_DISPLAY = "SEO Audit Bot";
-const KEY_DIR = resolve(homedir(), ".config", "seo-audit");
+const KEY_DIR = configDir();
 const KEY_PATH = resolve(KEY_DIR, "gsc-key.json");
 const GSC_USERS_URL = "https://search.google.com/search-console/users";
 const SA_CONSOLE_URL = "https://console.cloud.google.com/iam-admin/serviceaccounts";
@@ -277,14 +277,23 @@ function printManualInstructions(): void {
   console.log("  4. Skip the \"Grant access\" step (no GCP roles needed).");
   console.log("  5. Open the new service account → \"Keys\" tab → \"Add key\" → \"JSON\".");
   console.log(`  6. Save the downloaded JSON to ${KEY_PATH}`);
-  console.log("     (mkdir -p -m 700 ~/.config/seo-audit && mv ~/Downloads/*.json ~/.config/seo-audit/gsc-key.json)");
-  console.log("  7. chmod 700 ~/.config/seo-audit && chmod 600 ~/.config/seo-audit/gsc-key.json");
+  if (process.platform === "win32") {
+    console.log(`     (PowerShell: New-Item -ItemType Directory -Force "${KEY_DIR}"; Move-Item $HOME\\Downloads\\*.json "${KEY_PATH}")`);
+    console.log("  7. Keep the key private: it sits in your user profile, readable only by your account by default.");
+  } else {
+    console.log(`     (mkdir -p -m 700 "${KEY_DIR}" && mv ~/Downloads/*.json "${KEY_PATH}")`);
+    console.log(`  7. chmod 700 "${KEY_DIR}" && chmod 600 "${KEY_PATH}"`);
+  }
   console.log("");
   console.log("Then grant the service-account email Restricted access in Search Console:");
   console.log(`  ${GSC_USERS_URL}`);
   console.log("");
   console.log("Finally:");
-  console.log(`  export GOOGLE_APPLICATION_CREDENTIALS=${KEY_PATH}`);
+  console.log(
+    process.platform === "win32"
+      ? `  $env:GOOGLE_APPLICATION_CREDENTIALS = "${KEY_PATH}"`
+      : `  export GOOGLE_APPLICATION_CREDENTIALS="${KEY_PATH}"`,
+  );
   console.log("  seo-audit https://your-site.com --gsc");
 }
 
