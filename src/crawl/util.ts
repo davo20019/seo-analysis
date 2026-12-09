@@ -280,9 +280,16 @@ export function isIndexableHtmlPage(page: PageReport): boolean {
     page.status >= 200 &&
     page.status < 400 &&
     isHtmlContentType(page.contentType) &&
-    !pageHasIssue(page, "ROBOTS_NOINDEX") &&
+    !hasNoindex(page) &&
     !pageHasIssue(page, "URL_REDIRECTS_OFFSITE")
   );
+}
+
+/** Issue codes that mean a page asked not to be indexed (meta or header level). */
+export const NOINDEX_ISSUE_CODES = ["ROBOTS_NOINDEX", "HEADER_X_ROBOTS_NOINDEX"];
+
+export function hasNoindex(page: PageReport): boolean {
+  return pageHasAnyIssue(page, NOINDEX_ISSUE_CODES);
 }
 
 /**

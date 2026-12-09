@@ -3,6 +3,7 @@ import type { PageTextContent } from "../keywords.js";
 import type { DuplicateGroup, InfrastructureReport, PageReport, Severity, SiteSummary } from "../types.js";
 import {
   buildPageLookup,
+  hasNoindex,
   getPrimaryLangTag,
   isHtmlContentType,
   isIndexableHtmlPage,
@@ -371,7 +372,7 @@ export function buildSummary(
   return {
     crawledPages: pages.length,
     issueTotals,
-    pagesWithNoindex: pages.filter((page) => pageHasIssue(page, "ROBOTS_NOINDEX")).length,
+    pagesWithNoindex: pages.filter(hasNoindex).length,
     pagesMissingTitle: pages.filter((page) => pageHasIssue(page, "TITLE_MISSING")).length,
     pagesMissingDescription: pages.filter((page) =>
       pageHasIssue(page, "META_DESCRIPTION_MISSING")

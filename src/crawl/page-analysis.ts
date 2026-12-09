@@ -18,6 +18,7 @@ import { checkJsonLdValidation } from "../checks/schema-checks.js";
 import { runExtractions } from "../extract.js";
 import type { ExtractionRule, HreflangAlternate, Issue, PageReport } from "../types.js";
 import { fetchTextWithRetry, type FetchOptions, type FetchResult } from "./http.js";
+import { countWords, extractVisibleText } from "./text.js";
 import {
   DEFAULT_USER_AGENT,
   HREFLANG_PATTERN,
@@ -134,6 +135,65 @@ export function extractHreflangData($: ReturnType<typeof load>, baseUrl: string)
   };
 }
 
+/** Base URL for relative references: `<base href>` resolved against the page URL. */
+export function resolveDocumentBase($: ReturnType<typeof load>, pageUrl: string): string {
+  const rawBase = $("base[href]").first().attr("href")?.trim();
+
+  if (!rawBase) {
+    return pageUrl;
+  }
+
+  try {
+    const base = new URL(rawBase, pageUrl);
+    return ["http:", "https:"].includes(base.protocol) ? base.toString() : pageUrl;
+  } catch {
+    return pageUrl;
+  }
+}
+
+/**
+ * Combined robots meta directives. `robots` applies to all crawlers and
+ * `googlebot` to Google; either one carrying `noindex` (or `none`) makes the
+ * page non-indexable for Google.
+ */
+export function extractRobotsDirectives($: ReturnType<typeof load>): { content: string | null; noindex: boolean } {
+  const collect = (name: string): string[] =>
+    $(`meta[name="${name}" i]`)
+      .map((_, element) => $(element).attr("content")?.trim() ?? "")
+      .get()
+      .filter(Boolean);
+  const robots = collect("robots");
+  const googlebot = collect("googlebot");
+  const directives = [...robots, ...googlebot]
+    .flatMap((value) => value.toLowerCase().split(/[\s,]+/))
+    .filter(Boolean);
+  const content = robots.length > 0 ? robots.join(", ") : googlebot.length > 0 ? googlebot.join(", ") : null;
+
+  return {
+    content,
+    noindex: directives.includes("noindex") || directives.includes("none")
+  };
+}
+
+/** Links whose only content is images with alt="" and no other accessible name. */
+export function countImageLinksWithoutText($: ReturnType<typeof load>): number {
+  return $("a[href]")
+    .toArray()
+    .filter((element) => {
+      const link = $(element);
+      if (link.text().trim()) return false;
+      if (link.attr("aria-label")?.trim() || link.attr("aria-labelledby")?.trim() || link.attr("title")?.trim()) {
+        return false;
+      }
+      const images = link.find("img");
+      if (images.length === 0) return false;
+      return images.toArray().every((image) => {
+        const alt = $(image).attr("alt");
+        return alt !== undefined && alt.trim() === "";
+      });
+    }).length;
+}
+
 export function analyzeHtml(
   requestedUrl: string,
   response: FetchResult,
@@ -152,26 +212,30 @@ export function analyzeHtml(
   const finalUrl = stripHash(response.finalUrl);
   const effectiveHosts = allowedHosts;
 
-  const title = $("title").first().text().replace(/\s+/g, " ").trim() || null;
-  const titleCount = $("title").length;
+  // Relative URLs resolve against <base href> when present.
+  const documentBaseUrl = resolveDocumentBase($, finalUrl);
+  // <title> inside inline SVG/MathML is an accessible name, not the page title.
+  const titleElements = $("title").filter((_, element) => $(element).closest("svg, math").length === 0);
+  const title = titleElements.first().text().replace(/\s+/g, " ").trim() || null;
+  const titleCount = titleElements.length;
   const metaDescription =
-    $('meta[name="description"]').attr("content")?.replace(/\s+/g, " ").trim() || null;
-  const canonical = resolveCanonical($('link[rel="canonical"]').attr("href"), finalUrl);
+    $('meta[name="description" i]').attr("content")?.replace(/\s+/g, " ").trim() || null;
+  const canonical = resolveCanonical($('link[rel="canonical" i]').attr("href"), documentBaseUrl);
   const htmlLang = $("html").attr("lang")?.trim() || null;
   const expectedLocale = inferExpectedLocale(finalUrl);
-  const hreflang = extractHreflangData($, finalUrl);
-  const robotsMeta = $('meta[name="robots"]').attr("content")?.trim() || null;
+  const hreflang = extractHreflangData($, documentBaseUrl);
+  const robotsDirectives = extractRobotsDirectives($);
+  const robotsMeta = robotsDirectives.content;
   const h1s = $("h1")
     .map((_, element) => $(element).text().replace(/\s+/g, " ").trim())
     .get()
     .filter(Boolean);
   const images = $("img");
+  // Only a missing alt attribute is "missing": alt="" marks a decorative image.
   const imagesMissingAlt = images
     .toArray()
-    .filter((element) => {
-      const alt = $(element).attr("alt");
-      return alt === undefined || alt.trim() === "";
-    }).length;
+    .filter((element) => $(element).attr("alt") === undefined).length;
+  const imageLinksWithoutText = countImageLinksWithoutText($);
   const openGraph = {
     title: $('meta[property="og:title"]').attr("content")?.trim() || null,
     description: $('meta[property="og:description"]').attr("content")?.trim() || null,
@@ -191,8 +255,8 @@ export function analyzeHtml(
     .map((_, element) => $(element).html() ?? "")
     .get();
   const schemaTypes = extractSchemaTypes(ldScripts);
-  const bodyText = $("body").text().replace(/\s+/g, " ").trim();
-  const wordCount = bodyText ? bodyText.split(" ").length : 0;
+  const bodyText = extractVisibleText($);
+  const wordCount = countWords(bodyText);
 
   let internalLinks = 0;
   let internalLinksWithoutAnchorText = 0;
@@ -209,7 +273,7 @@ export function analyzeHtml(
     }
 
     try {
-      const resolved = new URL(rawHref, finalUrl);
+      const resolved = new URL(rawHref, documentBaseUrl);
 
       if (shouldSkipUrl(resolved)) {
         return;
@@ -511,7 +575,7 @@ export function analyzeHtml(
     );
   }
 
-  if (robotsMeta?.toLowerCase().includes("noindex")) {
+  if (robotsDirectives.noindex) {
     pushIssue(
       issues,
       makeIssue(
@@ -531,6 +595,18 @@ export function analyzeHtml(
         "medium",
         `${imagesMissingAlt} image(s) are missing alt text.`,
         "Add descriptive alt text for meaningful images."
+      )
+    );
+  }
+
+  if (imageLinksWithoutText > 0) {
+    pushIssue(
+      issues,
+      makeIssue(
+        "IMAGE_LINK_EMPTY_ALT",
+        "low",
+        `${imageLinksWithoutText} link(s) contain only images with empty alt text, so the link has no accessible name.`,
+        "Give the image a descriptive alt (it acts as the link text) or add an aria-label to the link."
       )
     );
   }

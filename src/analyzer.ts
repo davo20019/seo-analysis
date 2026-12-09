@@ -722,6 +722,14 @@ export async function analyzeSite(
     summary.priorityIssues = buildPriorityIssues(pages);
   }
 
+  // bodyText dominates JSON size; every in-analyzer consumer (keywords, term
+  // extraction, content dedup) has run by now.
+  if (!rawOptions.includeBodyText) {
+    for (const page of pages) {
+      page.checks.bodyText = null;
+    }
+  }
+
   return {
     startUrl: normalizedStartUrl,
     infrastructure: infrastructureResult.report,
