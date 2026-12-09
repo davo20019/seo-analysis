@@ -17,6 +17,9 @@ export interface UrlAgg {
   statusCounts: Map<number, number>;
   firstSeen: string;
   lastSeen: string;
+  /** Epoch ms of firstSeen/lastSeen; compare these, never the strings (offsets differ). */
+  firstSeenMs?: number;
+  lastSeenMs?: number;
 }
 
 export interface AggResult {
@@ -39,25 +42,32 @@ export function createAggregator(): {
   const bots = new Map<string, BotAgg>();
   let earliest: string | null = null;
   let latest: string | null = null;
+  let earliestMs = Infinity;
+  let latestMs = -Infinity;
 
   return {
     add(entry) {
       let u = urls.get(entry.url);
+      const ms = Date.parse(entry.timestamp);
       if (u === undefined) {
         u = {
           hits: 0,
           bots: new Set(),
           statusCounts: new Map(),
           firstSeen: entry.timestamp,
-          lastSeen: entry.timestamp
+          lastSeen: entry.timestamp,
+          firstSeenMs: ms,
+          lastSeenMs: ms
         };
         urls.set(entry.url, u);
       }
       u.hits += 1;
       u.bots.add(entry.bot);
       u.statusCounts.set(entry.status, (u.statusCounts.get(entry.status) ?? 0) + 1);
-      if (entry.timestamp < u.firstSeen) u.firstSeen = entry.timestamp;
-      if (entry.timestamp > u.lastSeen) u.lastSeen = entry.timestamp;
+      if (!Number.isNaN(ms)) {
+        if (!(ms >= (u.firstSeenMs ?? NaN))) { u.firstSeen = entry.timestamp; u.firstSeenMs = ms; }
+        if (!(ms <= (u.lastSeenMs ?? NaN))) { u.lastSeen = entry.timestamp; u.lastSeenMs = ms; }
+      }
 
       let b = bots.get(entry.bot);
       if (b === undefined) {
@@ -68,8 +78,10 @@ export function createAggregator(): {
       b.urls.add(entry.url);
       b.ips.add(entry.ip);
 
-      if (earliest === null || entry.timestamp < earliest) earliest = entry.timestamp;
-      if (latest === null || entry.timestamp > latest) latest = entry.timestamp;
+      if (!Number.isNaN(ms)) {
+        if (ms < earliestMs) { earliestMs = ms; earliest = entry.timestamp; }
+        if (ms > latestMs) { latestMs = ms; latest = entry.timestamp; }
+      }
     },
     finish() {
       const orderedBots: VerifiedBot[] = [];
@@ -89,7 +101,7 @@ export function createAggregator(): {
           : {
               earliest,
               latest,
-              durationHours: Math.round((Date.parse(latest) - Date.parse(earliest)) / 3_600_000)
+              durationHours: Math.round((latestMs - earliestMs) / 3_600_000)
             };
       return { urls, bots: orderedBots, timeWindow: window };
     }
