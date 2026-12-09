@@ -125,16 +125,35 @@ function crawlerTokens(userAgent: string): string[] {
   return [...tokens];
 }
 
-function selectRules(groups: RobotsGroup[], userAgent: string): RobotsRule[] | null {
+/**
+ * AIPREF training-preference token. It only obeys a group naming it and never
+ * inherits `User-agent: *` (draft-kelley-aipref-training-preference-signal).
+ */
+const NO_WILDCARD_FALLBACK_TOKENS = new Set(["__usage_ai-training"]);
+
+function selectGroups(
+  groups: RobotsGroup[],
+  userAgent: string,
+): { kind: "specific" | "wildcard" | "none"; groups: RobotsGroup[] } {
   const tokens = new Set(crawlerTokens(userAgent));
   const specific = groups.filter((group) =>
     group.userAgents.some((ua) => ua !== "*" && tokens.has(productToken(ua)))
   );
-  const chosen = specific.length > 0
-    ? specific
-    : groups.filter((group) => group.userAgents.includes("*"));
-  if (chosen.length === 0) return null;
-  return chosen.flatMap((group) => group.rules);
+  if (specific.length > 0) return { kind: "specific", groups: specific };
+  if ([...tokens].some((t) => NO_WILDCARD_FALLBACK_TOKENS.has(t))) return { kind: "none", groups: [] };
+  const wildcard = groups.filter((group) => group.userAgents.includes("*"));
+  return wildcard.length > 0 ? { kind: "wildcard", groups: wildcard } : { kind: "none", groups: [] };
+}
+
+function selectRules(groups: RobotsGroup[], userAgent: string): RobotsRule[] | null {
+  const chosen = selectGroups(groups, userAgent);
+  if (chosen.kind === "none") return null;
+  return chosen.groups.flatMap((group) => group.rules);
+}
+
+/** Which group decides access for a crawler: its own named group, `*`, or none. */
+export function robotsGroupKind(groups: RobotsGroup[], userAgent: string): "specific" | "wildcard" | "none" {
+  return selectGroups(groups, userAgent).kind;
 }
 
 const UNRESERVED = /[A-Za-z0-9\-._~]/;

@@ -8,7 +8,7 @@ import {
   KNOWN_AI_USER_AGENTS,
 } from "../../src/checks/agent-readiness-checks.js";
 import { parseRobotsRules } from "../../src/checks/robots-checks.js";
-import type { PageReport } from "../../src/types.js";
+import type { AgentBotPolicy, PageReport } from "../../src/types.js";
 
 function makePage(overrides: Partial<PageReport> & { url: string; schemaTypes?: string[] }): PageReport {
   return {
@@ -46,6 +46,10 @@ function makePage(overrides: Partial<PageReport> & { url: string; schemaTypes?: 
   };
 }
 
+/** Entries decided by robots.txt groups (agents and the no-fallback AIPREF token excluded). */
+const robotsControlled = (policy: AgentBotPolicy[]) =>
+  policy.filter((p) => p.category !== "agent" && p.userAgent !== "__usage_ai-training");
+
 describe("evaluateAiBotPolicy", () => {
   it("classifies explicit allow and disallow blocks", () => {
     const rules = parseRobotsRules(`
@@ -72,7 +76,8 @@ Allow: /
 
   it("reports wildcard-allowed bots as allowed via the wildcard group", () => {
     const policy = evaluateAiBotPolicy("User-agent: *\nDisallow: /admin/\n", "https://example.com");
-    expect(policy.every((p) => p.status === "allowed" && p.source === "wildcard")).toBe(true);
+    expect(policy.every((p) => p.status === "allowed")).toBe(true);
+    expect(robotsControlled(policy).every((p) => p.source === "wildcard")).toBe(true);
   });
 
   it("lets a specific group override the wildcard group", () => {
@@ -94,9 +99,9 @@ Allow: /
     expect(policy.find((p) => p.userAgent === "CCBot")?.status).toBe("blocked");
   });
 
-  it("is unspecified when robots.txt has no applicable group", () => {
+  it("is allowed by default when robots.txt has no applicable group", () => {
     const policy = evaluateAiBotPolicy("", "https://example.com");
-    expect(policy.every((p) => p.status === "unspecified" && p.source === "none")).toBe(true);
+    expect(policy.every((p) => p.status === "allowed" && p.source === "none")).toBe(true);
   });
 
   it("marks a bot partial when crawled pages are blocked but / is allowed", () => {
@@ -119,12 +124,12 @@ Allow: /
     expect(gpt.blockedPaths).toEqual(["/doc.pdf"]);
   });
 
-  it("applies legacy anthropic-ai rules to ClaudeBot (Anthropic honours them)", () => {
+  it("treats anthropic-ai as a legacy token that doesn't control ClaudeBot", () => {
     const policy = evaluateAiBotPolicy("User-agent: anthropic-ai\nDisallow: /\n", "https://example.com");
-    const claude = policy.find((p) => p.userAgent === "ClaudeBot")!;
-    expect(claude.status).toBe("blocked");
-    expect(claude.source).toBe("specific");
-    expect(claude.matchedRule).toBe("User-agent: anthropic-ai");
+    expect(policy.find((p) => p.userAgent === "ClaudeBot")!.status).toBe("allowed");
+    const legacy = policy.find((p) => p.userAgent === "anthropic-ai")!;
+    expect(legacy.category).toBe("legacy");
+    expect(legacy.note).toMatch(/ineffective/);
   });
 
   it("classifies bots as training / search / user", () => {
@@ -143,7 +148,7 @@ Allow: /
 
   it("parses the legacy RobotsRules map too", () => {
     const rules = parseRobotsRules("User-agent: *\nDisallow: /\n");
-    expect(evaluateAiBotPolicy(rules, "https://example.com").every((p) => p.status === "blocked")).toBe(true);
+    expect(robotsControlled(evaluateAiBotPolicy(rules, "https://example.com")).every((p) => p.status === "blocked")).toBe(true);
   });
 
   it("returns one entry per known AI user agent", () => {
@@ -157,7 +162,7 @@ describe("parseContentSignals", () => {
     const signals = parseContentSignals(
       `User-agent: *\nContent-Signal: search=yes, ai-train=no, ai-input=yes\n`,
     );
-    expect(signals).toEqual({ search: "yes", aiTrain: "no", aiInput: "yes" });
+    expect(signals).toMatchObject({ search: "yes", aiTrain: "no", aiInput: "yes" });
   });
 
   it("returns unspecified when no signals are declared", () => {
@@ -239,13 +244,13 @@ describe("buildAgentReadinessReport", () => {
       wellKnownProbes: [],
     });
     expect(report.score).toBeLessThan(40);
-    expect(report.issues.some((i) => i.code === "AGENT_NO_EXPLICIT_AI_POLICY")).toBe(true);
+    expect(report.issues.find((i) => i.code === "AGENT_NO_EXPLICIT_AI_POLICY")?.severity).toBe("info");
     expect(report.issues.some((i) => i.code === "AGENT_HOMEPAGE_NO_ORG")).toBe(true);
   });
 
   it("returns a high score when most signals are present", () => {
     const goodLlms = `# Example\n\n## Docs\n- [API](https://example.com/api)\n- [Guide](https://example.com/guide)\n\nMore text to push past 200 bytes so the size sanity check passes for the agent-readiness rubric here.\n`;
-    const robotsText = `User-agent: GPTBot\nAllow: /\n\nContent-Signal: search=yes, ai-train=no\n`;
+    const robotsText = `User-agent: GPTBot\nAllow: /\n\nUser-agent: *\nContent-Signal: search=yes, ai-train=no\nAllow: /\n`;
     const robotsRules = parseRobotsRules(robotsText);
     const report = buildAgentReadinessReport({
       startUrl: "https://example.com/",
@@ -305,6 +310,23 @@ describe("buildAgentReadinessReport", () => {
     expect(report.capabilities.schemaCoverage.articleLikePagesWithSchema).toBe(0);
   });
 
+  const baseArgs = {
+    startUrl: "https://example.com/",
+    pages: [makePage({ url: "https://example.com/", schemaTypes: ["Organization"] })],
+    robotsTxtPresent: true,
+    robotsText: "",
+    robotsRules: {},
+    sitemapPresent: true,
+    llmsTxtPresent: false,
+    llmsText: null,
+    llmsFullTxtPresent: false,
+    markdownNegotiationSupported: false,
+    linkHeaderPresent: false,
+    linkHeaderRels: [],
+    webBotAuthAdvertised: false,
+    wellKnownProbes: [],
+  };
+
   const reportFor = (robotsText: string) =>
     buildAgentReadinessReport({
       startUrl: "https://example.com/",
@@ -323,31 +345,100 @@ describe("buildAgentReadinessReport", () => {
       wellKnownProbes: [],
     });
 
-  it("flags blocking AI search bots alongside a training opt-out (common AEO mistake)", () => {
-    const report = reportFor(
-      "User-agent: GPTBot\nUser-agent: ClaudeBot\nUser-agent: OAI-SearchBot\nUser-agent: PerplexityBot\nDisallow: /\n",
-    );
-    const issue = report.issues.find((i) => i.code === "AGENT_TRAINING_OPTOUT_BLOCKS_SEARCH");
-    expect(issue?.severity).toBe("medium");
-    expect(issue?.message).toMatch(/OAI-SearchBot/);
-    expect(issue?.message).toMatch(/PerplexityBot/);
+  it("leaves AI_SEARCH_CRAWLERS_BLOCKED and AI_PREFERENCE_CONFLICT to the default path", () => {
+    const report = reportFor("User-agent: *\nContent-Signal: search=yes\nDisallow: /\n");
+    const codes = report.issues.map((i) => i.code);
+    expect(codes).not.toContain("AI_SEARCH_CRAWLERS_BLOCKED");
+    expect(codes).not.toContain("AI_PREFERENCE_CONFLICT");
+    expect(codes).not.toContain("AGENT_AI_SEARCH_BOTS_BLOCKED");
+    expect(codes).not.toContain("AGENT_TRAINING_OPTOUT_BLOCKS_SEARCH");
   });
 
   it("does not flag a training-only opt-out", () => {
     const report = reportFor("User-agent: GPTBot\nUser-agent: ClaudeBot\nUser-agent: Google-Extended\nDisallow: /\n");
-    expect(report.issues.some((i) => i.code === "AGENT_TRAINING_OPTOUT_BLOCKS_SEARCH")).toBe(false);
-    expect(report.issues.some((i) => i.code === "AGENT_AI_SEARCH_BOTS_BLOCKED")).toBe(false);
-    expect(report.issues.some((i) => i.code === "AGENT_NO_EXPLICIT_AI_POLICY")).toBe(false);
+    expect(report.issues).toEqual([]);
   });
 
-  it("flags AI search bots blocked by a blanket wildcard rule", () => {
-    const report = reportFor("User-agent: *\nDisallow: /\n");
-    expect(report.issues.some((i) => i.code === "AGENT_AI_SEARCH_BOTS_BLOCKED")).toBe(true);
-    expect(report.issues.some((i) => i.code === "AGENT_TRAINING_OPTOUT_BLOCKS_SEARCH")).toBe(false);
+  it("reports blocked user fetchers as info", () => {
+    const report = reportFor("User-agent: ChatGPT-User\nDisallow: /\n");
+    expect(report.issues.find((i) => i.code === "AGENT_AI_USER_FETCHERS_BLOCKED")?.severity).toBe("info");
   });
 
   it("does not count wildcard-only coverage as an explicit AI policy", () => {
     const report = reportFor("User-agent: *\nDisallow: /admin/\n");
     expect(report.issues.some((i) => i.code === "AGENT_NO_EXPLICIT_AI_POLICY")).toBe(true);
+  });
+
+  it("downgrades llms.txt section/link checks to info, keeps NO_H1 low", () => {
+    const report = buildAgentReadinessReport({ ...baseArgs, llmsTxtPresent: true, llmsText: "Just text, no heading." });
+    const sev = (code: string) => report.issues.find((i) => i.code === code)?.severity;
+    expect(sev("AGENT_LLMSTXT_NO_H1")).toBe("low");
+    expect(sev("AGENT_LLMSTXT_NO_SECTIONS")).toBe("info");
+    expect(sev("AGENT_LLMSTXT_NO_LINKS")).toBe("info");
+    expect(report.contentAccessibility.llmsTxtAnalysis?.baseUrl).toBeNull();
+  });
+
+  it("rewords schema checks around rich results and entity clarity", () => {
+    const report = buildAgentReadinessReport({
+      ...baseArgs,
+      pages: [makePage({ url: "https://example.com/" }), makePage({ url: "https://example.com/blog/a" })],
+    });
+    const articles = report.issues.find((i) => i.code === "AGENT_ARTICLES_NO_SCHEMA")!;
+    const org = report.issues.find((i) => i.code === "AGENT_HOMEPAGE_NO_ORG")!;
+    expect(articles.severity).toBe("low");
+    expect(org.severity).toBe("low");
+    expect(articles.recommendation).toMatch(/rich result/i);
+    expect(articles.recommendation).toMatch(/no special schema/i);
+    expect(org.recommendation).toMatch(/entity/i);
+  });
+
+  it("includes markdown, discovery and extra issues; uses headers for signals", () => {
+    const report = buildAgentReadinessReport({
+      ...baseArgs,
+      markdownNegotiation: {
+        supported: true, contentType: "text/markdown", vary: null, contentSignal: null, markdownTokens: null,
+        bodyLooksHtml: false, defaultAcceptGetsMarkdown: false, alternates: [],
+      },
+      wellKnownProbes: [
+        { name: "agent-json", url: "https://example.com/.well-known/agent.json", status: 200, present: true, valid: true, legacy: true },
+      ],
+      contentSignalHeader: ["ai-train=no"],
+      contentUsageHeader: ["train-ai=n"],
+      extraIssues: [{ code: "AGENT_LLMSTXT_LINKS_BROKEN", severity: "low", message: "m", recommendation: "r" }],
+    });
+    const codes = report.issues.map((i) => i.code);
+    expect(codes).toContain("AGENT_MARKDOWN_NEGOTIATION_FLAWED");
+    expect(codes).toContain("AGENT_DISCOVERY_NONCONFORMANT");
+    expect(codes).toContain("AGENT_LLMSTXT_LINKS_BROKEN");
+    expect(report.contentAccessibility.markdownNegotiationSupported).toBe(true);
+    expect(report.contentAccessibility.markdownNegotiation?.vary).toBeNull();
+    expect(report.botAccessControl.contentSignals.aiTrain).toBe("no");
+    expect(report.botAccessControl.contentUsage?.rules).toEqual([{ path: null, prefs: { "train-ai": "n" } }]);
+  });
+
+  it("scores only valid well-known probes and gives no points for web-bot-auth", () => {
+    const probe = { name: "api-catalog", url: "https://example.com/.well-known/api-catalog", status: 200 };
+    const valid = buildAgentReadinessReport({ ...baseArgs, wellKnownProbes: [{ ...probe, present: true, valid: true }] });
+    const invalid = buildAgentReadinessReport({ ...baseArgs, wellKnownProbes: [{ ...probe, present: false, valid: false }] });
+    expect(valid.subscores.capabilities).toBeGreaterThan(invalid.subscores.capabilities);
+    const withAuth = buildAgentReadinessReport({ ...baseArgs, webBotAuthAdvertised: true });
+    const withoutAuth = buildAgentReadinessReport({ ...baseArgs, webBotAuthAdvertised: false });
+    expect(withAuth.subscores.botAccessControl).toBe(withoutAuth.subscores.botAccessControl);
+    expect(withAuth.botAccessControl.webBotAuthAdvertised).toBe(true);
+  });
+
+  it("caps llms.txt at 30 and markdown at 20 content points", () => {
+    const goodLlms = `# Example\n\n> Summary\n\n## Docs\n- [API](https://example.com/api)\n${"x".repeat(300)}\n`;
+    const full = buildAgentReadinessReport({
+      ...baseArgs,
+      robotsTxtPresent: false,
+      sitemapPresent: false,
+      llmsTxtPresent: true,
+      llmsText: goodLlms,
+      llmsFullTxtPresent: true,
+    });
+    expect(full.subscores.contentAccessibility).toBe(30);
+    const md = buildAgentReadinessReport({ ...baseArgs, robotsTxtPresent: false, sitemapPresent: false, markdownNegotiationSupported: true });
+    expect(md.subscores.contentAccessibility).toBe(20);
   });
 });

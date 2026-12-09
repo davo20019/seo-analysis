@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseRobotsTxt, isAllowed, parseRobotsRules } from "../../src/checks/robots-checks.js";
+import { parseRobotsTxt, isAllowed, parseRobotsRules, robotsGroupKind } from "../../src/checks/robots-checks.js";
 
 describe("parseRobotsTxt (RFC 9309)", () => {
   it("groups consecutive User-agent lines together", () => {
@@ -115,6 +115,34 @@ Disallow: /nogoogle
     expect(isAllowed(groups, "x", "/anything")).toBe(true);
     const blocked = parseRobotsTxt(`User-agent: *\nDisallow: /\n`).groups;
     expect(isAllowed(blocked, "x", "/robots.txt")).toBe(true);
+  });
+});
+
+describe("__usage_ai-training (AIPREF training preference token)", () => {
+  it("never falls back to the * group", () => {
+    const { groups } = parseRobotsTxt(`User-agent: *\nDisallow: /\n`);
+    expect(isAllowed(groups, "__usage_ai-training", "/page")).toBe(true);
+    expect(robotsGroupKind(groups, "__usage_ai-training")).toBe("none");
+  });
+
+  it("obeys its own group", () => {
+    const { groups } = parseRobotsTxt(`User-agent: *\nAllow: /\n\nUser-agent: __usage_ai-training\nDisallow: /\n`);
+    expect(isAllowed(groups, "__usage_ai-training", "/page")).toBe(false);
+    expect(robotsGroupKind(groups, "__usage_ai-training")).toBe("specific");
+  });
+
+  it("does not change * fallback for ordinary crawlers", () => {
+    const { groups } = parseRobotsTxt(`User-agent: *\nDisallow: /\n`);
+    expect(isAllowed(groups, "GPTBot", "/page")).toBe(false);
+  });
+});
+
+describe("robotsGroupKind", () => {
+  it("reports which group decides access for a crawler", () => {
+    const { groups } = parseRobotsTxt(`User-agent: *\nDisallow: /x\n\nUser-agent: GPTBot\nDisallow: /\n`);
+    expect(robotsGroupKind(groups, "GPTBot")).toBe("specific");
+    expect(robotsGroupKind(groups, "ClaudeBot")).toBe("wildcard");
+    expect(robotsGroupKind([], "ClaudeBot")).toBe("none");
   });
 });
 

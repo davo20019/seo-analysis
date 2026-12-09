@@ -235,8 +235,12 @@ export interface SiteSummary {
 /** `partial`: the site root is allowed but some crawled pages are disallowed. */
 export type AgentBotPolicyStatus = "allowed" | "blocked" | "partial" | "unspecified";
 
-/** training = collects model-training data; search = indexes for an AI search/answer product; user = fetches on a user's request. */
-export type AgentBotCategory = "training" | "search" | "user";
+/**
+ * training = collects model-training data; search = indexes for an AI search/answer product;
+ * user = fetches on a user's request; agent = browser/computer-use agent (no robots.txt token);
+ * legacy = retired token that no longer has effect; info = other vendor crawler, informational only.
+ */
+export type AgentBotCategory = "training" | "search" | "user" | "agent" | "legacy" | "info";
 
 export interface AgentBotPolicy {
   userAgent: string;
@@ -258,6 +262,17 @@ export interface AgentContentSignals {
   search: AgentContentSignalValue;
   aiTrain: AgentContentSignalValue;
   aiInput: AgentContentSignalValue;
+  /** Raw entries that aren't valid Content-Signal syntax (values other than yes/no). */
+  invalid?: string[];
+  /** Signals declared per robots.txt User-agent group (lower-cased agent -> signals). */
+  byGroup?: Record<string, { search: AgentContentSignalValue; aiTrain: AgentContentSignalValue; aiInput: AgentContentSignalValue }>;
+}
+
+/** IETF AIPREF `Content-Usage` preferences (robots.txt lines and the HTTP header). */
+export interface AgentContentUsage {
+  /** `path` is null for the HTTP header or a robots.txt line without a path. */
+  rules: Array<{ path: string | null; prefs: Record<string, "y" | "n"> }>;
+  invalid: string[];
 }
 
 export interface AgentLlmsTxtAnalysis {
@@ -265,6 +280,10 @@ export interface AgentLlmsTxtAnalysis {
   sectionCount: number;
   linkCount: number;
   byteSize: number;
+  /** llms.txt v2.1: a `> summary` blockquote. */
+  hasBlockquoteSummary?: boolean;
+  /** llms.txt v2.1: value of a `Base URL:` line, if any. */
+  baseUrl?: string | null;
 }
 
 export interface AgentSchemaCoverage {
@@ -276,12 +295,37 @@ export interface AgentSchemaCoverage {
 export interface AgentWellKnownProbe {
   name: string;
   url: string;
+  /** 2xx AND a valid document for that endpoint. */
   present: boolean;
   status: number | null;
+  contentType?: string | null;
+  /** Set for 2xx responses: whether the body passed validation. */
+  valid?: boolean;
+  invalidReason?: string;
+  /** Superseded discovery location (e.g. mcp/server-card.json, agent.json). */
+  legacy?: boolean;
+  /** Kept response headers: only content-type and access-control-allow-origin. */
+  headers?: Record<string, string>;
+}
+
+/** Result of requesting a page with `Accept: text/markdown`. */
+export interface MarkdownNegotiationResult {
+  supported: boolean;
+  contentType: string | null;
+  vary: string | null;
+  contentSignal: string | null;
+  /** `x-markdown-tokens` header (unstable, informational). */
+  markdownTokens: string | null;
+  bodyLooksHtml: boolean;
+  /** Set only when the markdown response lacked `Vary: Accept`: whether a default browser Accept also got markdown. */
+  defaultAcceptGetsMarkdown?: boolean;
+  alternates: Array<{ url: string; status: number | null; ok: boolean }>;
 }
 
 export interface AgentReadinessReport {
+  /** @deprecated Scoring moves to the catalog-based pillars; kept in the JSON for one minor version. */
   score: number;
+  /** @deprecated Scoring moves to the catalog-based pillars; kept in the JSON for one minor version. */
   subscores: {
     discoverability: number;
     contentAccessibility: number;
@@ -299,10 +343,13 @@ export interface AgentReadinessReport {
     llmsTxtAnalysis: AgentLlmsTxtAnalysis | null;
     llmsFullTxtPresent: boolean;
     markdownNegotiationSupported: boolean;
+    markdownNegotiation?: MarkdownNegotiationResult;
   };
   botAccessControl: {
     aiBots: AgentBotPolicy[];
     contentSignals: AgentContentSignals;
+    contentUsage?: AgentContentUsage;
+    /** Informational: this origin operates a signed agent (Web Bot Auth). Not scored. */
     webBotAuthAdvertised: boolean;
   };
   capabilities: {

@@ -76,7 +76,7 @@ async function runAgentReadiness(args: {
     llmsFullResult,
     wellKnownProbes,
     webBotAuthAdvertised,
-    markdownNegotiationSupported,
+    markdownNegotiation,
     linkHeader
   ] = await Promise.all([
     probeFetch(llmsFullTxtUrl, { method: "GET" }, args.fetchOptions).catch(() => null),
@@ -99,7 +99,8 @@ async function runAgentReadiness(args: {
     llmsTxtPresent: args.infrastructure.llmsTxt.present,
     llmsText: args.llmsText,
     llmsFullTxtPresent,
-    markdownNegotiationSupported,
+    markdownNegotiationSupported: markdownNegotiation.supported,
+    markdownNegotiation,
     linkHeaderPresent: linkHeader.present,
     linkHeaderRels: linkHeader.rels,
     webBotAuthAdvertised,
