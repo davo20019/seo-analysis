@@ -137,7 +137,7 @@ describe("persistCrawl + loadCrawl", () => {
     expect(result.isFirstForHost).toBe(true);
   });
 
-  it("creates the host directory with mode 0o700", async () => {
+  it.skipIf(process.platform === "win32")("creates the host directory with mode 0o700", async () => {
     const report = fixtureReport("https://example.com/");
     await persistCrawl(report);
     const hostDir = join(tmp, "example.com");

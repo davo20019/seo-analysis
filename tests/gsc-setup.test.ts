@@ -56,8 +56,8 @@ describe("gsc-setup runAutomatedSetup", () => {
     // gcloud never writes straight to the final path
     const createCall = h.calls.find((c) => c.includes("keys") && c.includes("create"))!;
     expect(createCall).not.toContain(h.keyPath);
-    expect(statSync(h.keyDir).mode & 0o777).toBe(0o700);
-    expect(statSync(h.keyPath).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(h.keyDir).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") expect(statSync(h.keyPath).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(h.keyPath, "utf8")).private_key_id).toBe("new999");
     expect(readdirSync(h.keyDir)).toEqual(["gsc-key.json"]); // temp dir cleaned up
   });
@@ -70,8 +70,8 @@ describe("gsc-setup runAutomatedSetup", () => {
     await runAutomatedSetup(PROJECT, h.deps);
     expect(createdKey(h.calls)).toBe(false);
     expect(JSON.parse(readFileSync(h.keyPath, "utf8")).private_key_id).toBe("abc123");
-    expect(statSync(h.keyPath).mode & 0o777).toBe(0o600);
-    expect(statSync(h.keyDir).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") expect(statSync(h.keyPath).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(h.keyDir).mode & 0o777).toBe(0o700);
     expect(h.logs.join("\n")).toMatch(/Reusing existing key/);
   });
 

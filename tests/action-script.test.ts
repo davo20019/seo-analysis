@@ -57,7 +57,7 @@ describe("GitHub Action driver", () => {
 });
 
 describe("action.yml", () => {
-  const yml = readFileSync(new URL("../action.yml", import.meta.url), "utf8");
+  const yml = readFileSync(new URL("../action.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
   it("never interpolates inputs inside run: blocks", () => {
     const runBlocks = yml.split(/\n\s+- name:/).map((step) => step.split(/\n\s+run: \|?/)[1] ?? "");
