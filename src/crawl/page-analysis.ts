@@ -1080,6 +1080,21 @@ export async function analyzePage(
       return offsite;
     }
 
+    if (response.status === 429) {
+      // The site throttled this crawler. That says nothing about what Googlebot gets.
+      return emptyPage(
+        url,
+        response.finalUrl,
+        response,
+        makeIssue(
+          "CRAWL_RATE_LIMITED",
+          "info",
+          `The site answered HTTP 429 (Too Many Requests) to the crawler${response.headers["retry-after"] ? ` with Retry-After: ${response.headers["retry-after"]}` : ""}, even after retries, so this page was not checked.`,
+          "Re-run with a lower --concurrency, or allow the crawler's IP. If Googlebot also gets 429s (check Search Console's crawl stats or --gsc-inspect), raise the rate limit."
+        )
+      );
+    }
+
     if (response.status >= 400) {
       return emptyPage(
         url,

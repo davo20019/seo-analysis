@@ -1139,6 +1139,17 @@ export const CORE_DEFINITIONS: IssueDefinition[] = [
     scope: "page",
   },
   {
+    code: "CRAWL_RATE_LIMITED",
+    severity: "info",
+    pillar: "seo",
+    title: "Crawler was rate-limited (page not checked)",
+    why: "The site answered 429 Too Many Requests even after the crawler slowed down and honored Retry-After, so this page's checks did not run. Search engines treat repeated 429s as a signal to crawl less; Google may drop URLs that keep returning 429.",
+    fix: "Re-run with a lower --concurrency or allowlist the crawler. If Googlebot is also throttled (Search Console crawl stats), raise the limit for verified search engine bots.",
+    evidence: "official",
+    sources: [SRC.httpErrors],
+    scope: "page",
+  },
+  {
     code: "MOBILE_DESKTOP_MISMATCH",
     severity: "medium",
     pillar: "seo",

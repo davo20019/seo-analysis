@@ -353,6 +353,52 @@ export async function fetchText(
   }
 }
 
+/** Longest Retry-After the crawler will honor; a longer one is treated as "come back later". */
+export const MAX_RETRY_AFTER_MS = 30_000;
+/** Longest every worker pauses for one origin after a 429/503. */
+export const MAX_ORIGIN_PAUSE_MS = 5_000;
+
+/** Milliseconds from a Retry-After header (delta-seconds or HTTP-date), or null. */
+export function parseRetryAfter(value: string | undefined, now = Date.now()): number | null {
+  if (!value) return null;
+  const v = value.trim();
+  if (/^\d+$/.test(v)) return Number(v) * 1000;
+  const at = Date.parse(v);
+  return Number.isNaN(at) ? null : Math.max(0, at - now);
+}
+
+/**
+ * Per-origin pause. When a site answers 429/503, every worker waits before its
+ * next request to that origin, so the crawl slows down instead of hammering it.
+ */
+const originPauseUntil = new Map<string, number>();
+
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url;
+  }
+}
+
+async function waitForOrigin(url: string): Promise<void> {
+  const until = originPauseUntil.get(originOf(url));
+  if (until === undefined) return;
+  const wait = until - Date.now();
+  if (wait > 0) await sleep(wait);
+}
+
+function pauseOrigin(url: string, ms: number): void {
+  const origin = originOf(url);
+  const until = Date.now() + ms;
+  if ((originPauseUntil.get(origin) ?? 0) < until) originPauseUntil.set(origin, until);
+}
+
+/** Test hook. */
+export function resetOriginPauses(): void {
+  originPauseUntil.clear();
+}
+
 export async function fetchTextWithRetry(
   url: string,
   options: FetchOptions,
@@ -362,11 +408,21 @@ export async function fetchTextWithRetry(
 
   for (let attempt = 0; attempt <= options.retries; attempt += 1) {
     try {
+      await waitForOrigin(url);
       const response = await fetchText(url, options, behavior);
 
-      if (attempt < options.retries && isRetryableStatus(response.status)) {
-        await sleep(RETRY_BASE_DELAY_MS * 2 ** attempt);
-        continue;
+      if (isRetryableStatus(response.status)) {
+        const backoff = RETRY_BASE_DELAY_MS * 2 ** attempt;
+        const retryAfter = parseRetryAfter(response.headers["retry-after"]);
+        if (response.status === 429 || response.status === 503) {
+          // Slow every worker down for this origin, not just this request.
+          pauseOrigin(url, Math.min(retryAfter ?? backoff * 4, MAX_ORIGIN_PAUSE_MS));
+        }
+        const tooLong = retryAfter !== null && retryAfter > MAX_RETRY_AFTER_MS;
+        if (attempt < options.retries && !tooLong) {
+          await sleep(Math.max(backoff, retryAfter ?? 0));
+          continue;
+        }
       }
 
       return response;

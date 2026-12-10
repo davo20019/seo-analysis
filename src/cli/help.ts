@@ -6,6 +6,9 @@ Usage:
   seo-audit diff <old.json> <new.json> [options]
   seo-audit logs <path|-> --site <url> [options]
   seo-audit issues (--last <url> | --from <report.json>) [filters]
+  seo-audit recheck <url> [--code <CODE>]... [--url <page>]... [--max-pages <n>]
+                             Re-audit only the pages with issues (or the given ones) against
+                             the newest saved crawl: fixed / remaining / new per page.
   seo-audit report (--last <url> | --from <report.json>) [--format markdown|html|pdf|...]
   seo-audit explain <CODE>
   seo-audit codes [--format json]
@@ -170,6 +173,7 @@ Examples:
   seo-audit diff https://example.com --fail-on medium
   seo-audit https://example.com --format agent
   seo-audit issues --last https://example.com --code TITLE_MISSING
+  seo-audit recheck https://example.com --code TITLE_MISSING --format agent
   seo-audit report --last https://example.com --format html --output report.html
   seo-audit explain HEADER_HSTS_MISSING
   seo-audit logs access.log --site https://example.com --log-format cloudflare

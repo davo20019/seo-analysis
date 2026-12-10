@@ -85,7 +85,7 @@ cannot see.
 
 ## What It Checks
 
-The catalog has 254 issue codes (`seo-audit codes` lists them; `seo-audit
+The catalog has 255 issue codes (`seo-audit codes` lists them; `seo-audit
 explain <CODE>` prints why it matters, the fix, stack-specific fixes and
 sources). Each code belongs to one pillar and carries an evidence level.
 
@@ -889,8 +889,19 @@ ever want to reset.
 - **Changed:** `--lighthouse` runs on the start page plus one page per URL
   template, biggest templates first, and defaults to 3 pages (was the first
   crawled page only).
-- **Changed:** an issue catalog of 254 codes (32 new `LH_*` codes,
-  `MOBILE_DESKTOP_MISMATCH` and 7 `GSC_*` codes).
+- **Changed:** an issue catalog of 255 codes (32 new `LH_*` codes,
+  `MOBILE_DESKTOP_MISMATCH`, `CRAWL_RATE_LIMITED` and 7 `GSC_*` codes).
+- **Added:** `seo-audit recheck <url>` (MCP `recheck_pages`): after fixing
+  issues, re-audit only the affected pages of the newest saved crawl and get,
+  per page, which codes are fixed, still present or new. Pick pages with
+  `--url` or `--code`; by default every page with a page-level issue (up to
+  `--max-pages`, default 25). Codes a partial crawl can't confirm (duplicates
+  across pages, sitemap, link targets, Search Console, Lighthouse) are listed as
+  unverified. Nothing is saved.
+- **Changed:** the crawler honors `Retry-After` (up to 30 s), and a 429 or 503
+  slows every worker for that site. A page that stays throttled is reported as
+  `CRAWL_RATE_LIMITED` (not checked) instead of a broken page, with a coverage
+  note.
 - **Added:** `--gsc-inspect` (`--gsc-inspect-pages`, default 20; MCP
   `gscInspect` / `gscInspectPages`): Google Search Console URL Inspection for
   the start page, top-clicked pages and one page per template, with the same

@@ -767,6 +767,11 @@ export interface AnalyzeOptions {
   seedSitemap?: boolean;
   fullSitemap?: boolean;
   sampleSitemap?: boolean;
+  /**
+   * Audit exactly these URLs (plus the start URL) and nothing else: no link
+   * following and no sitemap seeding. Used by `recheck` after fixes.
+   */
+  onlyUrls?: string[];
   lighthouse?: boolean;
   lighthousePageCount?: number;
   includePathPatterns?: string[];

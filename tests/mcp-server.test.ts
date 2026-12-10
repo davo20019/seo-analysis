@@ -100,7 +100,7 @@ describe("seo-audit mcp (stdio JSON-RPC)", () => {
 
     const list = await client.request(5, "tools/list");
     const names = list.result.tools.map((t: Msg) => t.name).sort();
-    expect(names).toEqual(["analyze_logs", "audit_site", "diff_crawls", "explain_issue", "list_issues", "render_report"]);
+    expect(names).toEqual(["analyze_logs", "audit_site", "diff_crawls", "explain_issue", "list_issues", "recheck_pages", "render_report"]);
     for (const t of list.result.tools) expect(t.inputSchema.type).toBe("object");
     const auditTool = list.result.tools.find((t: { name: string }) => t.name === "audit_site");
     expect(Object.keys(auditTool.inputSchema.properties)).toEqual(expect.arrayContaining(["lighthouse", "lighthousePages", "gscInspect", "gscInspectPages"]));

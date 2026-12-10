@@ -29,6 +29,10 @@ async function dispatch(command: Command): Promise<number> {
       const { runLogs } = await import("./commands/logs.js");
       return runLogs(command.options);
     }
+    case "recheck": {
+      const { runRecheck } = await import("./commands/recheck.js");
+      return runRecheck(command.options);
+    }
     case "issues": {
       const { runIssues } = await import("./commands/issues.js");
       return runIssues(command.options);

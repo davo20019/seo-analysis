@@ -575,7 +575,10 @@ export async function analyzeSite(
   };
   const sitemapSeeds = infrastructureResult.crawlSeeds.filter(isInScope);
 
-  if (sampleSitemap) {
+  const onlyUrls = rawOptions.onlyUrls;
+  if (onlyUrls) {
+    for (const url of onlyUrls) enqueueUrl(url);
+  } else if (sampleSitemap) {
     const remainingPageBudget = Math.max(0, pageLimit - pages.length);
     const sampledUrls = sampleSitemapSeeds(
       sitemapSeeds,
@@ -689,7 +692,7 @@ export async function analyzeSite(
       activePages: inFlight.size - 1
     });
 
-    if (sampleSitemap) {
+    if (sampleSitemap || onlyUrls) {
       return;
     }
 

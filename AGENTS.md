@@ -116,6 +116,23 @@ seo-audit report --last https://example.com --format html --output audit.html
 seo-audit diff https://example.com               # the two newest same-scope crawls
 ```
 
+## Verify fixes without a full re-crawl
+
+After you fix issues, re-audit only the affected pages against the newest
+saved crawl:
+
+```bash
+seo-audit recheck https://example.com --format agent                 # every page with a page-level issue
+seo-audit recheck https://example.com --code TITLE_MISSING --format agent
+seo-audit recheck https://example.com --url https://example.com/pricing --format agent
+```
+
+Output: `RECHECK site=... fixed=N remaining=N new=N unverified=N`, then one
+`PAGE <url> fixed=... remaining=... new=... unverified=...` line per page.
+`unverified` codes compare pages with each other or need external data
+(duplicates, sitemap, link targets, GSC, Lighthouse); confirm those with a
+full audit. A recheck is not saved, so `diff` still compares full crawls.
+
 ## Logs
 
 ```bash
@@ -148,8 +165,8 @@ cannot check.
 ## MCP
 
 `seo-audit mcp` runs an MCP server on stdio (protocol 2025-11-25). Tools:
-`audit_site`, `list_issues`, `explain_issue`, `diff_crawls`, `analyze_logs`,
-`render_report`.
+`audit_site`, `list_issues`, `recheck_pages`, `explain_issue`, `diff_crawls`,
+`analyze_logs`, `render_report`.
 
 ```bash
 claude mcp add seo-audit -- npx -y @davo20019/seo-audit mcp

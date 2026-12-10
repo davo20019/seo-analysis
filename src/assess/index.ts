@@ -120,6 +120,10 @@ function buildCoverage(report: SiteReport, htmlPages: string[], opts: AssessOpti
     );
   }
   if (sm?.coverageLimited) notes.push("The sitemap was only partly read (too large or nested); some sitemap URLs were not compared.");
+  const throttled = report.pages.filter((p) => p.status === 429).length;
+  if (throttled > 0) {
+    notes.push(`${throttled} page(s) were not checked because the site rate-limited the crawler (HTTP 429); re-run with a lower --concurrency.`);
+  }
   if (crawled > htmlPages.length) notes.push(`${crawled - htmlPages.length} crawled URL(s) were not successful HTML pages.`);
   return {
     pagesCrawled: crawled,

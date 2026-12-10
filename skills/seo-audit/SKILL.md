@@ -47,11 +47,15 @@ the file or setting to change for the detected stack.
    npx -y @davo20019/seo-audit explain <CODE>
    ```
 
-4. After making fixes, re-run step 1 and compare:
+4. After making fixes (and deploying them), check only the pages you touched:
 
    ```bash
-   npx -y @davo20019/seo-audit diff https://example.com
+   npx -y @davo20019/seo-audit recheck https://example.com --code <CODE> --format agent
    ```
+
+   It lists, per page, which codes are fixed, still present or new. For
+   `unverified` codes (cross-page, sitemap, Search Console), re-run step 1 and
+   compare with `npx -y @davo20019/seo-audit diff https://example.com`.
 
 5. For a client deliverable:
 

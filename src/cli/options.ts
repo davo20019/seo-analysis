@@ -136,6 +136,16 @@ export interface IssuesOptions extends SavedCrawlSource {
   outputPath: string | null;
 }
 
+export interface RecheckOptions extends SavedCrawlSource {
+  debug: boolean;
+  urls: string[];
+  codes: string[];
+  maxPages: number;
+  userAgent: string | null;
+  format: OutputFormat;
+  outputPath: string | null;
+}
+
 export interface ReportOptions extends SavedCrawlSource {
   debug: boolean;
   format: ReportFormat;
@@ -153,7 +163,8 @@ export type Command =
   | { kind: "gsc-setup"; url: string | undefined; debug: boolean }
   | { kind: "audit"; options: AuditOptions }
   | { kind: "diff"; options: DiffOptions }
-  | { kind: "logs"; options: LogsOptions };
+  | { kind: "logs"; options: LogsOptions }
+  | { kind: "recheck"; options: RecheckOptions };
 
 // ---------------------------------------------------------------------------
 // Option tables. One per subcommand; every flag a subcommand accepts is here.
@@ -271,6 +282,18 @@ export const ISSUES_TABLE: OptionTable = {
   pillar: { type: "string", choices: PILLARS },
 };
 
+export const RECHECK_TABLE: OptionTable = {
+  ...COMMON,
+  ...SAVED,
+  json: { type: "boolean" },
+  format: { type: "string", choices: OUTPUT_FORMATS },
+  output: { type: "string" },
+  code: { type: "string", multiple: true },
+  url: { type: "string", multiple: true },
+  "max-pages": { type: "string", int: { min: 1, max: 500 } },
+  "user-agent": { type: "string" },
+};
+
 export const REPORT_TABLE: OptionTable = {
   ...COMMON,
   ...SAVED,
@@ -330,6 +353,7 @@ export function parseCommandLine(argv: string[]): Command {
   if (sub === "diff") return parseDiff(argv.slice(1));
   if (sub === "logs") return parseLogs(argv.slice(1));
   if (sub === "issues") return parseIssues(argv.slice(1));
+  if (sub === "recheck") return parseRecheck(argv.slice(1));
   if (sub === "explain") return parseExplain(argv.slice(1));
   if (sub === "codes") return parseCodes(argv.slice(1));
   if (sub === "report") return parseReport(argv.slice(1));
@@ -362,6 +386,30 @@ function parseIssues(argv: string[]): Command {
       url: str(values, "url"),
       severity: str(values, "severity") as IssuesOptions["severity"],
       pillar: str(values, "pillar") as Pillar | null,
+      format: outputFormat(values),
+      outputPath: str(values, "output"),
+    },
+  };
+}
+
+function parseRecheck(argv: string[]): Command {
+  const { values, positionals } = parseWithTable(argv, RECHECK_TABLE);
+  const early = helpOrVersion(values);
+  if (early) return early;
+  // `recheck <url>` is shorthand for `recheck --last <url>`.
+  const lastFromPositional = positionals.length === 1 && isHttpUrl(positionals[0]) && !str(values, "from") && !str(values, "last");
+  const source = lastFromPositional
+    ? { from: null, last: positionals[0] }
+    : savedSource(values, positionals, "recheck");
+  return {
+    kind: "recheck",
+    options: {
+      ...source,
+      debug: bool(values, "debug"),
+      urls: list(values, "url"),
+      codes: list(values, "code").map((c) => c.toUpperCase()),
+      maxPages: int(values, "max-pages") ?? 25,
+      userAgent: str(values, "user-agent"),
       format: outputFormat(values),
       outputPath: str(values, "output"),
     },

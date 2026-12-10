@@ -13,6 +13,8 @@ import { renderIssues, selectIssues } from "../commands/issues.js";
 import { renderLogsOutput } from "../commands/logs.js";
 import { decideRenderAuto, defaultHtmlFetcher, findSpaMarkerUrls } from "../commands/render-auto.js";
 import { loadChromium } from "../playwright-loader.js";
+import { recheckSaved } from "../commands/recheck.js";
+import { renderRecheckAgent, renderRecheckText } from "../recheck.js";
 import { renderSavedReport } from "../commands/report.js";
 import { loadSavedReports, parseSavedReports, savedResults } from "../commands/saved.js";
 import { diffSiteReports, renderDiffJson, renderDiffText } from "../diff.js";
@@ -242,6 +244,36 @@ const listIssues: ToolDef = {
   },
 };
 
+const recheckPages: ToolDef = {
+  name: "recheck_pages",
+  title: "Re-check pages after fixes",
+  description:
+    "After fixing issues, re-audit only the affected pages of the newest saved crawl (no full re-crawl) and report per page which issue codes are fixed, still present or new. Pick pages by URL, by issue code, or (default) every page with a page-level issue. Cross-page, sitemap and external-data codes are listed as unverified. Nothing is saved.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      ...SAVED_SOURCE,
+      pageUrls: { type: "array", items: { type: "string" }, description: "Absolute URLs to re-check." },
+      codes: { type: "array", items: { type: "string" }, description: "Re-check the pages that had these codes." },
+      maxPages: { type: "integer", minimum: 1, maximum: 500, default: 25 },
+      format: { type: "string", enum: ["agent", "json", "text"], default: "agent" },
+    },
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, openWorldHint: true },
+  async run(args, ctx) {
+    const [saved] = await loadSavedReports(source(args));
+    const maxPages = typeof args.maxPages === "number" ? Math.max(1, Math.min(500, Math.floor(args.maxPages))) : 25;
+    const result = await recheckSaved(
+      { report: saved.report, render: saved.scope?.render ?? false, savedAt: null },
+      { urls: strList(args.pageUrls), codes: strList(args.codes).map((c) => c.toUpperCase()), maxPages },
+      { analyze: (url, options) => ctx.analyzeSite(url, options) },
+    );
+    const fmt = format(args.format, ["agent", "json", "text"] as const, "agent");
+    return fmt === "json" ? JSON.stringify(result, null, 2) : fmt === "text" ? renderRecheckText(result) : renderRecheckAgent(result);
+  },
+};
+
 const explainIssue: ToolDef = {
   name: "explain_issue",
   title: "Explain an issue code",
@@ -364,6 +396,6 @@ const renderReport: ToolDef = {
   },
 };
 
-export const TOOLS: ToolDef[] = [auditSite, listIssues, explainIssue, diffCrawls, analyzeLogsTool, renderReport];
+export const TOOLS: ToolDef[] = [auditSite, listIssues, recheckPages, explainIssue, diffCrawls, analyzeLogsTool, renderReport];
 
 export const DEFAULT_TOOL_CONTEXT: Pick<ToolContext, "analyzeSite"> = { analyzeSite: defaultAnalyzeSite };
