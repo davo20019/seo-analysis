@@ -8,6 +8,8 @@ import { toolInfo } from "../cli/version.js";
 import { oneLine, quoted, relativeTo, SCHEMA_VERSION } from "../output/common.js";
 import { md, mdUrl } from "../output/markdown.js";
 import type { SiteReport } from "../types.js";
+import { ignoredLine, loadIgnoreRules, mergeIgnored, type IgnoreSummary } from "../cli/ignore.js";
+import { buildCsv, buildSarif } from "../output/sarif.js";
 import { loadSavedReports, savedResults } from "./saved.js";
 
 export interface IssueFilter {
@@ -63,14 +65,31 @@ export function selectIssues(report: SiteReport, assessment: Assessment, filter:
     );
 }
 
-export function renderIssues(rows: IssueRow[], format: IssuesOptions["format"], filter: IssueFilter): string {
+export function renderIssues(
+  rows: IssueRow[],
+  format: IssuesOptions["format"],
+  filter: IssueFilter,
+  ignored: IgnoreSummary | null = null,
+): string {
   switch (format) {
     case "json":
-      return JSON.stringify({ schemaVersion: SCHEMA_VERSION, tool: toolInfo(), filter, count: rows.length, issues: rows }, null, 2);
-    case "ndjson":
-      return rows.map((r) => JSON.stringify({ type: "issue", ...r })).join("\n");
+      return JSON.stringify(
+        { schemaVersion: SCHEMA_VERSION, tool: toolInfo(), filter, count: rows.length, ...(ignored ? { ignored } : {}), issues: rows },
+        null,
+        2,
+      );
+    case "ndjson": {
+      const lines = rows.map((r) => JSON.stringify({ type: "issue", ...r }));
+      if (ignored) lines.push(JSON.stringify({ type: "ignored", ...ignored }));
+      return lines.join("\n");
+    }
+    case "csv":
+      return buildCsv(rows);
+    case "sarif":
+      return JSON.stringify(buildSarif(rows, toolInfo(), { sites: [...new Set(rows.map((r) => r.site))], ignored }), null, 2);
     case "agent": {
       const out = [`ISSUES count=${rows.length}`];
+      if (ignored) out.push(ignoredLine(ignored));
       let code = "";
       for (const r of rows) {
         if (r.code !== code) {
@@ -85,13 +104,13 @@ export function renderIssues(rows: IssueRow[], format: IssuesOptions["format"], 
       return out.join("\n");
     }
     case "markdown": {
-      const out = [`# Issues (${rows.length})`, "", "| Severity | Code | URL | Detail | Fix |", "|---|---|---|---|---|"];
+      const out = [`# Issues (${rows.length})`, "", ...(ignored ? [md(ignoredLine(ignored, "Ignored:")), ""] : []), "| Severity | Code | URL | Detail | Fix |", "|---|---|---|---|---|"];
       for (const r of rows) out.push(`| ${r.severity} | \`${r.code}\` | ${r.url ? mdUrl(r.url) : "site-wide"} | ${md(r.message)} | ${md(r.fix)} |`);
       return out.join("\n");
     }
     case "text": {
-      if (rows.length === 0) return "No matching issues.";
-      const out: string[] = [];
+      const out: string[] = ignored ? [ignoredLine(ignored, "Ignored:")] : [];
+      if (rows.length === 0) return [...out, "No matching issues."].join("\n");
       let code = "";
       for (const r of rows) {
         if (r.code !== code) {
@@ -110,9 +129,13 @@ export function renderIssues(rows: IssueRow[], format: IssuesOptions["format"], 
 
 export async function runIssues(options: IssuesOptions): Promise<number> {
   const saved = await loadSavedReports(options);
+  const rules = await loadIgnoreRules(options);
   const filter: IssueFilter = { codes: options.codes, url: options.url, severity: options.severity, pillar: options.pillar };
-  const rows = savedResults(saved).flatMap((r) => ("report" in r ? selectIssues(r.report, r.assessment, filter) : []));
-  const out = renderIssues(rows, options.format, filter);
+  const results = savedResults(saved, rules);
+  const rows = results.flatMap((r) => ("report" in r ? selectIssues(r.report, r.assessment, filter) : []));
+  const ignored = mergeIgnored(results.map((r) => ("report" in r ? r.ignored : null)));
+  if (ignored) process.stderr.write(`${ignoredLine(ignored)}\n`);
+  const out = renderIssues(rows, options.format, filter, ignored);
   if (options.outputPath) {
     await writeFile(options.outputPath, `${out}\n`, "utf8");
     process.stderr.write(`Issues written to ${options.outputPath}\n`);

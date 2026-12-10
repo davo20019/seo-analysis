@@ -39,7 +39,7 @@ export type Send = (message: Record<string, unknown>) => void;
 const INSTRUCTIONS = [
   "seo-audit crawls a website and returns a finished SEO / AI-search (AEO) / agent-readiness audit.",
   "Call audit_site once per site: it returns scorecards, a prioritized action plan with root causes and stack-specific fixes, and every finding with every affected URL.",
-  "Use list_issues, explain_issue and render_report to drill into or re-render the saved crawl without crawling again; diff_crawls after fixes to confirm what changed.",
+  "Use list_issues, get_page, explain_issue and render_report to drill into or re-render the saved crawl without crawling again; recheck_pages or diff_crawls after fixes to confirm what changed.",
 ].join(" ");
 
 function isId(v: unknown): v is Id {

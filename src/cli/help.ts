@@ -2,6 +2,7 @@ export const HELP_TEXT = `seo-audit — crawl-based SEO, AI search (AEO) and age
 
 Usage:
   seo-audit <url> [more-urls] [options]
+  seo-audit --urls-file <path|-> [options]
   seo-audit diff <url> [options]
   seo-audit diff <old.json> <new.json> [options]
   seo-audit logs <path|-> --site <url> [options]
@@ -23,18 +24,28 @@ Subcommands:
   issues                      List issue instances from a saved crawl, no recrawl.
                               Filters: --code <CODE> (repeatable), --url <url|path|substring>,
                               --severity <high|medium|low|info> (minimum), --pillar <name>.
-                              Output: --format text|json|agent|markdown|ndjson.
+                              Output: --format text|json|agent|markdown|ndjson|csv|sarif.
   report                      Re-render a saved crawl, no recrawl. Default format: markdown.
-                              --format html|pdf|markdown|agent|json|text; pdf needs --output.
+                              --format html|pdf|markdown|agent|json|text|csv|sarif; pdf needs --output.
   explain <CODE>              What an issue code means, why it matters, how to fix it.
   codes                       List every issue code in the catalog (--pillar to filter).
   mcp                         Run as an MCP server on stdio (for Claude Code, Cursor, Codex...).
 
   --last <url> uses the newest saved crawl of that site; --from <file> reads a
   --format json output file or a saved crawl file.
+  audit, issues, report, diff and recheck all take the ignore options below.
 
 Audit options:
   --max-pages <number>       Maximum pages to crawl per site (1-1000000). Default: 10
+  --urls-file <path|->       Audit exactly the URLs in this file (one per line, # comments; "-" = stdin)
+                             as one site: no link following, no sitemap seeding. Every URL must be on
+                             the first URL's origin (others are rejected; run one list per origin).
+  --header "Name: value"     Extra request header for a protected staging/preview deploy (repeatable).
+                             Sent only to the start URL's host and its www twin, never to other hosts.
+  --basic-auth <user:pass>   HTTP basic auth for the audited site (same scoping as --header). Prefer the
+                             SEO_AUDIT_BASIC_AUTH env var so the password stays out of shell history.
+                             Header values and passwords are never printed, saved or echoed.
+                             Not compatible with --lighthouse (Lighthouse sends headers to every host).
   --full-sitemap             Crawl every sitemap URL instead of stopping at --max-pages
   --sample-sitemap           Sample representative sitemap URLs up to --max-pages
   --timeout-ms <number>      Request timeout in milliseconds (1-600000). Default: 10000
@@ -101,6 +112,17 @@ Audit options:
   --user-agent <string>      Override the HTTP User-Agent sent by the crawler (robots.txt is still
                              evaluated for Googlebot unless the user agent names a crawler)
 
+Ignore options (audit, issues, report, diff, recheck):
+  --ignore <CODE>            Leave a code out of findings, scores and --fail-on (repeatable).
+  --ignore <CODE@url-regex>  Only where the page URL matches the regex (site-level findings are matched
+                             against the start URL). A trailing * matches a code prefix (LH_*).
+  --config <path>            Read ignore rules from this file instead of ./.seo-audit.json
+                             ({ "ignore": ["CODE", "CODE@regex"] }; read from the current directory
+                             when present).
+  --no-ignore                Apply no ignore rules (not even ./.seo-audit.json).
+                             Ignored instances are counted on one line (agent: IGNORED, json: "ignored",
+                             stderr), never hidden silently. Saved crawls keep every instance.
+
 Output options (audit and diff):
   --format <fmt>             Output format for stdout / --output. Default: text
                                text      scores and action plan first, then per-page detail
@@ -108,6 +130,9 @@ Output options (audit and diff):
                                agent     compact, complete, line-tagged text for AI agents
                                markdown  client-ready deliverable
                                ndjson    one JSON line per issue instance, then a summary
+                               csv       one row per issue instance: code,severity,pillar,url,message,scope,site
+                               sarif     SARIF 2.1.0 for code scanning (github/codeql-action/upload-sarif):
+                                         one rule per code, one result per instance at the page URL
                              diff supports text and json.
   --json                     Alias for --format json
   --output <file>            Write the report to <file> instead of stdout
@@ -143,6 +168,11 @@ General:
   -v, --version              Print the version
   --debug                    Print stack traces for errors
 
+Environment:
+  SEO_AUDIT_BASIC_AUTH       user:password for --basic-auth (the flag wins when both are set)
+  SEO_AUDIT_HEADERS          Extra request headers, one "Name: value" per line (--header wins per name)
+  SEO_AUDIT_NO_PERSIST=1     Same as --no-persist
+
 Google credentials (GSC / GA4), first match wins:
   1. --gsc-service-account-key-file / --ga4-service-account-key-file
   2. GOOGLE_APPLICATION_CREDENTIALS (path to a service-account JSON file)
@@ -172,6 +202,12 @@ Examples:
   seo-audit https://example.com --fail-on high --html-report report.html
   seo-audit diff https://example.com --fail-on medium
   seo-audit https://example.com --format agent
+  SEO_AUDIT_BASIC_AUTH=user:pass seo-audit https://staging.example.com --format agent
+  seo-audit https://preview.example.com --header "x-vercel-protection-bypass: $TOKEN"
+  seo-audit --urls-file changed-urls.txt --format agent
+  seo-audit https://example.com --ignore TITLE_TOO_LONG --ignore 'LH_*@/blog/' --fail-on high
+  seo-audit https://example.com --format sarif --output seo.sarif
+  seo-audit issues --last https://example.com --format csv --output issues.csv
   seo-audit issues --last https://example.com --code TITLE_MISSING
   seo-audit recheck https://example.com --code TITLE_MISSING --format agent
   seo-audit report --last https://example.com --format html --output report.html

@@ -85,7 +85,7 @@ function normalizeMetric(value: unknown): number | null {
   return Math.round(value * 100) / 100;
 }
 
-function buildErrorReport(requestedUrl: string, message: string): LighthouseReport {
+export function buildErrorReport(requestedUrl: string, message: string): LighthouseReport {
   return {
     requestedUrl,
     finalUrl: requestedUrl,

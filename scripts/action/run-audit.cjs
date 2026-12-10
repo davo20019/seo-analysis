@@ -35,8 +35,24 @@ function splitPatterns(raw) {
   return parts.map((p) => p.trim()).filter((p) => p.length > 0);
 }
 
+/** Non-empty lines of the headers input. */
+function headerLines(raw) {
+  return String(raw ?? "").split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
+}
+
+const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
 function validateInputs(env) {
   const errors = [];
+  // Header values are secrets: errors name the line, never the value.
+  headerLines(env.SEO_INPUT_HEADERS).forEach((line, i) => {
+    const colon = line.indexOf(":");
+    if (colon <= 0 || !HEADER_NAME_RE.test(line.slice(0, colon).trim())) {
+      errors.push(`headers line ${i + 1} must look like "Name: value".`);
+    }
+  });
+  const basicAuth = value(env, "SEO_INPUT_BASIC_AUTH");
+  if (basicAuth && basicAuth.indexOf(":") <= 0) errors.push("basic-auth must look like user:password.");
   if (!value(env, "SEO_INPUT_URL")) errors.push("url is required.");
   for (const name of ["FAIL_ON", "FAIL_ON_REGRESSION"]) {
     const v = value(env, `SEO_INPUT_${name}`);
@@ -119,6 +135,7 @@ function main(argv) {
     return 2;
   }
   if (argv.includes("--validate-only")) return 0;
+  for (const secret of secretsToMask(env)) console.log(`::add-mask::${secret}`);
 
   const gscKey = value(env, "SEO_INPUT_GSC_KEY");
   const ga4Key = value(env, "SEO_INPUT_GA4_KEY") || gscKey;
@@ -128,7 +145,7 @@ function main(argv) {
 
   let status;
   try {
-    const result = spawnSync(process.execPath, [cli, ...buildCliArgs(env, keyFiles)], { stdio: "inherit" });
+    const result = spawnSync(process.execPath, [cli, ...buildCliArgs(env, keyFiles)], { stdio: "inherit", env: buildCliEnv(env) });
     status = result.status ?? 3;
   } finally {
     for (const f of Object.values(keyFiles)) if (f) fs.rmSync(path.dirname(f), { recursive: true, force: true });
@@ -139,6 +156,16 @@ function main(argv) {
   if (status !== 0 && status !== 1) {
     console.log(`::error::SEO audit failed (exit ${status}).`);
     return status;
+  }
+
+  const sarifPath = value(env, "SEO_INPUT_OUTPUT_SARIF");
+  if (sarifPath) {
+    const sarif = spawnSync(process.execPath, [cli, ...buildSarifArgs(reportPath, sarifPath)], { stdio: "inherit" });
+    if (sarif.status !== 0) {
+      console.log(`::error::Could not write the SARIF file (exit ${sarif.status}).`);
+      return 3;
+    }
+    appendOutput("sarif-path", sarifPath);
   }
 
   const raw = JSON.parse(fs.readFileSync(reportPath, "utf8"));
@@ -167,7 +194,45 @@ function main(argv) {
   return failed ? 1 : 0;
 }
 
-module.exports = { splitPatterns, validateInputs, buildCliArgs, countAtOrAbove };
+/**
+ * Environment for the CLI child: request headers and basic auth go through
+ * SEO_AUDIT_HEADERS / SEO_AUDIT_BASIC_AUTH, never the command line (where
+ * they would show in process listings).
+ */
+function buildCliEnv(env) {
+  const out = { ...env };
+  delete out.SEO_AUDIT_HEADERS;
+  delete out.SEO_AUDIT_BASIC_AUTH;
+  const headers = headerLines(env.SEO_INPUT_HEADERS);
+  if (headers.length > 0) out.SEO_AUDIT_HEADERS = headers.join("\n");
+  const basicAuth = value(env, "SEO_INPUT_BASIC_AUTH");
+  if (basicAuth) out.SEO_AUDIT_BASIC_AUTH = basicAuth;
+  return out;
+}
+
+/** Values to hide from the job log with ::add-mask:: (header values, the basic-auth password). */
+function secretsToMask(env) {
+  const out = [];
+  for (const line of headerLines(env.SEO_INPUT_HEADERS)) {
+    const v = line.slice(line.indexOf(":") + 1).trim();
+    if (v) out.push(v);
+  }
+  const basicAuth = value(env, "SEO_INPUT_BASIC_AUTH");
+  if (basicAuth) {
+    out.push(basicAuth);
+    const pass = basicAuth.slice(basicAuth.indexOf(":") + 1);
+    if (pass) out.push(pass);
+    out.push(Buffer.from(basicAuth, "utf8").toString("base64"));
+  }
+  return out;
+}
+
+/** `report --from <json> --format sarif` args (the JSON is already filtered by ignore rules). */
+function buildSarifArgs(reportPath, sarifPath) {
+  return ["report", "--from", reportPath, "--format", "sarif", "--output", sarifPath, "--no-ignore"];
+}
+
+module.exports = { splitPatterns, validateInputs, buildCliArgs, buildCliEnv, buildSarifArgs, secretsToMask, countAtOrAbove };
 
 if (require.main === module) {
   process.exitCode = main(process.argv.slice(2));

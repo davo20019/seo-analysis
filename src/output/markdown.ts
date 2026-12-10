@@ -3,6 +3,7 @@
 // spots, then an appendix with every finding and every affected URL.
 
 import { htmlPageUrls, platformName, type Assessment, type Finding } from "../assess/index.js";
+import { ignoredLine, type IgnoreSummary } from "../cli/ignore.js";
 import type { SiteReport } from "../types.js";
 import { bucketUrls, isOk, siteWideExtras, type OutputContext, type SiteResult } from "./common.js";
 
@@ -282,13 +283,14 @@ function gscInspectionSection(report: SiteReport): string[] {
   return out;
 }
 
-function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext, heading: string): string[] {
+function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext, heading: string, ignored?: IgnoreSummary | null): string[] {
   const htmlPages = htmlPageUrls(report);
   const out = [
     `${heading} SEO audit: ${md(report.startUrl)}`,
     "",
     `Generated ${ctx.generatedAt.slice(0, 10)} by ${md(ctx.tool.name)} ${md(ctx.tool.version)}. ${a.coverage.pagesCrawled} page(s) crawled${a.coverage.rendered ? " with JavaScript rendering" : ""}.`,
     "",
+    ...(ignored ? [`> ${md(ignoredLine(ignored, "Ignored by configuration:"))}. These are left out of the scores and findings below.`, ""] : []),
     ...executiveSummary(report, a),
     "",
     ...scorecards(a),
@@ -330,7 +332,7 @@ export function renderMarkdown(results: SiteResult[], ctx: OutputContext): strin
       out.push(`${multi ? "##" : "#"} SEO audit: ${md(r.url)}`, "", `The site could not be audited: ${md(r.error)}`, "");
       continue;
     }
-    out.push(...renderSite(r.report, r.assessment, ctx, multi ? "##" : "#"));
+    out.push(...renderSite(r.report, r.assessment, ctx, multi ? "##" : "#", r.ignored));
   }
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
 }

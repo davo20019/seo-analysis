@@ -4,17 +4,20 @@ import { writeFile } from "node:fs/promises";
 
 import { analyzeSite as defaultAnalyzeSite } from "../analyzer.js";
 import { assessReport } from "../assess/index.js";
-import { OUTPUT_FORMATS, PILLARS, type OutputFormat } from "../cli/args.js";
+import { AUDIT_FORMATS, OUTPUT_FORMATS, PILLARS, type OutputFormat } from "../cli/args.js";
 import { toolInfo } from "../cli/version.js";
 import { mapToGscCreds, resolveGoogleCredentialOptions } from "../cli/credentials.js";
 import { DEFAULT_GSC_INSPECT_PAGES, MAX_GSC_INSPECT_PAGES } from "../enrichment/gsc-inspect.js";
+import { applyIgnoreRules, loadIgnoreRules, mergeIgnored, type IgnoreRule } from "../cli/ignore.js";
+import { parseHeader, redactHeaders } from "../cli/request-headers.js";
+import { buildSiteHeaders } from "../crawl/http.js";
 import { renderDefinition } from "../commands/catalog.js";
+import { findPage, pageDetail, renderPageAgent, similarPages } from "../commands/page.js";
 import { renderIssues, selectIssues } from "../commands/issues.js";
 import { renderLogsOutput } from "../commands/logs.js";
 import { decideRenderAuto, defaultHtmlFetcher, findSpaMarkerUrls } from "../commands/render-auto.js";
 import { loadChromium } from "../playwright-loader.js";
-import { recheckSaved } from "../commands/recheck.js";
-import { renderRecheckAgent, renderRecheckText } from "../recheck.js";
+import { recheckSaved, renderRecheck } from "../commands/recheck.js";
 import { renderSavedReport } from "../commands/report.js";
 import { loadSavedReports, parseSavedReports, savedResults } from "../commands/saved.js";
 import { diffSiteReports, renderDiffJson, renderDiffText } from "../diff.js";
@@ -86,6 +89,38 @@ function source(args: Record<string, unknown>): { from: string | null; last: str
   return { from: null, last: httpUrl(args.url, "url (or reportPath)") };
 }
 
+const IGNORE_ARG = {
+  type: "array",
+  items: { type: "string" },
+  description:
+    "Issue suppression rules: \"CODE\" or \"CODE@<url-regex>\" (a trailing * matches a code prefix, e.g. \"LH_*\"). Added to `.seo-audit.json` in the server's working directory when present. Ignored instances leave findings, scores and gates but are counted on an IGNORED line.",
+};
+
+const HEADERS_ARG = {
+  type: "object",
+  additionalProperties: { type: "string" },
+  description:
+    "Extra request headers for a protected staging/preview deploy, e.g. {\"Authorization\": \"Basic dXNlcjpwYXNz\"} or a preview-bypass token. Sent only to the start URL's host and its www twin (never to other hosts); values are never echoed. Not compatible with lighthouse.",
+};
+
+/** Ignore rules from `.seo-audit.json` in the server's cwd plus the `ignore` argument. */
+async function ignoreRulesFrom(args: Record<string, unknown>): Promise<IgnoreRule[]> {
+  return loadIgnoreRules({ ignore: strList(args.ignore), configPath: null, noIgnore: false }, { flagSource: "ignore" });
+}
+
+/** Validate the `headers` argument (same rules as --header). */
+function requestHeadersFrom(v: unknown): Record<string, string> | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "object" || Array.isArray(v)) throw new Error("headers must be an object of header name to value");
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(v as Record<string, unknown>)) {
+    if (typeof value !== "string") throw new Error(`headers.${name} must be a string`);
+    const [k, val] = parseHeader(`${name}: ${value}`, "headers");
+    out[k] = val;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 function ctxFor(options: Record<string, unknown>): OutputContext {
   return { tool: toolInfo(), generatedAt: new Date().toISOString(), options };
 }
@@ -140,6 +175,14 @@ const auditSite: ToolDef = {
       includePaths: { type: "array", items: { type: "string" }, description: "Only crawl paths matching these regexes." },
       excludePaths: { type: "array", items: { type: "string" }, description: "Skip paths matching these regexes." },
       sampleSitemap: { type: "boolean", default: false, description: "Sample representative sitemap URLs up to maxPages." },
+      pageUrls: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "List mode: audit exactly these pages (plus url) and nothing else: no link following, no sitemap seeding. Every URL must be on url's origin. maxPages is ignored.",
+      },
+      headers: HEADERS_ARG,
+      ignore: IGNORE_ARG,
       persist: { type: "boolean", default: true, description: "Save the crawl for drill-down and diffs." },
     },
     required: ["url"],
@@ -148,7 +191,21 @@ const auditSite: ToolDef = {
   annotations: { readOnlyHint: false, openWorldHint: true, idempotentHint: false },
   async run(args, ctx) {
     const url = httpUrl(args.url, "url");
-    const maxPages = typeof args.maxPages === "number" && Number.isInteger(args.maxPages) ? Math.min(10000, Math.max(1, args.maxPages)) : 25;
+    const requestHeaders = requestHeadersFrom(args.headers);
+    if (requestHeaders && args.lighthouse === true) {
+      throw new Error("lighthouse cannot be combined with headers: Lighthouse would send them to every host the page loads.");
+    }
+    const ignoreRules = await ignoreRulesFrom(args);
+    const origin = new URL(url).origin;
+    const pageUrls = [...new Set(strList(args.pageUrls))].filter((u) => u !== url);
+    for (const p of pageUrls) {
+      httpUrl(p, "pageUrls[]");
+      if (new URL(p).origin !== origin) throw new Error(`pageUrls must all be on ${origin} (got ${p}); audit one origin per call.`);
+    }
+    const listMode = Array.isArray(args.pageUrls) && args.pageUrls.length > 0;
+    const maxPages = listMode
+      ? pageUrls.length + 1
+      : typeof args.maxPages === "number" && Number.isInteger(args.maxPages) ? Math.min(10000, Math.max(1, args.maxPages)) : 25;
     const fmt = format(args.format, OUTPUT_FORMATS, "agent");
     const renderMode = args.render === true ? "on" : args.render === false ? "off" : "auto";
     const includePathPatterns = strList(args.includePaths);
@@ -157,6 +214,8 @@ const auditSite: ToolDef = {
     const options = (render: boolean): AnalyzeOptions => ({
       maxPages,
       render,
+      ...(listMode ? { onlyUrls: pageUrls, seedSitemap: false } : {}),
+      ...(requestHeaders ? { requestHeaders } : {}),
       device: args.device === "desktop" ? "desktop" : "mobile",
       agentReadiness: args.agentReadiness !== false,
       probes: args.probes !== false,
@@ -185,7 +244,7 @@ const auditSite: ToolDef = {
     let rendered = renderMode === "on";
     let spaMarkerUrls: string[] = [];
     if (renderMode === "auto") {
-      spaMarkerUrls = await findSpaMarkerUrls(report, defaultHtmlFetcher(null, 10_000));
+      spaMarkerUrls = await findSpaMarkerUrls(report, defaultHtmlFetcher(null, 10_000, buildSiteHeaders(url, requestHeaders ?? undefined)));
       if (decideRenderAuto(report, spaMarkerUrls).rerender) {
         let chromiumReady = true;
         try {
@@ -203,14 +262,36 @@ const auditSite: ToolDef = {
     if (args.persist !== false) {
       try {
         await persistCrawl(report, {
-          scope: { maxPages, includePathPatterns, excludePathPatterns, sampleSitemap: args.sampleSitemap === true, render: rendered },
+          scope: {
+            maxPages,
+            includePathPatterns,
+            excludePathPatterns,
+            sampleSitemap: args.sampleSitemap === true,
+            render: rendered,
+            ...(listMode ? { seedSitemap: false, urlList: [url, ...pageUrls] } : {}),
+          },
         });
       } catch (err) {
         process.stderr.write(`mcp: could not save crawl: ${(err as Error).message}\n`);
       }
     }
-    const assessment = assessReport(report, { maxPages, render: rendered, spaMarkerUrls });
-    return renderResults(fmt, [{ url, report, assessment }], ctxFor({ url, maxPages, render: renderMode, agentReadiness: args.agentReadiness !== false, probes: args.probes !== false, probeAiUserAgents: args.probeAiUserAgents === true }));
+    const view = applyIgnoreRules(report, ignoreRules);
+    const assessment = assessReport(view.report, { maxPages: listMode ? null : maxPages, render: rendered, spaMarkerUrls });
+    return renderResults(
+      fmt,
+      [{ url, report: view.report, assessment, ...(view.ignored ? { ignored: view.ignored } : {}) }],
+      ctxFor({
+        url,
+        maxPages,
+        render: renderMode,
+        agentReadiness: args.agentReadiness !== false,
+        probes: args.probes !== false,
+        probeAiUserAgents: args.probeAiUserAgents === true,
+        ...(listMode ? { urlList: pageUrls.length + 1 } : {}),
+        ...(requestHeaders ? { requestHeaders: redactHeaders(requestHeaders) } : {}),
+        ...(ignoreRules.length > 0 ? { ignore: ignoreRules.map((r) => r.raw) } : {}),
+      }),
+    );
   },
 };
 
@@ -226,21 +307,25 @@ const listIssues: ToolDef = {
       pageUrl: { type: "string", description: "Exact URL, path, or substring." },
       severity: { type: "string", enum: ["high", "medium", "low", "info"], description: "Minimum severity." },
       pillar: { type: "string", enum: [...PILLARS] },
-      format: { type: "string", enum: ["agent", "json", "text", "markdown", "ndjson"], default: "agent" },
+      ignore: IGNORE_ARG,
+      format: { type: "string", enum: ["agent", "json", "text", "markdown", "ndjson", "csv", "sarif"], default: "agent" },
     },
     additionalProperties: false,
   },
   annotations: { readOnlyHint: true },
   async run(args) {
     const saved = await loadSavedReports(source(args));
+    const rules = await ignoreRulesFrom(args);
     const filter = {
       codes: strList(args.codes).map((c) => c.toUpperCase()),
       url: str(args.pageUrl) ?? null,
       severity: (str(args.severity) as "high" | "medium" | "low" | "info" | undefined) ?? null,
       pillar: str(args.pillar) ?? null,
     };
-    const rows = savedResults(saved).flatMap((r) => ("report" in r ? selectIssues(r.report, r.assessment, filter) : []));
-    return renderIssues(rows, format(args.format, OUTPUT_FORMATS, "agent"), filter);
+    const results = savedResults(saved, rules);
+    const rows = results.flatMap((r) => ("report" in r ? selectIssues(r.report, r.assessment, filter) : []));
+    const ignored = mergeIgnored(results.map((r) => ("report" in r ? r.ignored : null)));
+    return renderIssues(rows, format(args.format, AUDIT_FORMATS, "agent"), filter, ignored);
   },
 };
 
@@ -256,6 +341,8 @@ const recheckPages: ToolDef = {
       pageUrls: { type: "array", items: { type: "string" }, description: "Absolute URLs to re-check." },
       codes: { type: "array", items: { type: "string" }, description: "Re-check the pages that had these codes." },
       maxPages: { type: "integer", minimum: 1, maximum: 500, default: 25 },
+      headers: HEADERS_ARG,
+      ignore: IGNORE_ARG,
       format: { type: "string", enum: ["agent", "json", "text"], default: "agent" },
     },
     additionalProperties: false,
@@ -264,13 +351,15 @@ const recheckPages: ToolDef = {
   async run(args, ctx) {
     const [saved] = await loadSavedReports(source(args));
     const maxPages = typeof args.maxPages === "number" ? Math.max(1, Math.min(500, Math.floor(args.maxPages))) : 25;
+    const requestHeaders = requestHeadersFrom(args.headers);
+    const rules = await ignoreRulesFrom(args);
     const result = await recheckSaved(
       { report: saved.report, render: saved.scope?.render ?? false, savedAt: null },
-      { urls: strList(args.pageUrls), codes: strList(args.codes).map((c) => c.toUpperCase()), maxPages },
+      { urls: strList(args.pageUrls), codes: strList(args.codes).map((c) => c.toUpperCase()), maxPages, requestHeaders, rules },
       { analyze: (url, options) => ctx.analyzeSite(url, options) },
     );
     const fmt = format(args.format, ["agent", "json", "text"] as const, "agent");
-    return fmt === "json" ? JSON.stringify(result, null, 2) : fmt === "text" ? renderRecheckText(result) : renderRecheckAgent(result);
+    return renderRecheck(result, fmt).trimEnd();
   },
 };
 
@@ -376,18 +465,19 @@ const renderReport: ToolDef = {
     type: "object",
     properties: {
       ...SAVED_SOURCE,
-      format: { type: "string", enum: ["markdown", "html", "pdf", "agent", "json", "text"], default: "markdown" },
+      format: { type: "string", enum: ["markdown", "html", "pdf", "agent", "json", "text", "csv", "sarif"], default: "markdown" },
       outputPath: { type: "string", description: "Write to this file and return a short note instead of the content." },
+      ignore: IGNORE_ARG,
     },
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false },
   async run(args) {
-    const fmt = format(args.format, ["markdown", "html", "pdf", "agent", "json", "text"] as const, "markdown");
+    const fmt = format(args.format, ["markdown", "html", "pdf", "agent", "json", "text", "csv", "sarif"] as const, "markdown");
     const outputPath = str(args.outputPath);
     if (fmt === "pdf" && !outputPath) throw new Error("format pdf needs outputPath");
     const saved = await loadSavedReports(source(args));
-    const out = await renderSavedReport(savedResults(saved), fmt, ctxFor({ format: fmt }));
+    const out = await renderSavedReport(savedResults(saved, await ignoreRulesFrom(args)), fmt, ctxFor({ format: fmt }));
     if (outputPath) {
       await writeFile(outputPath, out);
       return `Wrote ${fmt} report for ${saved.map((s) => s.report.startUrl).join(", ")} to ${outputPath}.`;
@@ -396,6 +486,42 @@ const renderReport: ToolDef = {
   },
 };
 
-export const TOOLS: ToolDef[] = [auditSite, listIssues, recheckPages, explainIssue, diffCrawls, analyzeLogsTool, renderReport];
+const getPage: ToolDef = {
+  name: "get_page",
+  title: "Show one page of a saved crawl",
+  description:
+    "Everything the saved crawl knows about one page: status, redirects, title, description, canonical, robots directives, language, H1s, word count, schema types, links in and out, every issue with its message and fix, and GSC / GA4 / Lighthouse / URL Inspection data when the crawl has them. No crawling.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      ...SAVED_SOURCE,
+      pageUrl: { type: "string", description: "Absolute URL (requested or final; trailing slash ignored) or a path such as /pricing." },
+      format: { type: "string", enum: ["agent", "json"], default: "agent" },
+    },
+    required: ["pageUrl"],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+  async run(args) {
+    const pageUrl = str(args.pageUrl);
+    if (!pageUrl) throw new Error("pageUrl is required");
+    const fmt = format(args.format, ["agent", "json"] as const, "agent");
+    const saved = await loadSavedReports(source(args));
+    for (const s of saved) {
+      const page = findPage(s.report, pageUrl);
+      if (page) {
+        const detail = pageDetail(s.report, page);
+        return fmt === "json" ? JSON.stringify(detail, null, 2) : renderPageAgent(detail);
+      }
+    }
+    const near = saved.flatMap((s) => similarPages(s.report, pageUrl));
+    throw new Error(
+      `${pageUrl} is not in the saved crawl (${saved.reduce((n, s) => n + (s.report.pages?.length ?? 0), 0)} pages).` +
+        (near.length ? ` Similar: ${near.join(" ")}` : " Use list_issues or audit_site with pageUrls to add it."),
+    );
+  },
+};
+
+export const TOOLS: ToolDef[] = [auditSite, listIssues, getPage, recheckPages, explainIssue, diffCrawls, analyzeLogsTool, renderReport];
 
 export const DEFAULT_TOOL_CONTEXT: Pick<ToolContext, "analyzeSite"> = { analyzeSite: defaultAnalyzeSite };

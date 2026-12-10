@@ -1,6 +1,7 @@
 import { DEFAULT_LIGHTHOUSE_PAGE_COUNT } from "../crawl/util.js";
 import { DEFAULT_GSC_INSPECT_PAGES, MAX_GSC_INSPECT_PAGES } from "../enrichment/gsc-inspect.js";
 import {
+  AUDIT_FORMATS,
   bool,
   int,
   LOG_FORMATS,
@@ -12,6 +13,7 @@ import {
   SEVERITIES,
   str,
   UsageError,
+  type AuditFormat,
   type FailOnSeverity,
   type LogFormat,
   type OptionTable,
@@ -20,10 +22,15 @@ import {
   type Pillar,
   type ReportFormat,
 } from "./args.js";
+import { parseIgnoreRule, type IgnoreInput } from "./ignore.js";
+import { resolveRequestHeaders, urlHasCredentials } from "./request-headers.js";
 
 export type RenderMode = "off" | "on" | "auto";
 
-export interface AuditOptions {
+/** --ignore / --config / --no-ignore (see src/cli/ignore.ts). */
+export type IgnoreOptions = IgnoreInput;
+
+export interface AuditOptions extends IgnoreOptions {
   /** Always true since v0.9 (agent readiness is on by default); `--agent-readiness` is accepted for compatibility. */
   agentReadiness: boolean;
   concurrency: number | null;
@@ -44,7 +51,7 @@ export interface AuditOptions {
   excludePathPatterns: string[];
   extract: string | null;
   extractFile: string | null;
-  format: OutputFormat;
+  format: AuditFormat;
   fullSitemap: boolean;
   htmlReportPath: string | null;
   includePathPatterns: string[];
@@ -83,11 +90,15 @@ export interface AuditOptions {
   seedSitemap: boolean;
   timeoutMs: number;
   urls: string[];
+  /** --urls-file <path|->: audit exactly the listed URLs (one per line) as one site. */
+  urlsFile: string | null;
   userAgent: string | null;
+  /** --header / --basic-auth (and SEO_AUDIT_HEADERS / SEO_AUDIT_BASIC_AUTH). Secret: never echo the values. */
+  requestHeaders: Record<string, string> | null;
   failOnSeverity: FailOnSeverity | null;
 }
 
-export interface DiffOptions {
+export interface DiffOptions extends IgnoreOptions {
   debug: boolean;
   format: OutputFormat;
   outputPath: string | null;
@@ -126,27 +137,29 @@ export interface SavedCrawlSource {
   last: string | null;
 }
 
-export interface IssuesOptions extends SavedCrawlSource {
+export interface IssuesOptions extends SavedCrawlSource, IgnoreOptions {
   debug: boolean;
   codes: string[];
   url: string | null;
   severity: FailOnSeverity | "info" | null;
   pillar: Pillar | null;
-  format: OutputFormat;
+  format: AuditFormat;
   outputPath: string | null;
 }
 
-export interface RecheckOptions extends SavedCrawlSource {
+export interface RecheckOptions extends SavedCrawlSource, IgnoreOptions {
   debug: boolean;
   urls: string[];
   codes: string[];
   maxPages: number;
   userAgent: string | null;
+  /** --header / --basic-auth (and env); secret. */
+  requestHeaders: Record<string, string> | null;
   format: OutputFormat;
   outputPath: string | null;
 }
 
-export interface ReportOptions extends SavedCrawlSource {
+export interface ReportOptions extends SavedCrawlSource, IgnoreOptions {
   debug: boolean;
   format: ReportFormat;
   outputPath: string | null;
@@ -183,9 +196,24 @@ const OUTPUT: OptionTable = {
   "fail-on": { type: "string", choices: SEVERITIES },
 };
 
+const IGNORE: OptionTable = {
+  ignore: { type: "string", multiple: true },
+  config: { type: "string" },
+  "no-ignore": { type: "boolean" },
+};
+
+const REQUEST_AUTH: OptionTable = {
+  header: { type: "string", multiple: true },
+  "basic-auth": { type: "string" },
+};
+
 export const AUDIT_TABLE: OptionTable = {
   ...COMMON,
   ...OUTPUT,
+  ...IGNORE,
+  ...REQUEST_AUTH,
+  format: { type: "string", choices: AUDIT_FORMATS },
+  "urls-file": { type: "string" },
   "max-pages": { type: "string", int: { min: 1, max: 1_000_000 } },
   "full-sitemap": { type: "boolean" },
   "sample-sitemap": { type: "boolean" },
@@ -242,6 +270,7 @@ export const AUDIT_TABLE: OptionTable = {
 export const DIFF_TABLE: OptionTable = {
   ...COMMON,
   ...OUTPUT,
+  ...IGNORE,
   format: { type: "string", choices: ["text", "json"] },
 };
 
@@ -273,8 +302,9 @@ const SAVED: OptionTable = {
 export const ISSUES_TABLE: OptionTable = {
   ...COMMON,
   ...SAVED,
+  ...IGNORE,
   json: { type: "boolean" },
-  format: { type: "string", choices: OUTPUT_FORMATS },
+  format: { type: "string", choices: AUDIT_FORMATS },
   output: { type: "string" },
   code: { type: "string", multiple: true },
   url: { type: "string" },
@@ -285,6 +315,8 @@ export const ISSUES_TABLE: OptionTable = {
 export const RECHECK_TABLE: OptionTable = {
   ...COMMON,
   ...SAVED,
+  ...IGNORE,
+  ...REQUEST_AUTH,
   json: { type: "boolean" },
   format: { type: "string", choices: OUTPUT_FORMATS },
   output: { type: "string" },
@@ -297,6 +329,7 @@ export const RECHECK_TABLE: OptionTable = {
 export const REPORT_TABLE: OptionTable = {
   ...COMMON,
   ...SAVED,
+  ...IGNORE,
   json: { type: "boolean" },
   format: { type: "string", choices: REPORT_FORMATS },
   output: { type: "string" },
@@ -333,8 +366,8 @@ function validatePatterns(patterns: string[], flag: string): void {
   }
 }
 
-function outputFormat(values: Record<string, ParsedValue>): OutputFormat {
-  const explicit = str(values, "format") as OutputFormat | null;
+function outputFormat<F extends string = OutputFormat>(values: Record<string, ParsedValue>): F | "json" | "text" {
+  const explicit = str(values, "format") as F | null;
   if (bool(values, "json")) {
     if (explicit && explicit !== "json") {
       throw new UsageError(`--json conflicts with --format ${explicit}.`);
@@ -348,17 +381,33 @@ function failOn(values: Record<string, ParsedValue>): FailOnSeverity | null {
   return str(values, "fail-on") as FailOnSeverity | null;
 }
 
-export function parseCommandLine(argv: string[]): Command {
+/** --ignore rules are validated here (bad regex = usage error); the config file is read when the command runs. */
+function ignoreOptions(values: Record<string, ParsedValue>): IgnoreOptions {
+  const ignore = list(values, "ignore");
+  const configPath = str(values, "config");
+  const noIgnore = bool(values, "no-ignore");
+  if (noIgnore && (ignore.length > 0 || configPath)) {
+    throw new UsageError("--no-ignore cannot be combined with --ignore or --config.");
+  }
+  for (const rule of ignore) parseIgnoreRule(rule, "--ignore");
+  return { ignore, configPath, noIgnore };
+}
+
+function requestHeaders(values: Record<string, ParsedValue>, env: Record<string, string | undefined>): Record<string, string> | null {
+  return resolveRequestHeaders({ headers: list(values, "header"), basicAuth: str(values, "basic-auth") }, env);
+}
+
+export function parseCommandLine(argv: string[], env: Record<string, string | undefined> = process.env): Command {
   const sub = argv[0];
   if (sub === "diff") return parseDiff(argv.slice(1));
   if (sub === "logs") return parseLogs(argv.slice(1));
   if (sub === "issues") return parseIssues(argv.slice(1));
-  if (sub === "recheck") return parseRecheck(argv.slice(1));
+  if (sub === "recheck") return parseRecheck(argv.slice(1), env);
   if (sub === "explain") return parseExplain(argv.slice(1));
   if (sub === "codes") return parseCodes(argv.slice(1));
   if (sub === "report") return parseReport(argv.slice(1));
   if (sub === "mcp") return parseMcp(argv.slice(1));
-  return parseAudit(argv);
+  return parseAudit(argv, env);
 }
 
 function savedSource(values: Record<string, ParsedValue>, positionals: string[], command: string): SavedCrawlSource {
@@ -381,18 +430,19 @@ function parseIssues(argv: string[]): Command {
     kind: "issues",
     options: {
       ...savedSource(values, positionals, "issues"),
+      ...ignoreOptions(values),
       debug: bool(values, "debug"),
       codes: list(values, "code").map((c) => c.toUpperCase()),
       url: str(values, "url"),
       severity: str(values, "severity") as IssuesOptions["severity"],
       pillar: str(values, "pillar") as Pillar | null,
-      format: outputFormat(values),
+      format: outputFormat<AuditFormat>(values),
       outputPath: str(values, "output"),
     },
   };
 }
 
-function parseRecheck(argv: string[]): Command {
+function parseRecheck(argv: string[], env: Record<string, string | undefined>): Command {
   const { values, positionals } = parseWithTable(argv, RECHECK_TABLE);
   const early = helpOrVersion(values);
   if (early) return early;
@@ -405,11 +455,13 @@ function parseRecheck(argv: string[]): Command {
     kind: "recheck",
     options: {
       ...source,
+      ...ignoreOptions(values),
       debug: bool(values, "debug"),
       urls: list(values, "url"),
       codes: list(values, "code").map((c) => c.toUpperCase()),
       maxPages: int(values, "max-pages") ?? 25,
       userAgent: str(values, "user-agent"),
+      requestHeaders: requestHeaders(values, env),
       format: outputFormat(values),
       outputPath: str(values, "output"),
     },
@@ -446,7 +498,7 @@ function parseReport(argv: string[]): Command {
   const format: ReportFormat = bool(values, "json") ? "json" : (explicit ?? "markdown");
   const outputPath = str(values, "output");
   if (format === "pdf" && !outputPath) throw new UsageError("--format pdf needs --output <file.pdf> (PDF is binary).");
-  return { kind: "report", options: { ...source, debug: bool(values, "debug"), format, outputPath } };
+  return { kind: "report", options: { ...source, ...ignoreOptions(values), debug: bool(values, "debug"), format, outputPath } };
 }
 
 function parseMcp(argv: string[]): Command {
@@ -490,6 +542,7 @@ function parseDiff(argv: string[]): Command {
   if (early) return early;
 
   const base = {
+    ...ignoreOptions(values),
     debug: bool(values, "debug"),
     format: outputFormat(values),
     outputPath: str(values, "output"),
@@ -571,7 +624,7 @@ function parseLogs(argv: string[]): Command {
   };
 }
 
-function parseAudit(argv: string[]): Command {
+function parseAudit(argv: string[], env: Record<string, string | undefined>): Command {
   const { values, positionals } = parseWithTable(normalizeRenderFlag(argv), AUDIT_TABLE);
   const early = helpOrVersion(values);
   if (early) return early;
@@ -582,6 +635,7 @@ function parseAudit(argv: string[]): Command {
   }
 
   const options: AuditOptions = {
+    ...ignoreOptions(values),
     agentReadiness: true,
     concurrency: int(values, "concurrency"),
     crux: bool(values, "crux"),
@@ -599,7 +653,7 @@ function parseAudit(argv: string[]): Command {
     excludePathPatterns: list(values, "exclude-path"),
     extract: str(values, "extract"),
     extractFile: str(values, "extract-file"),
-    format: outputFormat(values),
+    format: outputFormat<AuditFormat>(values),
     fullSitemap: bool(values, "full-sitemap"),
     htmlReportPath: str(values, "html-report"),
     includePathPatterns: list(values, "include-path"),
@@ -636,11 +690,19 @@ function parseAudit(argv: string[]): Command {
     seedSitemap: !bool(values, "no-sitemap-seed"),
     timeoutMs: int(values, "timeout-ms") ?? 10_000,
     urls: positionals,
+    urlsFile: str(values, "urls-file"),
     userAgent: str(values, "user-agent"),
+    requestHeaders: requestHeaders(values, env),
     failOnSeverity: failOn(values),
   };
 
-  if (options.fromDirectory) {
+  if (options.urlsFile !== null) {
+    if (options.urls.length > 0) throw new UsageError("Use --urls-file or URL arguments, not both.");
+    if (options.fromDirectory) throw new UsageError("--urls-file cannot be combined with --from-directory.");
+    if (options.fullSitemap || options.sampleSitemap) {
+      throw new UsageError("--urls-file audits exactly the listed URLs; drop --full-sitemap / --sample-sitemap.");
+    }
+  } else if (options.fromDirectory) {
     if (options.keywords.length === 0 && !options.keywordFile && !options.extractTerms) {
       throw new UsageError("Use --from-directory with --keyword, --keyword-file, or --extract-terms.");
     }
@@ -651,7 +713,13 @@ function parseAudit(argv: string[]): Command {
       if (!isHttpUrl(url)) {
         throw new UsageError(`Not an http(s) URL: "${url}" (include the scheme, e.g. https://${url}).`);
       }
+      if (urlHasCredentials(url)) {
+        throw new UsageError("Put credentials in --basic-auth or SEO_AUDIT_BASIC_AUTH, not in the URL (the URL is printed in reports).");
+      }
     }
+  }
+  if (options.requestHeaders && options.lighthouse) {
+    throw new UsageError("--lighthouse cannot be combined with --header / --basic-auth: Lighthouse would send the headers to every host the page loads.");
   }
 
   if (options.fullSitemap && options.sampleSitemap) {

@@ -917,6 +917,13 @@ export interface AnalyzeOptions {
    * following and no sitemap seeding. Used by `recheck` after fixes.
    */
   onlyUrls?: string[];
+  /**
+   * Extra request headers for a protected staging/preview deploy (e.g.
+   * `authorization`, a preview-bypass token). Sent only to the start URL's
+   * host and its www twin (same port; https only when the start URL is
+   * https), never to other hosts. Lighthouse does not run when this is set.
+   */
+  requestHeaders?: Record<string, string>;
   lighthouse?: boolean;
   lighthousePageCount?: number;
   includePathPatterns?: string[];

@@ -1082,6 +1082,7 @@ export async function analyzePage(
           {
             timeoutMs: options.timeoutMs ?? 30000,
             userAgent: options.userAgent ?? DEFAULT_USER_AGENT,
+            ...(options.siteHeaders ? { siteHeaders: options.siteHeaders } : {}),
           },
           context,
           options.retries ?? 0,

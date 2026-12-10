@@ -73,6 +73,37 @@ describe("GitHub Action driver", () => {
   });
 });
 
+describe("GitHub Action driver: headers, basic auth and SARIF", () => {
+  const ext = action as unknown as {
+    buildCliEnv(env: Record<string, string>): Record<string, string>;
+    buildSarifArgs(reportPath: string, sarifPath: string): string[];
+    secretsToMask(env: Record<string, string>): string[];
+  };
+  const env = { SEO_INPUT_URL: "https://staging.x.test", SEO_INPUT_HEADERS: "X-Preview: tok-123\n\n  X-B: two  \n", SEO_INPUT_BASIC_AUTH: "ana:pw-9" };
+
+  it("validates header lines and basic auth without echoing values", () => {
+    const errors = action.validateInputs({ ...env, SEO_INPUT_HEADERS: "X-Ok: 1\nno colon secret-zzz", SEO_INPUT_BASIC_AUTH: "nocolon" });
+    expect(errors).toEqual(['headers line 2 must look like "Name: value".', "basic-auth must look like user:password."]);
+    expect(errors.join(" ")).not.toContain("secret-zzz");
+    expect(action.validateInputs(env)).toEqual([]);
+  });
+
+  it("passes headers and basic auth to the CLI through the environment, never as arguments", () => {
+    const args = action.buildCliArgs(env).join(" ");
+    expect(args).not.toContain("tok-123");
+    expect(args).not.toContain("pw-9");
+    const childEnv = ext.buildCliEnv(env);
+    expect(childEnv.SEO_AUDIT_HEADERS).toBe("X-Preview: tok-123\nX-B: two");
+    expect(childEnv.SEO_AUDIT_BASIC_AUTH).toBe("ana:pw-9");
+    expect(ext.buildCliEnv({ SEO_INPUT_URL: "https://x.test", SEO_AUDIT_HEADERS: "stale: 1" }).SEO_AUDIT_HEADERS).toBeUndefined();
+    expect(ext.secretsToMask(env)).toEqual(["tok-123", "two", "ana:pw-9", "pw-9", Buffer.from("ana:pw-9").toString("base64")]);
+  });
+
+  it("writes SARIF from the JSON report without re-applying ignore rules", () => {
+    expect(ext.buildSarifArgs("seo-report.json", "seo.sarif")).toEqual(["report", "--from", "seo-report.json", "--format", "sarif", "--output", "seo.sarif", "--no-ignore"]);
+  });
+});
+
 describe("action.yml", () => {
   const yml = readFileSync(new URL("../action.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
@@ -88,5 +119,13 @@ describe("action.yml", () => {
     expect(yml).toMatch(/if: \$\{\{ inputs\.render == 'true' \|\| inputs\.output-pdf != '' \}\}/);
     expect(yml).toContain("npx playwright install --with-deps chromium");
     expect(yml).toContain("fail-on-regression:");
+  });
+
+  it("declares headers, basic-auth and output-sarif and passes them as SEO_INPUT_* env", () => {
+    for (const input of ["headers", "basic-auth", "output-sarif"]) expect(yml).toMatch(new RegExp(`\\n  ${input}:\\n    description:`));
+    expect(yml).toContain("SEO_INPUT_HEADERS: ${{ inputs.headers }}");
+    expect(yml).toContain("SEO_INPUT_BASIC_AUTH: ${{ inputs.basic-auth }}");
+    expect(yml).toContain("SEO_INPUT_OUTPUT_SARIF: ${{ inputs.output-sarif }}");
+    expect(yml).toContain("sarif-path:");
   });
 });

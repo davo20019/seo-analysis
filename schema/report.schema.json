@@ -732,6 +732,17 @@
             },
             "pages": { "type": "array", "items": { "$ref": "#/definitions/page" } },
             "lighthouse": { "type": "array" },
+            "ignored": {
+              "type": "object",
+              "description": "Present when ignore rules (--ignore, .seo-audit.json) were in effect. The entry's issues, summary totals and assessment already leave these instances out; this counts them so nothing is hidden.",
+              "required": ["instances", "codes", "rules", "sources"],
+              "properties": {
+                "instances": { "type": "integer", "minimum": 0 },
+                "codes": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1 } },
+                "rules": { "type": "array", "items": { "type": "string" } },
+                "sources": { "type": "array", "items": { "type": "string" } }
+              }
+            },
             "agentReadiness": {
               "type": "object",
               "description": "On by default since v0.9. score and subscores are deprecated.",
