@@ -5,6 +5,7 @@
 import { readFile } from "node:fs/promises";
 
 import { assessReport, type Assessment } from "../assess/index.js";
+import { applyIgnoreRules, type IgnoreRule } from "../cli/ignore.js";
 import { latestCrawlForUrl, type CrawlScope } from "../persist.js";
 import type { SiteReport } from "../types.js";
 import type { SiteResult } from "../output/common.js";
@@ -61,13 +62,17 @@ export async function loadSavedReports(source: { from: string | null; last: stri
   return parseSavedReports(await readFile(entry.path, "utf8"), entry.path);
 }
 
-export function assessSaved(saved: SavedReport): Assessment {
-  return assessReport(saved.report, {
+export function assessSaved(saved: SavedReport, report: SiteReport = saved.report): Assessment {
+  return assessReport(report, {
     maxPages: saved.scope ? saved.scope.maxPages : null,
     render: saved.scope?.render ?? false,
   });
 }
 
-export function savedResults(saved: SavedReport[]): SiteResult[] {
-  return saved.map((s) => ({ url: s.report.startUrl, report: s.report, assessment: assessSaved(s) }));
+/** Saved reports with ignore rules applied (the saved files are not changed). */
+export function savedResults(saved: SavedReport[], rules: IgnoreRule[] = []): SiteResult[] {
+  return saved.map((s) => {
+    const { report, ignored } = applyIgnoreRules(s.report, rules);
+    return { url: s.report.startUrl, report, assessment: assessSaved(s, report), ...(ignored ? { ignored } : {}) };
+  });
 }

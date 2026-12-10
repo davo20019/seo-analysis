@@ -1,5 +1,6 @@
 import type { Assessment, Finding } from "../assess/index.js";
 import { compareStrings } from "../assess/collect.js";
+import type { IgnoreSummary } from "../cli/ignore.js";
 import type { SiteReport } from "../types.js";
 
 export const SCHEMA_VERSION = "1.0";
@@ -18,11 +19,17 @@ export interface OutputContext {
   options: Record<string, unknown>;
 }
 
-export type SiteResult =
-  | { url: string; report: SiteReport; assessment: Assessment }
-  | { url: string; error: string };
+/** A rendered site. `ignored` is set when ignore rules were in effect (report and assessment are already filtered). */
+export interface OkSiteResult {
+  url: string;
+  report: SiteReport;
+  assessment: Assessment;
+  ignored?: IgnoreSummary | null;
+}
 
-export function isOk(r: SiteResult): r is { url: string; report: SiteReport; assessment: Assessment } {
+export type SiteResult = OkSiteResult | { url: string; error: string };
+
+export function isOk(r: SiteResult): r is OkSiteResult {
   return "report" in r;
 }
 

@@ -6,6 +6,7 @@
 // byte-identical.
 
 import { htmlPageUrls, type Assessment, type Finding } from "../assess/index.js";
+import { ignoredLine, type IgnoreSummary } from "../cli/ignore.js";
 import type { SiteReport } from "../types.js";
 import { bucketUrls, isOk, oneLine, quoted, relativeTo, SCHEMA_VERSION, siteWideExtras, yesNo, type OutputContext, type SiteResult } from "./common.js";
 
@@ -31,7 +32,7 @@ function legend(): string[] {
   ];
 }
 
-function header(report: SiteReport, a: Assessment, ctx: OutputContext): string[] {
+function header(report: SiteReport, a: Assessment, ctx: OutputContext, ignored: IgnoreSummary | null | undefined): string[] {
   const out = [`SITE ${report.startUrl}`, `ORIGIN ${a.origin}`];
   if (a.platform) {
     const also = a.platform.alsoDetected.length > 0 ? ` also=${a.platform.alsoDetected.join(",")}` : "";
@@ -63,6 +64,7 @@ function header(report: SiteReport, a: Assessment, ctx: OutputContext): string[]
   out.push(
     `TOTALS instances=${t.instances} codes=${t.codes} high=${t.bySeverity.high} medium=${t.bySeverity.medium} low=${t.bySeverity.low} info=${t.bySeverity.info}`,
   );
+  if (ignored) out.push(ignoredLine(ignored));
   void ctx;
   return out;
 }
@@ -301,10 +303,10 @@ function policy(a: Assessment): string[] {
   return out;
 }
 
-function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext): string[] {
+function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext, ignored?: IgnoreSummary | null): string[] {
   const htmlPages = htmlPageUrls(report);
   const out: string[] = [];
-  out.push(...header(report, a, ctx), "");
+  out.push(...header(report, a, ctx, ignored), "");
   out.push(...scores(a), "");
   out.push(...plan(a), "");
   if (a.rootCauses.length > 0) out.push(...rootCauses(a), "");
@@ -341,7 +343,7 @@ export function renderAgent(results: SiteResult[], ctx: OutputContext): string {
       out.push(`SITE ${r.url}`, `ERROR ${oneLine(r.error)}`, "END_SITE", "");
       continue;
     }
-    out.push(...renderSite(r.report, r.assessment, ctx), "END_SITE", "");
+    out.push(...renderSite(r.report, r.assessment, ctx, r.ignored), "END_SITE", "");
   }
   out.push("END");
   return out.join("\n");

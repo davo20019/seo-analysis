@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 
 import { EXIT_FAILURE, EXIT_OK } from "../cli/args.js";
 import type { DiffOptions } from "../cli/options.js";
+import { applyIgnoreRules, ignoredLine, loadIgnoreRules } from "../cli/ignore.js";
 import { diffSiteReports, evaluateFailOnDiff, renderDiffJson, renderDiffText } from "../diff.js";
 import { loadCrawlWithScope, selectDiffPair, type CrawlScope, type PersistedCrawl } from "../persist.js";
 import type { SiteReport } from "../types.js";
@@ -54,7 +55,13 @@ export async function runDiff(options: DiffOptions): Promise<number> {
     ]);
   }
 
-  const diff = diffSiteReports(older.report, newer.report, { oldScope: older.scope, newScope: newer.scope });
+  const rules = await loadIgnoreRules(options);
+  const oldView = applyIgnoreRules(older.report, rules);
+  const newView = applyIgnoreRules(newer.report, rules);
+  if (newView.ignored || oldView.ignored) {
+    process.stderr.write(`${ignoredLine(newView.ignored ?? oldView.ignored!)} (newer crawl; older: ${oldView.ignored?.instances ?? 0})\n`);
+  }
+  const diff = diffSiteReports(oldView.report, newView.report, { oldScope: older.scope, newScope: newer.scope });
   const out = options.format === "json" ? renderDiffJson(diff) : renderDiffText(diff);
   if (options.outputPath) {
     await writeFile(options.outputPath, `${out}\n`, "utf8");

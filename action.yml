@@ -96,6 +96,14 @@ inputs:
     description: "Override the User-Agent header sent by the crawler."
     required: false
     default: ""
+  headers:
+    description: "Extra request headers for a protected staging/preview deploy, ONE \"Name: value\" PER LINE (YAML block scalar; put the values in repository secrets). Sent only to the audited host and its www twin, never to other hosts; values are masked and never printed. Passed to the CLI through the environment, not the command line."
+    required: false
+    default: ""
+  basic-auth:
+    description: "HTTP basic auth as user:password for the audited site (use a secret). Same scoping as headers."
+    required: false
+    default: ""
   include-paths:
     description: "Regex patterns, ONE PER LINE (use a YAML block scalar); only crawl URLs matching at least one. Comma-separated is accepted only when there is no newline (and then a pattern cannot contain a comma)."
     required: false
@@ -116,6 +124,10 @@ inputs:
     description: "Optional path to write a PDF report (installs Playwright Chromium)."
     required: false
     default: ""
+  output-sarif:
+    description: "Optional path to write a SARIF 2.1.0 file (one result per issue instance) for github/codeql-action/upload-sarif."
+    required: false
+    default: ""
 
 outputs:
   high-issues:
@@ -133,6 +145,9 @@ outputs:
   report-path:
     description: "Path to the JSON report (relative to the consumer's workspace)."
     value: ${{ steps.run.outputs.report-path }}
+  sarif-path:
+    description: "Path to the SARIF file when output-sarif is set (feed it to github/codeql-action/upload-sarif)."
+    value: ${{ steps.run.outputs.sarif-path }}
   exit-code:
     description: "Exit code of the seo-audit CLI (0 ok, 1 regression gate tripped, 2 usage error, 3 runtime error)."
     value: ${{ steps.run.outputs.exit-code }}
@@ -159,6 +174,8 @@ runs:
         SEO_INPUT_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
         SEO_INPUT_INCLUDE_PATHS: ${{ inputs.include-paths }}
         SEO_INPUT_EXCLUDE_PATHS: ${{ inputs.exclude-paths }}
+        SEO_INPUT_HEADERS: ${{ inputs.headers }}
+        SEO_INPUT_BASIC_AUTH: ${{ inputs.basic-auth }}
       run: node "$GITHUB_ACTION_PATH/scripts/action/run-audit.cjs" --validate-only
 
     - name: Install action dependencies
@@ -204,6 +221,9 @@ runs:
         SEO_INPUT_OUTPUT_JSON: ${{ inputs.output-json }}
         SEO_INPUT_OUTPUT_HTML: ${{ inputs.output-html }}
         SEO_INPUT_OUTPUT_PDF: ${{ inputs.output-pdf }}
+        SEO_INPUT_OUTPUT_SARIF: ${{ inputs.output-sarif }}
+        SEO_INPUT_HEADERS: ${{ inputs.headers }}
+        SEO_INPUT_BASIC_AUTH: ${{ inputs.basic-auth }}
         SEO_INPUT_FAIL_ON: ${{ inputs.fail-on }}
         SEO_INPUT_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
         SEO_AUDIT_CRAWLS_DIR: ${{ inputs.crawls-dir }}
