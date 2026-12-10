@@ -13,6 +13,8 @@ import {
   type SitemapEntry,
 } from "../checks/sitemap-checks.js";
 import { checkSitemapLastmodReliability } from "../checks/site-checks-v09.js";
+import { extractRobotsLicenses, lintRobotsTxt } from "../checks/robots-syntax.js";
+import { checkSitemapFiles, sitemapFormatProblem, type SitemapFileStat } from "../checks/sitemap-validity.js";
 import { fetchTextWithRetry, type FetchOptions } from "./http.js";
 import {
   LOCALE_SEGMENT_PATTERN,
@@ -63,6 +65,8 @@ export interface SitemapWalkResult {
   pageUrls: string[];
   /** Fetched responses by sitemap URL (first fetch only). */
   fetched: Map<string, { status: number; kind: ParsedSitemap["kind"] } | null>;
+  /** Format and size facts for every 2xx sitemap file. */
+  files: SitemapFileStat[];
   coverageLimited: boolean;
 }
 
@@ -88,7 +92,9 @@ export async function walkSitemaps(
   sitemapUrls: string[],
   options: FetchOptions,
   maxFiles: number = MAX_SITEMAP_FILES,
-  maxEntries: number = MAX_SITEMAP_ENTRIES
+  maxEntries: number = MAX_SITEMAP_ENTRIES,
+  /** URLs fetched only as a guess (/sitemap.xml not declared anywhere). */
+  guessedUrls: Set<string> = new Set()
 ): Promise<SitemapWalkResult> {
   const queue = [...new Set(sitemapUrls.map((url) => resolveLocation(url, url)).filter((url): url is string => !!url))];
   const queued = new Set(queue);
@@ -96,6 +102,7 @@ export async function walkSitemaps(
   const entries: SitemapEntry[] = [];
   const seenEntries = new Set<string>();
   const pageUrls: string[] = [];
+  const files: SitemapFileStat[] = [];
   let coverageLimited = false;
   const sitemapOptions: FetchOptions = {
     ...options,
@@ -132,6 +139,16 @@ export async function walkSitemaps(
 
       const parsed = parseSitemap(response.text);
       fetched.set(sitemapUrl, { status: response.status, kind: parsed.kind });
+      const truncated = response.truncated === true;
+      files.push({
+        url: sitemapUrl,
+        declared: !guessedUrls.has(sitemapUrl),
+        kind: parsed.kind,
+        bytes: response.bodyBytes ?? Buffer.byteLength(response.text),
+        truncated,
+        entryCount: parsed.kind === "sitemapindex" ? parsed.sitemaps.length : parsed.entries.length,
+        problem: sitemapFormatProblem(response.text, parsed.kind, truncated),
+      });
 
       for (const child of parsed.sitemaps) {
         const location = resolveLocation(child, response.finalUrl);
@@ -166,7 +183,7 @@ export async function walkSitemaps(
     });
   }
 
-  return { entries, pageUrls, fetched, coverageLimited };
+  return { entries, pageUrls, fetched, files, coverageLimited };
 }
 
 export function compareUrls(left: string, right: string): number {
@@ -452,7 +469,7 @@ export async function inspectInfrastructure(
     sitemaps: [] as string[],
     blocksAllCrawlers: false,
     rules: {} as RobotsRules,
-  };
+  } as InfrastructureReport["robotsTxt"];
 
   const sitemap = {
     url: sitemapUrl,
@@ -498,6 +515,9 @@ export async function inspectInfrastructure(
           )
         );
       }
+      for (const issue of lintRobotsTxt(robotsText, robotsResult.value.contentType)) pushIssue(issues, issue);
+      const licenses = extractRobotsLicenses(robotsText);
+      if (licenses.length > 0) robotsTxt.licenses = licenses;
       const parsed = summarizeRobotsTxt(robotsText);
       robotsGroups = parsed.groups;
       robotsTxt.sitemaps = parsed.sitemaps;
@@ -562,7 +582,14 @@ export async function inspectInfrastructure(
 
   // One walk over /sitemap.xml and every sitemap declared in robots.txt.
   // The /sitemap.xml fetch is shared with the walk (first in the queue).
-  const walk = await walkSitemaps([sitemapUrl, ...robotsTxt.sitemaps], options);
+  const declaredSitemaps = new Set(robotsTxt.sitemaps.map((url) => resolveLocation(url, url)));
+  const walk = await walkSitemaps(
+    [sitemapUrl, ...robotsTxt.sitemaps],
+    options,
+    MAX_SITEMAP_FILES,
+    MAX_SITEMAP_ENTRIES,
+    declaredSitemaps.has(sitemapUrl) ? new Set() : new Set([sitemapUrl])
+  );
   const rootSitemap = walk.fetched.get(sitemapUrl);
 
   if (rootSitemap) {
@@ -597,7 +624,11 @@ export async function inspectInfrastructure(
   sitemap.urlCount = walk.entries.length;
   sitemap.coverageLimited = walk.coverageLimited;
 
-  for (const issue of [...checkSitemapLastmod(walk.entries), ...checkSitemapLastmodReliability(walk.entries)]) {
+  for (const issue of [
+    ...checkSitemapLastmod(walk.entries),
+    ...checkSitemapLastmodReliability(walk.entries),
+    ...checkSitemapFiles(walk.files),
+  ]) {
     pushIssue(issues, issue);
   }
 

@@ -22,6 +22,8 @@ import { GoogleServiceAccountAuth, type ServiceAccountSource } from "./enrichmen
 import { queryCrux, checkCruxMetrics } from "./crux.js";
 import { fetchTextWithRetry, probeFetch, type FetchOptions } from "./crawl/http.js";
 import { inspectInfrastructure, sampleSitemapSeeds } from "./crawl/infrastructure.js";
+import { defaultSiteProbeDeps, runSiteProbes } from "./crawl/site-probes.js";
+import { checkSitemapListedUrls, checkSitemapUrlHosts } from "./checks/sitemap-validity.js";
 import { analyzePage, type AnalyzeHtmlOptions } from "./crawl/page-analysis.js";
 import { getPageFacts } from "./crawl/page-facts.js";
 import { budgetedFetcher, collectSiteFindings, ORIGIN_PROBE_BUDGET, runOriginProbes } from "./crawl/site-v09.js";
@@ -55,6 +57,7 @@ import {
   makeIssue,
   matchesPathFilters,
   DEFAULT_HARD_MAX_PAGES,
+  hasNoindex,
   hostVariants,
   normalizeUrl,
   pushIssue,
@@ -149,8 +152,9 @@ async function runAgentReadiness(args: {
       isAllowed(args.robotsGroups ?? [], token, "/"));
     const articleUrl = args.pages.find((p) => p.finalUrl !== args.pages[0]?.finalUrl && p.status === 200)?.finalUrl;
     const urls = [args.startUrl, ...(articleUrl ? [articleUrl] : [])];
-    extraIssues.push(...await probeEdgeBlocks(urls, inner, allowedSearchTokens));
-    aiUserAgentProbe = { userAgents: allowedSearchTokens, urls };
+    const paymentRequired: string[] = [];
+    extraIssues.push(...await probeEdgeBlocks(urls, inner, allowedSearchTokens, paymentRequired));
+    aiUserAgentProbe = { userAgents: allowedSearchTokens, urls, ...(paymentRequired.length > 0 ? { paymentRequired } : {}) };
   }
   const headerValues = (name: string) => args.homepageHeaders?.[name] ? [args.homepageHeaders[name]] : undefined;
 
@@ -558,6 +562,25 @@ export async function analyzeSite(
   }
 
   const robotsRules = infrastructureResult.robotsGroups;
+  const robotsOrigins = [...new Set([new URL(startPageUrl).origin, new URL(startPage.finalUrl).origin])];
+
+  // Host canonicalization, TLS and favicon probes run alongside the crawl (a handful of requests).
+  const siteProbesPromise = runProbes
+    ? runSiteProbes(
+        {
+          startUrl: startPageUrl,
+          startPage: {
+            finalUrl: startPage.finalUrl,
+            status: startPage.status,
+            html: getPageFacts(startPage)?.platformSample?.html ?? null,
+            canonical: startPage.checks.canonical,
+          },
+          robotsGroups: robotsRules,
+          robotsOrigins,
+        },
+        defaultSiteProbeDeps(fetchOptions)
+      ).catch(() => null)
+    : Promise.resolve(null);
 
   // The start page is fetched before robots.txt resolves; check it now.
   if (startPage.status >= 200 && startPage.status < 400) {
@@ -799,6 +822,24 @@ export async function analyzeSite(
     infrastructureResult.report.sitemap.coverageLimited,
     sampleSitemap || crawlStoppedEarly
   );
+  for (const issue of [
+    ...checkSitemapListedUrls({
+      pages,
+      sitemapUrls: infrastructureResult.sitemapPageUrls,
+      redirectSources,
+      robotsGroups: robotsRules,
+      robotsOrigins,
+      robotsBlocksAll: infrastructureResult.report.robotsTxt.blocksAllCrawlers,
+      hasNoindex,
+    }),
+    ...checkSitemapUrlHosts(
+      infrastructureResult.sitemapPageUrls,
+      [new URL(startPageUrl).hostname, new URL(startPage.finalUrl).hostname],
+      new URL(startPage.finalUrl).protocol
+    ),
+  ]) {
+    pushIssue(infrastructureResult.report.issues, issue);
+  }
 
   let lighthouse: LighthouseReport[] = [];
   if (rawOptions.lighthouse) {
@@ -879,6 +920,17 @@ export async function analyzeSite(
     infrastructureResult.report.originProbes = originProbes.report;
     for (const issue of originProbes.issues) pushIssue(infrastructureResult.report.issues, issue);
   }
+  const siteProbes = await siteProbesPromise;
+  if (siteProbes) {
+    infrastructureResult.report.siteProbes = siteProbes.report;
+    for (const issue of siteProbes.issues) pushIssue(infrastructureResult.report.issues, issue);
+  }
+  // HTTP 402 Payment Required (pay-per-crawl) seen by the crawl or the opt-in AI user-agent probe.
+  const paymentRequired = [
+    ...pages.filter((page) => page.status === 402).map((page) => page.url),
+    ...(agentReadiness?.aiUserAgentProbe?.paymentRequired ?? []),
+  ];
+  if (paymentRequired.length > 0) infrastructureResult.report.paymentRequired = [...new Set(paymentRequired)].sort();
 
   // Needs PageRank, so it runs after the link graph.
   const siteFindings = collectSiteFindings({

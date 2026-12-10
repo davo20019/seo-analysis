@@ -56,6 +56,11 @@
       "planted": "bingbot noarchive meta on /blog/designer-interview/"
     },
     {
+      "code": "FAVICON_MISSING",
+      "url": "site",
+      "severity": "low"
+    },
+    {
       "code": "SITEMAP_LASTMOD_STALE",
       "url": "site",
       "severity": "low",
@@ -66,6 +71,11 @@
       "url": "site",
       "severity": "medium",
       "planted": "wiring-safety lastmod 04/02/2019 is not W3C Datetime"
+    },
+    {
+      "code": "SITEMAP_URL_NOINDEX",
+      "url": "site",
+      "severity": "medium"
     },
     {
       "code": "SOFT_404_SITEWIDE",

@@ -142,6 +142,54 @@
         "sourcePages": { "type": "array", "items": { "type": "string" } }
       }
     },
+    "siteProbes": {
+      "type": "object",
+      "description": "Host canonicalization, TLS certificate and favicon probes (skipped with --no-probes).",
+      "required": ["hostVariants", "tls", "favicon", "requests"],
+      "properties": {
+        "hostVariants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["url", "status", "finalUrl", "canonical"],
+            "properties": {
+              "url": { "type": "string" },
+              "status": { "type": ["integer", "null"] },
+              "finalUrl": { "type": ["string", "null"] },
+              "canonical": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "tls": {
+          "type": ["object", "null"],
+          "required": ["host", "port", "protocol", "validFrom", "validTo", "daysLeft", "issuer", "hostnameMatches"],
+          "properties": {
+            "host": { "type": "string" },
+            "port": { "type": "integer" },
+            "protocol": { "type": ["string", "null"] },
+            "validFrom": { "type": ["string", "null"] },
+            "validTo": { "type": ["string", "null"] },
+            "daysLeft": { "type": ["integer", "null"] },
+            "issuer": { "type": ["string", "null"] },
+            "hostnameMatches": { "type": "boolean" },
+            "error": { "type": "string" }
+          }
+        },
+        "favicon": {
+          "type": ["object", "null"],
+          "required": ["url", "declared", "status", "contentType", "width", "height"],
+          "properties": {
+            "url": { "type": ["string", "null"] },
+            "declared": { "type": "boolean" },
+            "status": { "type": ["integer", "null"] },
+            "contentType": { "type": ["string", "null"] },
+            "width": { "type": ["integer", "null"] },
+            "height": { "type": ["integer", "null"] }
+          }
+        },
+        "requests": { "type": "integer" }
+      }
+    },
     "originProbes": {
       "type": "object",
       "description": "Default origin probes (skipped with --no-probes): at most `budget` extra requests per origin.",
@@ -556,7 +604,15 @@
               "required": ["robotsTxt", "sitemap", "llmsTxt", "issues"],
               "properties": {
                 "issues": { "type": "array", "items": { "$ref": "#/definitions/issue" } },
-                "originProbes": { "$ref": "#/definitions/originProbes" }
+                "originProbes": { "$ref": "#/definitions/originProbes" },
+                "robotsTxt": {
+                  "type": "object",
+                  "properties": {
+                    "licenses": { "type": "array", "items": { "type": "string" }, "description": "robots.txt License: lines (RSL), when present." }
+                  }
+                },
+                "siteProbes": { "$ref": "#/definitions/siteProbes" },
+                "paymentRequired": { "type": "array", "items": { "type": "string" }, "description": "URLs that answered HTTP 402 Payment Required to the crawl or the opt-in AI user-agent probe." }
               }
             },
             "summary": {
@@ -588,7 +644,8 @@
                   "required": ["userAgents", "urls"],
                   "properties": {
                     "userAgents": { "type": "array", "items": { "type": "string" } },
-                    "urls": { "type": "array", "items": { "type": "string" } }
+                    "urls": { "type": "array", "items": { "type": "string" } },
+                    "paymentRequired": { "type": "array", "items": { "type": "string" }, "description": "URLs that answered 402 Payment Required to an AI user agent (pay per crawl)." }
                   }
                 }
               }

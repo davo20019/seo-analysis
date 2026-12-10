@@ -226,6 +226,8 @@ export interface InfrastructureReport {
     sitemaps: string[];
     blocksAllCrawlers: boolean;
     rules?: RobotsRules;
+    /** `License:` lines (RSL licensing for AI crawlers), when present. */
+    licenses?: string[];
   };
   sitemap: {
     url: string;
@@ -244,7 +246,34 @@ export interface InfrastructureReport {
   };
   /** Present unless origin probes were disabled. */
   originProbes?: OriginProbeReport;
+  /** Host canonicalization, TLS and favicon probes; absent with --no-probes. */
+  siteProbes?: SiteProbeReport;
+  /** URLs that answered HTTP 402 Payment Required (crawl or opt-in AI user-agent probe). */
+  paymentRequired?: string[];
   issues: Issue[];
+}
+
+export interface SiteProbeReport {
+  /** The other-protocol / other-host variants of the start page that were requested. */
+  hostVariants: Array<{ url: string; status: number | null; finalUrl: string | null; canonical: string | null }>;
+  tls: TlsCertificateInfo | null;
+  favicon: { url: string | null; declared: boolean; status: number | null; contentType: string | null; width: number | null; height: number | null } | null;
+  /** Requests and TLS connections spent. */
+  requests: number;
+}
+
+export interface TlsCertificateInfo {
+  host: string;
+  port: number;
+  /** Negotiated protocol, e.g. "TLSv1.3". */
+  protocol: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  daysLeft: number | null;
+  issuer: string | null;
+  hostnameMatches: boolean;
+  /** Set when the connection failed (no certificate read). */
+  error?: string;
 }
 
 export interface DuplicateGroup {
@@ -462,7 +491,12 @@ export interface AgentReadinessReport {
    * requests were sent with these AI crawler user-agent strings to check for
    * CDN/WAF blocks (AGENT_EDGE_BLOCKS_AI_UA).
    */
-  aiUserAgentProbe?: { userAgents: string[]; urls: string[] };
+  aiUserAgentProbe?: {
+    userAgents: string[];
+    urls: string[];
+    /** URLs that answered 402 Payment Required to an AI user agent (pay-per-crawl). */
+    paymentRequired?: string[];
+  };
   issues: Issue[];
 }
 
