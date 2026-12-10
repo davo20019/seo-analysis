@@ -15,6 +15,7 @@ import type { CheerioAPI } from "cheerio";
 import type { Issue, PageReport, PageResourceKind, ResourceCheckReport } from "../types.js";
 import { isAllowed, robotsGroupKind, type RobotsGroup } from "./robots-checks.js";
 import { makeIssue, pushIssue, summarizeValues } from "../crawl/util.js";
+import { fetchScoped, type SiteHeaders } from "../crawl/http.js";
 
 export interface PageResources {
   css: string[];
@@ -130,17 +131,16 @@ async function cancel(response: Response): Promise<void> {
  * CSS/JS, when the uncompressed size is unknown. A GET body is read only up
  * to just past 2 MB.
  */
-export function httpResourceProber(options: { userAgent: string; timeoutMs: number }): ResourceProber {
+export function httpResourceProber(options: { userAgent: string; timeoutMs: number; siteHeaders?: SiteHeaders }): ResourceProber {
   const request = async (url: string, method: "HEAD" | "GET") => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), options.timeoutMs);
     try {
-      const response = await fetch(url, {
-        method,
-        redirect: "follow",
-        headers: { "user-agent": options.userAgent, accept: "*/*", "accept-encoding": "identity" },
-        signal: controller.signal,
-      });
+      const response = await fetchScoped(
+        url,
+        { method, headers: { "user-agent": options.userAgent, accept: "*/*", "accept-encoding": "identity" }, signal: controller.signal },
+        options.siteHeaders,
+      );
       return { response, done: () => clearTimeout(timer) };
     } catch (error) {
       clearTimeout(timer);

@@ -87,6 +87,36 @@ export function buildSiteHeaders(startUrl: string, headers: Record<string, strin
   return { headers: lower, origins: siteOriginsFor(startUrl) };
 }
 
+/**
+ * fetch() for probes that need the raw Response (bytes, headers) and may hit the
+ * audited site: site headers are added only on the site's own origins, and
+ * redirects are followed by hand so they never travel to another host.
+ */
+export async function fetchScoped(
+  url: string,
+  init: { method?: string; headers: Record<string, string>; signal?: AbortSignal },
+  site: SiteHeaders | undefined,
+  maxHops = 5,
+): Promise<Response> {
+  if (!site) return fetch(url, { ...init, redirect: "follow" });
+  let current = url;
+  for (let hop = 0; ; hop += 1) {
+    const response = await fetch(current, {
+      ...init,
+      headers: { ...init.headers, ...siteHeadersFor(current, site) },
+      redirect: "manual",
+    });
+    const location = response.headers.get("location");
+    if (response.status < 300 || response.status >= 400 || !location || hop >= maxHops) return response;
+    try {
+      await response.body?.cancel();
+    } catch {
+      // ignore
+    }
+    current = new URL(location, current).href;
+  }
+}
+
 /** The site headers that apply to `url` (empty for any other origin). */
 export function siteHeadersFor(url: string, site: SiteHeaders | undefined): Record<string, string> {
   if (!site) return {};

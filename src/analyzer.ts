@@ -987,7 +987,7 @@ export async function analyzeSite(
     resourcesOf: (page) => getPageFacts(page)?.resources,
     robotsGroups: robotsRules,
     robotsHosts: new Set([new URL(startPageUrl).hostname, new URL(startPage.finalUrl).hostname]),
-    prober: runProbes ? httpResourceProber({ userAgent: fetchOptions.userAgent, timeoutMs: fetchOptions.timeoutMs }) : null,
+    prober: runProbes ? httpResourceProber({ userAgent: fetchOptions.userAgent, timeoutMs: fetchOptions.timeoutMs, siteHeaders: fetchOptions.siteHeaders }) : null,
   });
   const responseTimes = summarizeResponseTimes(pages);
 

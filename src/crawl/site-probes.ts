@@ -5,7 +5,7 @@ import { load } from "cheerio";
 
 import { isAllowed, type RobotsGroup } from "../checks/robots-checks.js";
 import type { Issue, SiteProbeReport, TlsCertificateInfo } from "../types.js";
-import { fetchText, readBodyCapped, type FetchOptions } from "./http.js";
+import { fetchScoped, fetchText, readBodyCapped, type FetchOptions } from "./http.js";
 
 /**
  * Site-level probes that need a few extra requests (skipped with --no-probes):
@@ -75,11 +75,11 @@ export function defaultSiteProbeDeps(options: FetchOptions): SiteProbeDeps {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const response = await fetch(url, {
-          redirect: "follow",
-          headers: { "user-agent": options.userAgent, accept: "image/*,*/*;q=0.8" },
-          signal: controller.signal,
-        });
+        const response = await fetchScoped(
+          url,
+          { headers: { "user-agent": options.userAgent, accept: "image/*,*/*;q=0.8" }, signal: controller.signal },
+          options.siteHeaders,
+        );
         const { bytes } = await readBodyCapped(response, 64 * 1024);
         return { status: response.status, finalUrl: response.url || url, contentType: response.headers.get("content-type"), bytes };
       } catch {
