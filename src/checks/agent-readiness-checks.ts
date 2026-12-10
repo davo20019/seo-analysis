@@ -75,25 +75,42 @@ export function parseRobotsGroups(text: string): RobotsGroup[] {
 }
 
 const ARTICLE_LIKE_SCHEMA_TYPES = new Set(["Article", "BlogPosting", "NewsArticle"]);
-const ARTICLE_LIKE_PATH_PATTERN = /\/(?:blog|post|posts|news|article|articles)(?:\/|$)/i;
+/** A post under a blog/news section: the section segment followed by a slug. */
+const ARTICLE_LIKE_PATH_PATTERN = /\/(?:blog|post|posts|news|article|articles)\/[^/]+/i;
+/** Listing pages inside those sections: pagination, taxonomy and feed URLs. */
+const LISTING_PATH_PATTERN =
+  /\/(?:blog|post|posts|news|article|articles)\/(?:page|tag|tags|category|categories|author|authors|archive|archives|topic|topics|feed|search)(?:\/|$)|\/page\/\d+\/?$/i;
+
+/** Whether the URL path looks like an individual post (not the section index or a listing page). */
+export function isArticleLikePath(pathname: string): boolean {
+  return ARTICLE_LIKE_PATH_PATTERN.test(pathname) && !LISTING_PATH_PATTERN.test(pathname);
+}
+
+function isOriginRoot(url: string, origin: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.origin === origin && u.pathname === "/" && !u.search;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The crawled page that stands for the homepage: the one requested at the
+ * origin root (judged by its content after redirects, e.g. `/` → `/en`), else
+ * one that landed on the root. A start URL deeper in the site is not the
+ * homepage.
+ */
+export function findHomepage(pages: PageReport[], startUrl: string): PageReport | undefined {
+  const origin = new URL(startUrl).origin;
+  return pages.find((p) => isOriginRoot(p.url, origin)) ?? pages.find((p) => isOriginRoot(p.finalUrl, origin));
+}
 
 export function evaluateSchemaCoverage(
   pages: PageReport[],
   startUrl: string,
 ): AgentSchemaCoverage {
-  const startOrigin = new URL(startUrl).origin;
-  const startPath = new URL(startUrl).pathname.replace(/\/+$/, "") || "/";
-
-  const homepage = pages.find((page) => {
-    try {
-      const u = new URL(page.finalUrl);
-      const path = u.pathname.replace(/\/+$/, "") || "/";
-      return u.origin === startOrigin && (path === "/" || path === startPath);
-    } catch {
-      return false;
-    }
-  });
-
+  const homepage = findHomepage(pages, startUrl);
   const homepageHasOrgOrWebsite = !!homepage?.checks.schemaTypes.some(
     (t) => t === "Organization" || t === "WebSite",
   );
@@ -109,14 +126,20 @@ export function evaluateSchemaCoverage(
       continue;
     }
 
-    if (!ARTICLE_LIKE_PATH_PATTERN.test(pathname)) continue;
+    if (!isArticleLikePath(pathname)) continue;
     articleLikePages += 1;
     if (page.checks.schemaTypes.some((t) => ARTICLE_LIKE_SCHEMA_TYPES.has(t))) {
       articleLikePagesWithSchema += 1;
     }
   }
 
-  return { homepageHasOrgOrWebsite, articleLikePages, articleLikePagesWithSchema };
+  return {
+    homepageHasOrgOrWebsite,
+    homepageCrawled: !!homepage,
+    ...(homepage ? { homepageUrl: homepage.finalUrl } : {}),
+    articleLikePages,
+    articleLikePagesWithSchema,
+  };
 }
 
 interface BuildArgs {
@@ -205,32 +228,38 @@ export function buildAgentReadinessReport(args: BuildArgs): AgentReadinessReport
     if (llmsTxtAnalysis.byteSize > 0 && llmsTxtAnalysis.byteSize < 200) {
       issues.push({
         code: "AGENT_LLMSTXT_TOO_SMALL",
-        severity: "low",
-        message: `llms.txt is only ${llmsTxtAnalysis.byteSize} bytes, likely too thin to be useful.`,
+        severity: "info",
+        message: `llms.txt is only ${llmsTxtAnalysis.byteSize} bytes, so tools that read it get little more than a title.`,
         recommendation: "Expand llms.txt to a meaningful summary plus links to key sections.",
       });
     }
   }
 
   if (schemaCoverage.articleLikePages > 0 && schemaCoverage.articleLikePagesWithSchema === 0) {
+    const examples = args.pages
+      .map((p) => p.finalUrl)
+      .filter((u) => {
+        try {
+          return isArticleLikePath(new URL(u).pathname);
+        } catch {
+          return false;
+        }
+      })
+      .slice(0, 3);
     issues.push({
       code: "AGENT_ARTICLES_NO_SCHEMA",
       severity: "low",
-      message: `${schemaCoverage.articleLikePages} article-like page(s) have no Article/BlogPosting/NewsArticle JSON-LD.`,
+      message: `${schemaCoverage.articleLikePages} article-like page(s) have no Article/BlogPosting/NewsArticle JSON-LD, e.g. ${examples.join(", ")}.`,
       recommendation:
         "Add Article schema with headline, author and dates. It makes pages eligible for article rich results and states authorship and dates unambiguously. Google says no special schema is needed for its AI features, so treat this as a search-appearance and clarity fix.",
     });
   }
 
-  if (
-    args.pages.length > 0 &&
-    isLikelyHomepageInPages(args.pages, args.startUrl) &&
-    !schemaCoverage.homepageHasOrgOrWebsite
-  ) {
+  if (schemaCoverage.homepageCrawled && !schemaCoverage.homepageHasOrgOrWebsite) {
     issues.push({
       code: "AGENT_HOMEPAGE_NO_ORG",
       severity: "low",
-      message: "Homepage has no Organization or WebSite JSON-LD.",
+      message: `Homepage (${schemaCoverage.homepageUrl}) has no Organization or WebSite JSON-LD.`,
       recommendation:
         "Add Organization (and WebSite) schema to the homepage with your name, logo and sameAs profiles. It helps search engines resolve your brand as one entity and supports logo and site-name display. Google says no special schema is needed for its AI features.",
     });
@@ -384,22 +413,4 @@ function scoreCapabilities(args: {
   }
 
   return Math.min(100, score);
-}
-
-function isLikelyHomepageInPages(pages: PageReport[], startUrl: string): boolean {
-  try {
-    const start = new URL(startUrl);
-    const startPath = start.pathname.replace(/\/+$/, "") || "/";
-    return pages.some((page) => {
-      try {
-        const u = new URL(page.finalUrl);
-        const path = u.pathname.replace(/\/+$/, "") || "/";
-        return u.origin === start.origin && (path === "/" || path === startPath);
-      } catch {
-        return false;
-      }
-    });
-  } catch {
-    return false;
-  }
 }

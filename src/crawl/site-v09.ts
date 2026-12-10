@@ -3,6 +3,7 @@ import { load } from "cheerio";
 import {
   checkAiPreferenceConflict,
   checkAiSearchCrawlersBlocked,
+  checkMergedAiGroups,
   evaluateAiBotPolicy,
   hasUsageAiTrainingGroup,
   parseContentSignals,
@@ -17,7 +18,7 @@ import {
   probeWellKnownEndpoints,
   type ProbeFetcher,
 } from "../checks/agent-probes.js";
-import { bingAiPreferences, bingLegacyDirectives, buildBingLegacyIssue } from "../checks/robots-directives.js";
+import { bingAiPreferences, bingLegacyDirectives, buildBingLegacyIssue, genericAiPreferenceDirectives } from "../checks/robots-directives.js";
 import type { RobotsGroup } from "../checks/robots-checks.js";
 import { buildSecurityBaselineIssue } from "../checks/security-checks.js";
 import {
@@ -31,6 +32,7 @@ import type {
   AiPolicySummary,
   DetectedPlatform,
   Issue,
+  MarkdownNegotiationResult,
   OffsiteRedirect,
   OriginProbeReport,
   PageReport,
@@ -115,6 +117,8 @@ export interface SiteFindingsArgs {
   robotsGroups: RobotsGroup[];
   robotsBlocksAll: boolean;
   offsiteRedirects: OffsiteRedirect[];
+  /** Start page requested with Accept: text/markdown (default origin probes), when it ran. */
+  markdownNegotiation?: MarkdownNegotiationResult | null;
   experimental: boolean;
   now?: Date;
 }
@@ -163,6 +167,7 @@ export function collectSiteFindings(args: SiteFindingsArgs): {
     .map(({ p }) => pathOf(p.finalUrl));
   const searchBlocked = checkAiSearchCrawlersBlocked(args.robotsGroups, ["/", ...ranked], { robotsBlocksAll: args.robotsBlocksAll });
   issues.push(...searchBlocked);
+  issues.push(...checkMergedAiGroups(args.robotsGroups));
 
   // AI_PREFERENCE_CONFLICT: Content-Signal / Content-Usage from robots.txt and homepage headers.
   const homeHeaders = startFacts?.platformSample?.headers ?? {};
@@ -175,6 +180,7 @@ export function collectSiteFindings(args: SiteFindingsArgs): {
     usage: contentUsage,
     aiSearchBlocked: searchBlocked.length > 0,
     groups: args.robotsGroups,
+    markdownContentSignal: args.markdownNegotiation?.supported ? args.markdownNegotiation.contentSignal : null,
   }));
 
   // Page directive aggregates: Bing legacy directives, snippet opt-outs, Bing AI preferences.
@@ -182,12 +188,15 @@ export function collectSiteFindings(args: SiteFindingsArgs): {
   const snippetOptOutPages: string[] = [];
   const bingAiTraining: Record<string, number> = {};
   const bingAiGrounding: Record<string, number> = {};
+  let genericAiPrefPages = 0;
   for (const page of htmlPages) {
     const groups = page.checks.robotsDirectives ?? [];
     if (groups.length === 0) continue;
-    for (const directive of bingLegacyDirectives(groups)) {
+    const legacyHere = bingLegacyDirectives(groups);
+    for (const directive of legacyHere) {
       legacy.set(directive, [...(legacy.get(directive) ?? []), page.finalUrl]);
     }
+    if (legacyHere.length > 0 && genericAiPreferenceDirectives(groups).length > 0) genericAiPrefPages += 1;
     if (groups.some((g) => (g.agent === "*" || g.agent === "googlebot") && SNIPPET_OPT_OUT(g.directives))) {
       snippetOptOutPages.push(page.finalUrl);
     }
@@ -195,7 +204,7 @@ export function collectSiteFindings(args: SiteFindingsArgs): {
     if (prefs.aiTraining) bingAiTraining[prefs.aiTraining] = (bingAiTraining[prefs.aiTraining] ?? 0) + 1;
     if (prefs.aiGrounding) bingAiGrounding[prefs.aiGrounding] = (bingAiGrounding[prefs.aiGrounding] ?? 0) + 1;
   }
-  const bingIssue = buildBingLegacyIssue(legacy, now);
+  const bingIssue = buildBingLegacyIssue(legacy, now, genericAiPrefPages);
   if (bingIssue) issues.push(bingIssue);
 
   // SITE_TRUST_PAGES_MISSING

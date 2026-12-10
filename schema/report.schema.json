@@ -78,7 +78,7 @@
         "matchedRule": { "type": "string" },
         "category": { "type": "string", "enum": ["training", "search", "user", "agent", "legacy", "info"] },
         "operator": { "type": "string" },
-        "source": { "type": "string", "enum": ["specific", "wildcard", "none"] },
+        "source": { "type": "string", "enum": ["specific", "fallback", "wildcard", "none"] },
         "blockedPaths": { "type": "array", "items": { "type": "string" } },
         "note": { "type": "string" }
       }
@@ -95,6 +95,7 @@
         "valid": { "type": "boolean" },
         "invalidReason": { "type": "string" },
         "legacy": { "type": "boolean" },
+        "specProblems": { "type": "array", "items": { "type": "string" }, "description": "Spec problems in a valid document (ARD entry rules, pre-1.0 A2A card shape)." },
         "headers": { "type": "object", "additionalProperties": { "type": "string" } }
       }
     },

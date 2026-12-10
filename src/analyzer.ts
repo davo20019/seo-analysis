@@ -54,7 +54,8 @@ import { applyCrawlTrapIssues } from "./checks/crawl-traps.js";
 import { checkResponseTimes, summarizeResponseTimes } from "./checks/response-times.js";
 import { applySearchTrafficPageIssues, checkUncrawledTrafficUrls } from "./checks/search-data-checks.js";
 import { checkLlmsTxtLinks, extractLlmsTxtLinks, type KnownPage } from "./checks/agent-llms.js";
-import { parseLinkHeader, probeEdgeBlocks, probeSoft404, safeFetch } from "./checks/agent-probes.js";
+import { extractArdLinks, parseAgentmap, parseLinkHeader, probeEdgeBlocks, probeSoft404, safeFetch } from "./checks/agent-probes.js";
+import { ardLocations, checkArd } from "./checks/agent-ard.js";
 import {
   applyCanonicalTargetIssues,
   applyDuplicateIssues,
@@ -118,6 +119,8 @@ async function runAgentReadiness(args: {
   /** Default origin probes, when they ran; reused instead of probing again. */
   originProbes?: OriginProbeReport;
   homepageHeaders?: Record<string, string>;
+  /** Leading HTML of the start page (for `<link rel="ard">`). */
+  homepageHtml?: string;
   /** False with `--no-probes`: no extra requests; only robots.txt and crawled pages are evaluated. */
   probes: boolean;
   /** Opt-in: requests sent with AI crawler user-agent strings (AGENT_EDGE_BLOCKS_AI_UA). */
@@ -155,8 +158,21 @@ async function runAgentReadiness(args: {
       : probeLinkHeader(args.startUrl, fetcher)
   ]);
 
-  // Async checks that need the network: llms.txt links (within the remaining budget).
+  // Async checks that need the network: ARD manifests, llms.txt links (within the remaining budget).
   const extraIssues = [];
+  if (args.probes) {
+    extraIssues.push(...await checkArd({
+      origin,
+      wellKnown: wellKnownProbes.find((p) => p.name === "ard"),
+      locations: ardLocations({
+        baseUrl: args.startUrl,
+        agentmap: parseAgentmap(args.robotsText ?? ""),
+        linkTags: args.homepageHtml ? extractArdLinks(args.homepageHtml) : [],
+        linkHeader: args.homepageHeaders?.link ? parseLinkHeader(args.homepageHeaders.link) : [],
+      }),
+      fetcher,
+    }));
+  }
   if (args.llmsText) {
     // Links to pages the crawl already fetched are judged from the crawl, so the
     // probe budget goes to the links it didn't fetch.
@@ -1026,6 +1042,7 @@ export async function analyzeSite(
       fetchOptions,
       ...(originProbes ? { originProbes: originProbes.report } : {}),
       homepageHeaders: homepageHeaders,
+      homepageHtml: getPageFacts(startPage)?.platformSample?.html,
       probes: runProbes,
       probeAiUserAgents: rawOptions.probeAiUserAgents === true
     });
@@ -1072,6 +1089,7 @@ export async function analyzeSite(
     robotsGroups: infrastructureResult.robotsGroups,
     robotsBlocksAll: infrastructureResult.report.robotsTxt.blocksAllCrawlers,
     offsiteRedirects,
+    markdownNegotiation: originProbes?.report.markdownNegotiation ?? null,
     experimental: rawOptions.experimental ?? false,
   });
   for (const issue of siteFindings.issues) pushIssue(infrastructureResult.report.issues, issue);

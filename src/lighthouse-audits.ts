@@ -118,7 +118,7 @@ export const LIGHTHOUSE_PERF_AUDITS: LighthouseAuditMapping[] = [
       nextjs: "Prefer static generation or ISR (revalidate) for pages that don't need per-request data; check for slow data fetches in server components.",
       wordpress: "Use full-page caching (host cache or a caching plugin) and an object cache; check slow plugins with Query Monitor.",
     },
-    source: `${LH}/time-to-first-byte`,
+    source: `${LH}/server-response-time`,
   },
   {
     audit: "redirects",

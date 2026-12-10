@@ -13,6 +13,7 @@ import { GSC_INSPECTION_DEFINITIONS } from "./definitions/gsc-inspection.js";
 import { INDEXABILITY_DEFINITIONS } from "./definitions/indexability.js";
 import { SITE_INFRASTRUCTURE_DEFINITIONS } from "./definitions/site-infrastructure.js";
 import { RESOURCES_DATA_DEFINITIONS } from "./definitions/resources-data.js";
+import { AGENT_AI_DEFINITIONS } from "./definitions/agent-ai.js";
 
 /** Which scorecard an issue counts toward. */
 export type IssuePillar =
@@ -89,6 +90,7 @@ const definitions: IssueDefinition[] = [
   ...INDEXABILITY_DEFINITIONS,
   ...SITE_INFRASTRUCTURE_DEFINITIONS,
   ...RESOURCES_DATA_DEFINITIONS,
+  ...AGENT_AI_DEFINITIONS,
 ];
 
 export const ISSUE_CATALOG: ReadonlyMap<string, IssueDefinition> = new Map(

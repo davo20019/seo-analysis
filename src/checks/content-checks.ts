@@ -56,7 +56,7 @@ export function checkHtmlSize(html: string, bytes: number, truncated: boolean): 
 
 // ---------------------------------------------------------------------------
 // SOFT_404_CANDIDATE
-// https://developers.google.com/search/docs/crawling-indexing/http-network-errors
+// https://developers.google.com/crawling/docs/troubleshooting/http-status-codes
 // ---------------------------------------------------------------------------
 
 const NOT_FOUND_PATTERN = /\b(?:404|not found|page (?:does not|doesn't|doesn’t) exist|no longer available)\b/i;
@@ -396,7 +396,7 @@ export function checkStructureFlat($: CheerioAPI, mainWordCount: number, url: st
     severity: "low",
     message: `${mainWordCount} words of main content with ${subheadings} subheading(s) and no lists or tables.`,
     recommendation:
-      "Break long text into descriptive sections, with lists or tables where they fit. Bing recommends clear headings, tables and FAQ sections for AI answers; Google says no special chunking is needed, so treat this as a readability fix.",
+      "Break long text into descriptive sections, with lists or tables where they fit. Microsoft recommends headings, lists and tables so content can be reused in AI answers; Google says no special chunking is needed, so treat this as a readability fix.",
   }];
 }
 

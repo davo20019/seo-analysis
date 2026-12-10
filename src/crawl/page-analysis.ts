@@ -64,6 +64,7 @@ import {
 import { checkWebMcp } from "../checks/webmcp-checks.js";
 import { checkJsonLdEscaping, checkPlaceholderContent } from "../checks/hygiene-checks.js";
 import { extractPageResources } from "../checks/resource-checks.js";
+import { checkAiPageIntegrity } from "../checks/ai-page-integrity.js";
 import { TITLE_MAX_WIDTH_PX, estimateTitleWidthPx } from "../checks/title-width.js";
 import { runExtractions } from "../extract.js";
 import type { ExtractionRule, HreflangAlternate, Issue, PageReport, RobotsDirectiveGroup } from "../types.js";
@@ -948,6 +949,7 @@ export function analyzeHtml(
   );
   const linkAnalysis = analyzeLinks($, { pageUrl: finalUrl, baseUrl: documentBaseUrl, allowedHosts: effectiveHosts, pageNofollow });
   for (const issue of linkAnalysis.issues) pushIssue(issues, issue);
+  for (const issue of checkAiPageIntegrity($)) pushIssue(issues, issue);
   if (analyzeOptions.experimental) {
     for (const issue of checkAutocomplete($)) pushIssue(issues, issue);
     for (const issue of checkRenderBlockingHeadScripts(rawResponse ? load(rawResponse.text) : $)) pushIssue(issues, issue);
