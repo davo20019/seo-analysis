@@ -606,7 +606,7 @@ export const V09_DEFINITIONS: IssueDefinition[] = [
     code: "SITE_TRUST_PAGES_MISSING",
     severity: "low",
     pillar: "aeo",
-    title: "No links to About, Contact or Privacy pages",
+    title: "No links to an About, Contact or Privacy page",
     why: "These pages answer who is behind a site, which matters to readers, quality raters and AI systems weighing sources.",
     fix: "Link About, Contact and Privacy pages from the global navigation or footer.",
     evidence: "practitioner",

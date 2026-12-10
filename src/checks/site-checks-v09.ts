@@ -82,7 +82,7 @@ export function checkTrustPages(crawledPages: number, linked: Set<TrustPageKind>
   return [{
     code: "SITE_TRUST_PAGES_MISSING",
     severity: "low",
-    message: `No crawled page links to a ${missing.map((k) => TRUST_LABELS[k]).join(", ")} page.`,
+    message: `No crawled page links to ${missing.length === 1 ? "the" : "these"} ${missing.length === 1 ? `${TRUST_LABELS[missing[0]]} page` : `pages: ${missing.map((k) => TRUST_LABELS[k]).join(", ")}`}.`,
     recommendation:
       "Link About, Contact and Privacy pages from your global navigation or footer. They answer \"who is behind this site\", which matters to readers, quality raters and AI systems.",
   }];

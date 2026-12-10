@@ -485,7 +485,7 @@ export function analyzeHtml(
       makeIssue(
         "URL_REDIRECT_CHAIN",
         "medium",
-        `The requested URL passes through ${response.redirectChain.length} redirects before the final page.`,
+        `The requested URL passes through ${response.redirectChain.length} redirects before the final page: ${[...response.redirectChain.map((h) => `${h.fromUrl} (${h.status})`), response.finalUrl].join(" -> ")}.`,
         "Update links and sitemap entries to point directly to the final URL and remove redirect chains."
       )
     );
@@ -556,7 +556,7 @@ export function analyzeHtml(
       makeIssue(
         "META_DESCRIPTION_LENGTH",
         "low",
-        "The meta description length is outside the typical 70-160 character range.",
+        `The meta description is ${metaDescription.length} characters, outside the typical 70-160 range: "${metaDescription.length > 200 ? `${metaDescription.slice(0, 197)}…` : metaDescription}".`,
         "Rewrite the description so it is descriptive without being truncated."
       )
     );
@@ -683,7 +683,7 @@ export function analyzeHtml(
           makeIssue(
             "CANONICAL_DIFFERS",
             "low",
-            "The canonical does not match the crawled URL.",
+            `The canonical (${canonical}) does not match the crawled URL (${finalUrl}).`,
             "Confirm that the canonical target reflects the preferred public version of the page."
           )
         );

@@ -123,7 +123,7 @@ export function checkLcpImageLazy($: CheerioAPI, ogImage: string | null, baseUrl
   return [{
     code: "PERF_LCP_IMAGE_LAZY",
     severity: lcp.inCarousel ? "low" : "medium",
-    message: `The likely LCP image (${lcp.selector}) has loading="lazy", which may delay Largest Contentful Paint.${where}`,
+    message: `The likely LCP image (${lcp.selector}${el.attribs?.src ? `, src ${el.attribs.src.slice(0, 120)}` : ""}) has loading="lazy", which may delay Largest Contentful Paint.${where}`,
     recommendation: 'Don\'t lazy-load the LCP image. Remove loading="lazy" and add fetchpriority="high". Lazy-loading it delays LCP.',
   }];
 }

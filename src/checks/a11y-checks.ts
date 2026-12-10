@@ -297,6 +297,16 @@ function isHoneypot(el: DomNode, ctx: WalkCtx): boolean {
   return (attr(el, "tabindex") ?? "").trim() === "-1" && ctx.offscreen;
 }
 
+/** A field described by what identifies it in the source: name, id, type, placeholder. */
+function fieldText(el: DomNode): string {
+  const bits = [describeElement(el)];
+  for (const a of ["name", "id", "type", "placeholder"]) {
+    const v = attr(el, a);
+    if (nonEmpty(v)) bits.push(`${a}="${String(v).slice(0, 40)}"`);
+  }
+  return bits.join(" ");
+}
+
 export function checkFormFieldLabels($: CheerioAPI): Issue[] {
   const index = new DocIndex($);
   const offenders: DomNode[] = [];
@@ -316,7 +326,7 @@ export function checkFormFieldLabels($: CheerioAPI): Issue[] {
   return [{
     code: "A11Y_FORM_FIELD_UNLABELED",
     severity: "medium",
-    message: `${offenders.length} form field(s) have no label (e.g. ${samplesText(offenders)}).${placeholderNote}`,
+    message: `${offenders.length} form field(s) have no label (e.g. ${offenders.slice(0, 3).map(fieldText).join(", ")}).${placeholderNote}`,
     recommendation: "Associate a <label for> with each field. Agents fill forms by label, and a placeholder isn't a label.",
   }];
 }
