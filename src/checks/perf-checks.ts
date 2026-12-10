@@ -85,6 +85,8 @@ export function findLikelyLcpImage($: CheerioAPI, ogImage: string | null, baseUr
     }
     const name = el.name;
     if (name === "script" || name === "style") continue;
+    // Blocks take vertical space beyond their words (margins, line boxes, button height).
+    if (!hn0 && !hid0 && name && BLOCK_SPACE.has(name)) wordsBefore += BLOCK_WORDS;
     if (name === "template" || name === "head" || name === "noscript") continue;
     const a = el.attribs ?? {};
     const hidden = hid0 || a.hidden !== undefined || (a.style !== undefined && /display\s*:\s*none/i.test(a.style));
@@ -110,6 +112,11 @@ export function findLikelyLcpImage($: CheerioAPI, ogImage: string | null, baseUr
 
 /** About one phone screen of text (412x915 viewport at body text size). */
 export const ABOVE_FOLD_WORDS = 120;
+/** Word-equivalents of vertical space per block element. */
+const BLOCK_WORDS = 8;
+const BLOCK_SPACE = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "button", "dt", "dd", "tr", "figure", "blockquote", "pre", "form", "input", "select", "textarea", "audio", "video", "iframe"]);
+/** Thumbnails served by video hosts (often proxied through an image optimizer, so the src is URL-encoded). */
+const VIDEO_THUMB = /ytimg\.com|img\.youtube\.com|vimeocdn\.com|vumbnail\.com|wistia\.(com|net)/i;
 
 export function checkLcpImageLazy($: CheerioAPI, ogImage: string | null, baseUrl: string): Issue[] {
   const lcp = findLikelyLcpImage($, ogImage, baseUrl);
@@ -119,6 +126,18 @@ export function checkLcpImageLazy($: CheerioAPI, ogImage: string | null, baseUrl
   // An image after a screenful of text is below the fold on a phone, so it isn't the
   // LCP element and lazy-loading it is correct.
   if (lcp.wordsBefore > ABOVE_FOLD_WORDS) return [];
+  // A lazy video thumbnail is the facade pattern Lighthouse recommends for embeds;
+  // only the very top of the page makes it a likely LCP element.
+  const a = el.attribs ?? {};
+  const src = `${a.src ?? ""} ${a.srcset ?? ""}`;
+  let decoded = src;
+  try {
+    decoded = decodeURIComponent(src);
+  } catch {
+    // keep the raw value
+  }
+  const video = VIDEO_THUMB.test(decoded);
+  if (video && lcp.wordsBefore > 20) return [];
   const where = lcp.inCarousel ? " It sits in a carousel, so it may not always be the LCP element." : "";
   return [{
     code: "PERF_LCP_IMAGE_LAZY",
