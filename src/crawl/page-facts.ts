@@ -35,6 +35,8 @@ export interface PageFacts {
   relNofollowLinks?: string[];
   /** Set when the URL's redirect chain left the site; the page is not a crawled page. */
   offsite?: { finalUrl: string; status: number; firstHopStatus: number };
+  /** Internal CSS, JS and <img> URLs the page loads (checked after the crawl). */
+  resources?: { css: string[]; js: string[]; image: string[] };
 }
 
 const facts = new WeakMap<PageReport, PageFacts>();

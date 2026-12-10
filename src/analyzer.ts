@@ -40,6 +40,19 @@ import {
   uncrawledLinkTargets,
   type CanonicalTargetInfo,
 } from "./crawl/site-indexability.js";
+import { checkPageResources, httpResourceProber } from "./checks/resource-checks.js";
+import {
+  applyHreflangTargetChecks,
+  applyHtmlLangValidity,
+  applySitemapHreflang,
+  MAX_HREFLANG_TARGET_FETCHES,
+  summarizeFetchedTarget,
+  uncrawledHreflangTargets,
+  type HreflangTargetInfo,
+} from "./checks/hreflang-targets.js";
+import { applyCrawlTrapIssues } from "./checks/crawl-traps.js";
+import { checkResponseTimes, summarizeResponseTimes } from "./checks/response-times.js";
+import { applySearchTrafficPageIssues, checkUncrawledTrafficUrls } from "./checks/search-data-checks.js";
 import { checkLlmsTxtLinks, extractLlmsTxtLinks, type KnownPage } from "./checks/agent-llms.js";
 import { parseLinkHeader, probeEdgeBlocks, probeSoft404, safeFetch } from "./checks/agent-probes.js";
 import {
@@ -213,6 +226,8 @@ async function runGscEnrichment(args: {
   days?: number;
   maxRows?: number;
   serviceAccount: ServiceAccountSource | null;
+  /** Receives every GSC row (canonicalized URL -> metrics), crawled or not. */
+  onData?: (metrics: Map<string, import("./types.js").GscPageMetrics>) => void;
 }): Promise<import("./types.js").GscEnrichmentReport> {
   if (!args.serviceAccount) {
     return {
@@ -237,6 +252,7 @@ async function runGscEnrichment(args: {
   const origin = new URL(args.startUrl).origin;
   try {
     const data = await gscSource.fetch(origin, args.startUrl);
+    args.onData?.(data);
     const { matched } = applyEnrichment(args.pages, gscSource, data);
     const result = gscSource.lastResult;
     return {
@@ -268,6 +284,8 @@ async function runGa4Enrichment(args: {
   property?: string;
   days?: number;
   serviceAccount: ServiceAccountSource | null;
+  /** Receives every GA4 row (canonicalized URL -> metrics), crawled or not. */
+  onData?: (metrics: Map<string, import("./types.js").Ga4PageMetrics>) => void;
 }): Promise<import("./types.js").Ga4EnrichmentReport> {
   if (!args.serviceAccount) {
     return {
@@ -290,11 +308,13 @@ async function runGa4Enrichment(args: {
     property: args.property,
     days: args.days,
     auth: new GoogleServiceAccountAuth(args.serviceAccount),
+    aiReferrals: true,
   });
 
   const origin = new URL(args.startUrl).origin;
   try {
     const data = await source.fetch(origin, args.startUrl);
+    args.onData?.(data);
     const { matched } = applyEnrichment(args.pages, source, data);
     const r = source.lastResult;
     return {
@@ -305,6 +325,7 @@ async function runGa4Enrichment(args: {
       matchedPages: matched,
       unmatchedRows: Math.max(0, (r?.totalRows ?? 0) - matched),
       error: null,
+      ...(r?.aiReferrals ? { aiReferrals: r.aiReferrals } : {}),
     };
   } catch (err) {
     return {
@@ -877,7 +898,27 @@ export async function analyzeSite(
     );
   }
   applyInternalLinkIssues(pages, redirectSources, uncrawledLinkStatuses);
+  applySitemapHreflang(pages, infrastructureResult.sitemapHreflang);
   applyHreflangCrossChecks(pages);
+  // Uncrawled same-site hreflang targets (bounded, a few at a time; none with --no-probes).
+  const hreflangTargets = new Map<string, HreflangTargetInfo>();
+  if (runProbes) {
+    const targets = uncrawledHreflangTargets(pages, isInScope).slice(0, MAX_HREFLANG_TARGET_FETCHES);
+    for (let index = 0; index < targets.length; index += 4) {
+      const wave = targets.slice(index, index + 4);
+      const results = await Promise.allSettled(wave.map((url) => fetchTextWithRetry(url, { ...fetchOptions, retries: Math.min(1, fetchOptions.retries) }, { htmlOnly: true })));
+      results.forEach((result, offset) => {
+        hreflangTargets.set(
+          wave[offset],
+          result.status === "fulfilled"
+            ? summarizeFetchedTarget(result.value)
+            : { status: 0, finalUrl: wave[offset], noindex: false, canonical: null },
+        );
+      });
+    }
+  }
+  applyHreflangTargetChecks(pages, hreflangTargets);
+  applyHtmlLangValidity(pages);
   const linkGraphCoverageLimited = sampleSitemap || crawlStoppedEarly;
   applySitemapAndLinkArchitectureIssues(
     pages,
@@ -920,6 +961,17 @@ export async function analyzeSite(
   ]) {
     pushIssue(infrastructureResult.report.issues, issue);
   }
+  const crawlTrapIssues = applyCrawlTrapIssues(pages);
+
+  // Internal CSS/JS/images: robots.txt for all, status for a bounded sample (no requests with --no-probes).
+  const resources = await checkPageResources({
+    pages,
+    resourcesOf: (page) => getPageFacts(page)?.resources,
+    robotsGroups: robotsRules,
+    robotsHosts: new Set([new URL(startPageUrl).hostname, new URL(startPage.finalUrl).hostname]),
+    prober: runProbes ? httpResourceProber({ userAgent: fetchOptions.userAgent, timeoutMs: fetchOptions.timeoutMs }) : null,
+  });
+  const responseTimes = summarizeResponseTimes(pages);
 
   let lighthouse: LighthouseReport[] = [];
   if (rawOptions.lighthouse) {
@@ -1023,6 +1075,8 @@ export async function analyzeSite(
     experimental: rawOptions.experimental ?? false,
   });
   for (const issue of siteFindings.issues) pushIssue(infrastructureResult.report.issues, issue);
+  for (const issue of crawlTrapIssues) pushIssue(infrastructureResult.report.issues, issue);
+  for (const issue of checkResponseTimes(responseTimes)) pushIssue(infrastructureResult.report.issues, issue);
 
   const contentDedup = rawOptions.contentDedup !== false
     ? buildContentDedupReport(pages)
@@ -1033,6 +1087,8 @@ export async function analyzeSite(
     : undefined;
 
   let gsc;
+  let gscRows: Map<string, import("./types.js").GscPageMetrics> | undefined;
+  let ga4Rows: Map<string, import("./types.js").Ga4PageMetrics> | undefined;
   if (rawOptions.gsc) {
     emitProgress({ phase: "analysis-start", stage: "gsc" });
     const serviceAccount: ServiceAccountSource | null = rawOptions.gscServiceAccountKey
@@ -1046,7 +1102,8 @@ export async function analyzeSite(
       property: rawOptions.gscProperty,
       days: rawOptions.gscDays,
       ...(rawOptions.gscMaxRows !== undefined ? { maxRows: rawOptions.gscMaxRows } : {}),
-      serviceAccount
+      serviceAccount,
+      onData: (m) => { gscRows = m; }
     });
     emitProgress({ phase: "analysis-complete", stage: "gsc" });
   }
@@ -1064,9 +1121,36 @@ export async function analyzeSite(
       pages,
       property: rawOptions.ga4Property,
       days: rawOptions.ga4Days,
-      serviceAccount
+      serviceAccount,
+      onData: (m) => { ga4Rows = m; }
     });
     emitProgress({ phase: "analysis-complete", stage: "ga4" });
+  }
+
+  // Search data against the crawl: traffic on broken/noindex pages, and URLs with traffic the crawl missed.
+  let searchData: import("./types.js").SearchDataReport | undefined;
+  if (gscRows || ga4Rows) {
+    const searchInput = {
+      pages,
+      ...(gscRows ? { gsc: gscRows } : {}),
+      ...(ga4Rows ? { ga4: ga4Rows } : {}),
+      redirectSources,
+      isCandidate: (url: string) => isInScope(url) && matchesPathFilters(url, filters),
+      crawlComplete: !crawlStoppedEarly && !droppedByQueueLimit && !sampleSitemap && !onlyUrls,
+      fetcher: runProbes
+        ? async (url: string) => {
+            try {
+              return await fetchTextWithRetry(url, { ...fetchOptions, retries: Math.min(1, fetchOptions.retries) }, { htmlOnly: true });
+            } catch {
+              return null;
+            }
+          }
+        : null,
+    };
+    applySearchTrafficPageIssues(searchInput);
+    const uncrawled = await checkUncrawledTrafficUrls(searchInput);
+    for (const issue of uncrawled.issues) pushIssue(infrastructureResult.report.issues, issue);
+    searchData = uncrawled.report;
   }
 
   // After --gsc, so pages with clicks are inspected first and the property is reused.
@@ -1121,6 +1205,9 @@ export async function analyzeSite(
     platform: siteFindings.platform,
     aiPolicy: siteFindings.aiPolicy,
     offsiteRedirects,
+    ...(responseTimes ? { responseTimes } : {}),
+    resources,
+    ...(searchData ? { searchData } : {}),
     lighthouse,
     ...(deviceParity ? { deviceParity } : {}),
     keywordSummary,

@@ -34,13 +34,18 @@ const CROSS_PAGE_CODES = new Set([
   "SOFT_404_SITEWIDE",
   "MOBILE_DESKTOP_MISMATCH",
 ]);
-const EXTERNAL_PREFIXES = ["GSC_", "LH_", "CRUX_", "LOG_", "GA4_"];
+/**
+ * Prefixes of codes that need external data, or extra requests a recheck doesn't
+ * make (it runs with probes off): resources, hreflang targets, sitemap URLs.
+ */
+const EXTERNAL_PREFIXES = ["GSC_", "LH_", "CRUX_", "LOG_", "GA4_", "SEARCH_TRAFFIC_", "SITEMAP_", "RESOURCE_", "HREFLANG_TARGET_"];
+const PROBE_ONLY_CODES = new Set(["IMAGE_BROKEN", "IMAGE_BLOCKED_BY_ROBOTS", "PAGINATION_CANONICAL_TO_FIRST", "CRAWL_PARAMETER_VARIANTS", "SITE_RESPONSE_SLOW"]);
 
 const SITE_SCOPE = new Set([...ISSUE_CATALOG.values()].filter((d) => d.scope === "site").map((d) => d.code));
 
 /** Whether re-auditing the page alone can confirm this code is fixed. */
 export function recheckable(code: string): boolean {
-  return !CROSS_PAGE_CODES.has(code) && !SITE_SCOPE.has(code) && !EXTERNAL_PREFIXES.some((p) => code.startsWith(p));
+  return !CROSS_PAGE_CODES.has(code) && !PROBE_ONLY_CODES.has(code) && !SITE_SCOPE.has(code) && !EXTERNAL_PREFIXES.some((p) => code.startsWith(p));
 }
 
 export interface RecheckPage {

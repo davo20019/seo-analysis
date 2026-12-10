@@ -42,7 +42,10 @@ function header(report: SiteReport, a: Assessment, ctx: OutputContext): string[]
   const c = a.coverage;
   out.push(
     `COVERAGE pages=${c.pagesCrawled} html=${c.htmlPages} max_pages=${c.maxPages ?? "n/a"} cap_reached=${yesNo(c.capReached)}` +
-      ` sitemap_urls=${c.sitemapUrls ?? "none"} rendered=${yesNo(c.rendered)}`,
+      ` sitemap_urls=${c.sitemapUrls ?? "none"} rendered=${yesNo(c.rendered)}` +
+      (report.responseTimes
+        ? ` ttfb_median_ms=${report.responseTimes.ttfbMedianMs} ttfb_p90_ms=${report.responseTimes.ttfbP90Ms} html_median_bytes=${report.responseTimes.htmlBytesMedian}`
+        : ""),
   );
   for (const n of c.notes) out.push(`COVERAGE_NOTE ${oneLine(n)}`);
   const parity = report.deviceParity;
@@ -59,6 +62,26 @@ function header(report: SiteReport, a: Assessment, ctx: OutputContext): string[]
   );
   if (report.gsc) out.push(`DATA gsc rows=${report.gsc.totalRows} matched=${report.gsc.matchedPages}${report.gsc.truncated ? " truncated=yes" : ""}${report.gsc.error ? ` error=${quoted(report.gsc.error)}` : ""}`);
   if (report.ga4) out.push(`DATA ga4 rows=${report.ga4.totalRows} matched=${report.ga4.matchedPages}${report.ga4.error ? ` error=${quoted(report.ga4.error)}` : ""}`);
+  const ai = report.ga4?.aiReferrals;
+  if (ai) {
+    const sources = Object.entries(ai.bySource).sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)).map(([k, v]) => `${k}:${v}`).join(",");
+    out.push(`DATA ga4_ai_referrals sessions=${ai.sessions}${sources ? ` sources=${sources}` : ""}${ai.error ? ` error=${quoted(ai.error)}` : ""}`);
+    for (const p of ai.topPages) out.push(`  AI_REFERRED ${relativeTo(a.origin, p.url)} sessions=${p.sessions}`);
+  }
+  const sd = report.searchData;
+  if (sd) {
+    out.push(`SEARCH_DATA crawl_complete=${yesNo(sd.crawlComplete)} uncrawled_with_traffic=${sd.uncrawledWithTraffic.length} fetched=${sd.fetched}`);
+    for (const u of sd.uncrawledWithTraffic) {
+      out.push(`  UNCRAWLED ${relativeTo(a.origin, u.url)} clicks=${u.clicks} impressions=${u.impressions} sessions=${u.sessions} status=${u.status ?? "not-fetched"}`);
+    }
+  }
+  const res = report.resources;
+  if (res) {
+    out.push(
+      `RESOURCES internal=${res.distinctResources} status_checked=${res.checked} budget=${res.budget} broken=${res.broken.length}` +
+        ` blocked_by_robots=${res.blockedByRobots.length} over_2mb=${res.oversized.length}${res.budget === 0 ? " (status not checked: --no-probes)" : ""}`,
+    );
+  }
   const t = a.totals;
   out.push(
     `TOTALS instances=${t.instances} codes=${t.codes} high=${t.bySeverity.high} medium=${t.bySeverity.medium} low=${t.bySeverity.low} info=${t.bySeverity.info}`,

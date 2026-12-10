@@ -10,6 +10,8 @@ export interface RawLogEntry {
   url: string;
   status: number;
   userAgent: string;
+  /** Referer header when the format carries it (undefined when absent or "-"). */
+  referer?: string;
 }
 
 // host ident authuser [date] "request" status bytes ["referer" "user-agent"] [extra fields…]
@@ -146,7 +148,8 @@ function parseGenericJson(line: string): RawLogEntry | null {
     method:    str(obj.method),
     url:       str(obj.url),
     status:    toStatus(obj.status),
-    userAgent: str(obj.userAgent)
+    userAgent: str(obj.userAgent),
+    referer:   cleanReferer(str(obj.referer) || str(obj.referrer))
   };
 }
 
@@ -159,7 +162,8 @@ function parseCloudflare(line: string): RawLogEntry | null {
     method:    str(obj.ClientRequestMethod),
     url:       str(obj.ClientRequestURI),
     status:    toStatus(obj.EdgeResponseStatus),
-    userAgent: str(obj.ClientRequestUserAgent)
+    userAgent: str(obj.ClientRequestUserAgent),
+    referer:   cleanReferer(str(obj.ClientRequestReferer))
   };
 }
 
@@ -172,8 +176,15 @@ function parseFastly(line: string): RawLogEntry | null {
     method:    str(obj.request_method),
     url:       str(obj.url),
     status:    toStatus(obj.status),
-    userAgent: str(obj.user_agent)
+    userAgent: str(obj.user_agent),
+    referer:   cleanReferer(str(obj.referer) || str(obj.request_referer) || str(obj.referrer))
   };
+}
+
+/** undefined for an empty or "-" referer, so entries without one compare equal to before. */
+function cleanReferer(value: string): string | undefined {
+  const v = value.trim();
+  return v === "" || v === "-" ? undefined : v;
 }
 
 function unescapeLogField(s: string): string {
@@ -185,7 +196,7 @@ function unescapeLogField(s: string): string {
 function parseCombined(line: string): RawLogEntry | null {
   const m = line.match(COMBINED_RE);
   if (m === null) return null;
-  const [, ip, ts, rawRequest, status, , , rawUa] = m;
+  const [, ip, ts, rawRequest, status, , rawReferer, rawUa] = m;
   const timestamp = clfToIso(ts);
   if (timestamp === null) return null;
   const request = unescapeLogField(rawRequest);
@@ -204,7 +215,8 @@ function parseCombined(line: string): RawLogEntry | null {
     method,
     url,
     status: status === "-" ? 0 : Number.parseInt(status, 10),
-    userAgent: ua === "-" ? "" : ua
+    userAgent: ua === "-" ? "" : ua,
+    referer: cleanReferer(rawReferer === undefined ? "" : unescapeLogField(rawReferer))
   };
 }
 

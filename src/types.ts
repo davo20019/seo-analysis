@@ -104,6 +104,77 @@ export interface PageReport {
   metrics?: PageMetrics;
   linkGraph?: LinkGraphPage;
   extracted?: ExtractionResult;
+  /**
+   * Static crawl only: time to first byte of the final response and total
+   * fetch time (redirects and body included), in ms. One measurement from the
+   * crawler's network; varies between runs.
+   */
+  timing?: PageTiming;
+}
+
+export interface PageTiming {
+  ttfbMs: number;
+  totalMs: number;
+}
+
+/** Site-level response time and HTML weight summary (static crawl). */
+export interface ResponseTimeSummary {
+  /** HTML pages (2xx) with a timing measurement. */
+  pagesMeasured: number;
+  ttfbMedianMs: number;
+  ttfbP90Ms: number;
+  htmlBytesMedian: number;
+  /** Slowest pages by TTFB (at most 5). */
+  slowestPages: Array<{ url: string; ttfbMs: number; htmlBytes: number | null }>;
+  /** Heaviest pages by HTML bytes (at most 5). */
+  heaviestPages: Array<{ url: string; htmlBytes: number }>;
+}
+
+export type PageResourceKind = "css" | "js" | "image";
+
+/** Internal CSS/JS/image references checked after the crawl (robots.txt and a bounded status sample). */
+export interface ResourceCheckReport {
+  /** Distinct internal resource URLs referenced by crawled pages. */
+  distinctResources: number;
+  /** Resources whose status was requested (bounded; 0 with --no-probes). */
+  checked: number;
+  /** Request budget for status checks. */
+  budget: number;
+  /** Resources that returned 4xx/5xx. */
+  broken: Array<{ url: string; kind: PageResourceKind; status: number; pages: number }>;
+  /** Resources robots.txt disallows for Googlebot (Googlebot-Image for images). */
+  blockedByRobots: Array<{ url: string; kind: PageResourceKind; pages: number }>;
+  /** CSS/JS files larger than Googlebot's 2 MB per-file limit (uncompressed). */
+  oversized: Array<{ url: string; kind: PageResourceKind; bytes: number; pages: number }>;
+}
+
+/** Search-data cross-checks (`--gsc` / `--ga4`): URLs with traffic the crawl did not reach. */
+export interface SearchDataReport {
+  /** True when the crawl was complete (not capped), so uncrawled URLs are real orphan candidates. */
+  crawlComplete: boolean;
+  /** Top uncrawled same-site URLs with GSC clicks or GA4 sessions, most traffic first (at most 20). */
+  uncrawledWithTraffic: Array<{
+    url: string;
+    clicks: number;
+    impressions: number;
+    sessions: number;
+    /** Status when fetched (bounded sample); null when not fetched. 0 = fetch failed. */
+    status: number | null;
+    finalUrl: string | null;
+  }>;
+  /** Uncrawled URLs fetched to get their status. */
+  fetched: number;
+}
+
+/** Sessions referred by AI assistants (GA4 sessionSource). */
+export interface AiReferralSummary {
+  sessions: number;
+  /** Source name (chatgpt, perplexity, ...) → sessions. */
+  bySource: Record<string, number>;
+  /** Pages with the most AI-referred sessions (at most 10). */
+  topPages: Array<{ url: string; sessions: number }>;
+  /** Set when the AI-referrer query failed; the rest of GA4 data is unaffected. */
+  error?: string | null;
 }
 
 export interface PageMetrics {
@@ -123,6 +194,9 @@ export interface Ga4PageMetrics {
   screenPageViews: number;
   totalUsers: number;
   engagementRate: number;
+  /** Sessions whose source is an AI assistant (chatgpt.com, perplexity.ai, ...). Set when there were any. */
+  aiSessions?: number;
+  aiSources?: Record<string, number>;
 }
 
 export interface Ga4EnrichmentReport {
@@ -133,6 +207,8 @@ export interface Ga4EnrichmentReport {
   matchedPages: number;
   unmatchedRows: number;
   error: string | null;
+  /** Sessions from AI assistants (sessionSource), site-wide and per page. */
+  aiReferrals?: AiReferralSummary;
 }
 
 export interface GscEnrichmentReport {
@@ -530,6 +606,12 @@ export interface SiteReport {
   aiPolicy?: AiPolicySummary;
   /** Internal URLs whose redirect chain left the site. Not crawled; not in `pages`. */
   offsiteRedirects?: OffsiteRedirect[];
+  /** Median/p90 TTFB and HTML weight of the crawled pages (static crawl). */
+  responseTimes?: ResponseTimeSummary;
+  /** Internal CSS/JS/image checks (robots.txt, bounded status sample). */
+  resources?: ResourceCheckReport;
+  /** Present with --gsc / --ga4: URLs with traffic that the crawl did not reach. */
+  searchData?: SearchDataReport;
 }
 
 /** Origin probes run by default (skipped with `probes: false`). */
@@ -732,7 +814,17 @@ export interface LogAnalysisReport {
   orphans: OrphanFinding[];
   stalePriorities: StaleFinding[];
   statusMismatches: StatusMismatchFinding[];
+  /** Human visits (non-bot user agents, page URLs) whose Referer is an AI assistant. */
+  aiReferrals?: LogAiReferrals;
   issues: Issue[];
+}
+
+export interface LogAiReferrals {
+  visits: number;
+  /** Assistant name (chatgpt, perplexity, claude...) → visits. */
+  bySource: Record<string, number>;
+  /** Pages with the most AI-referred visits (at most 10). */
+  topPages: Array<{ url: string; visits: number }>;
 }
 
 export type LogAnalysisProgressEvent =

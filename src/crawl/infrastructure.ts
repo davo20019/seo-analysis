@@ -33,6 +33,8 @@ export interface InspectInfrastructureResult {
   crawlSeeds: string[];
   /** Every page URL declared in the walked sitemaps (not capped by seeding). */
   sitemapPageUrls: string[];
+  /** hreflang alternates declared in the sitemaps, by page URL (only URLs that have some). */
+  sitemapHreflang: Map<string, Array<{ lang: string; url: string }>>;
   report: InfrastructureReport;
   robotsText: string | null;
   robotsGroups: RobotsGroup[];
@@ -172,7 +174,10 @@ export async function walkSitemaps(
         }
 
         seenEntries.add(location);
-        entries.push({ url: location, lastmod: entry.lastmod });
+        const alternates = (entry.alternates ?? [])
+          .map((alt) => ({ lang: alt.lang, url: resolveLocation(alt.url, response.finalUrl) }))
+          .filter((alt): alt is { lang: string; url: string } => alt.url !== null);
+        entries.push(alternates.length > 0 ? { url: location, lastmod: entry.lastmod, alternates } : { url: location, lastmod: entry.lastmod });
 
         if (shouldSkipUrl(new URL(location))) {
           continue;
@@ -692,6 +697,7 @@ export async function inspectInfrastructure(
   return {
     crawlSeeds,
     sitemapPageUrls: walk.pageUrls,
+    sitemapHreflang: new Map(walk.entries.filter((e) => e.alternates).map((e) => [e.url, e.alternates ?? []])),
     report: {
       robotsTxt,
       sitemap,
