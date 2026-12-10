@@ -6,6 +6,7 @@ import { EXIT_OK } from "../cli/args.js";
 import type { ReportOptions } from "../cli/options.js";
 import { toolInfo } from "../cli/version.js";
 import { isOk, renderResults, type OutputContext, type SiteResult } from "../output/index.js";
+import { ignoredLine, loadIgnoreRules } from "../cli/ignore.js";
 import { loadSavedReports, savedResults } from "./saved.js";
 
 export async function renderSavedReport(
@@ -27,7 +28,9 @@ export async function renderSavedReport(
 
 export async function runReport(options: ReportOptions): Promise<number> {
   const saved = await loadSavedReports(options);
-  const results = savedResults(saved);
+  const rules = await loadIgnoreRules(options);
+  const results = savedResults(saved, rules);
+  for (const r of results) if ("ignored" in r && r.ignored) process.stderr.write(`${ignoredLine(r.ignored)} [${r.url}]\n`);
   const ctx: OutputContext = {
     tool: toolInfo(),
     generatedAt: new Date().toISOString(),

@@ -14,6 +14,7 @@ import {
   pageHasIssue,
   pushIssue,
   summarizeValues,
+  truncate,
 } from "./util.js";
 
 export function normalizeDuplicateValue(value: string): string {
@@ -125,7 +126,21 @@ export interface RedirectSource {
   redirectChain: RedirectHop[];
 }
 
-export function applyInternalLinkIssues(pages: PageReport[], redirectSources: RedirectSource[] = []): void {
+/** Uncrawled link-target statuses that count as broken: not-found and server errors, not auth, bot blocks or throttling. */
+export function isBrokenProbeStatus(status: number): boolean {
+  return status >= 400 && ![401, 403, 429].includes(status);
+}
+
+/**
+ * `uncrawledStatuses`: statuses of internal link targets the crawl did not
+ * fetch, checked separately (see probeUncrawledLinkTargets). Broken ones are
+ * reported with their status.
+ */
+export function applyInternalLinkIssues(
+  pages: PageReport[],
+  redirectSources: RedirectSource[] = [],
+  uncrawledStatuses: Map<string, number> = new Map(),
+): void {
   const lookupPage = buildPageLookup(pages);
   // Exact requested URL -> its redirect, from kept pages and from redirects whose
   // final page was crawled under another URL first.
@@ -147,6 +162,8 @@ export function applyInternalLinkIssues(pages: PageReport[], redirectSources: Re
       const targetPage = redirect ? lookupPage(redirect.finalUrl) : lookupPage(targetUrl);
 
       if (!targetPage) {
+        const status = uncrawledStatuses.get(targetUrl);
+        if (status !== undefined && isBrokenProbeStatus(status)) brokenTargets.add(`${truncate(targetUrl, 90)} (HTTP ${status})`);
         continue;
       }
 
@@ -172,7 +189,7 @@ export function applyInternalLinkIssues(pages: PageReport[], redirectSources: Re
         makeIssue(
           "INTERNAL_LINK_BROKEN",
           "medium",
-          `${brokenTargets.size} internal link(s) point to broken pages: ${summarizeValues(brokenTargets)}.`,
+          `${brokenTargets.size} internal link(s) point to broken pages: ${summarizeValues(brokenTargets, 3, 110)}.`,
           "Update internal links so they point to live URLs that return a successful HTML response."
         )
       );
@@ -509,22 +526,53 @@ export function buildSummary(
   };
 }
 
-export function pickLighthouseUrls(pages: PageReport[], maxPages: number): string[] {
-  const urls: string[] = [];
-
-  for (const page of pages) {
-    if (page.status < 200 || page.status >= 400 || !isHtmlContentType(page.contentType)) {
-      continue;
-    }
-
-    urls.push(page.finalUrl);
-
-    if (urls.length >= maxPages) {
-      break;
-    }
+/**
+ * Template signature of a URL path: "/" for the homepage, otherwise the path
+ * with its last segment replaced ("/blog/a-post" → "/blog/*", "/en/sounds/b" →
+ * "/en/sounds/*", "/about" → "/*").
+ */
+export function lighthouseTemplateKey(url: string): string {
+  let path: string;
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    return url;
   }
+  const segments = path.split("/").filter(Boolean);
+  if (segments.length === 0) return "/";
+  return `/${[...segments.slice(0, -1), "*"].join("/")}`;
+}
 
-  return urls;
+/**
+ * Pages to run Lighthouse on: the start page first, then one page from each URL
+ * template, biggest templates first, so a few runs cover the layouts most pages use.
+ */
+export function pickLighthouseUrls(pages: PageReport[], maxPages: number): string[] {
+  const eligible = pages.filter(
+    (page) => page.status >= 200 && page.status < 400 && isHtmlContentType(page.contentType),
+  );
+  const groups = new Map<string, { first: string; size: number; order: number }>();
+  for (const page of eligible) {
+    const key = lighthouseTemplateKey(page.finalUrl);
+    const group = groups.get(key);
+    if (group) group.size += 1;
+    else groups.set(key, { first: page.finalUrl, size: 1, order: groups.size });
+  }
+  const urls: string[] = [];
+  const start = eligible[0]?.finalUrl;
+  if (start) urls.push(start);
+  const ranked = [...groups.values()].sort((a, b) => b.size - a.size || a.order - b.order);
+  for (const group of ranked) {
+    if (urls.length >= maxPages) break;
+    if (!urls.includes(group.first)) urls.push(group.first);
+  }
+  // Fewer templates than slots (e.g. every page sits at the root): fill the rest
+  // with further pages in crawl order, so the budget isn't left unused.
+  for (const page of eligible) {
+    if (urls.length >= maxPages) break;
+    if (!urls.includes(page.finalUrl)) urls.push(page.finalUrl);
+  }
+  return urls.slice(0, maxPages);
 }
 
 export function applyKeywordMatches(page: PageReport, keywords: string[]): void {

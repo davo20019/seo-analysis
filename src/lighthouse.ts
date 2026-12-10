@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 
 import type { LighthouseMetrics, LighthouseReport, LighthouseScores } from "./types.js";
+import { lighthouseDetails } from "./lighthouse-parse.js";
 
 const LIGHTHOUSE_CATEGORIES = ["performance", "accessibility", "best-practices", "seo"];
 const LIGHTHOUSE_TIMEOUT_MS = 120_000;
@@ -84,7 +85,7 @@ function normalizeMetric(value: unknown): number | null {
   return Math.round(value * 100) / 100;
 }
 
-function buildErrorReport(requestedUrl: string, message: string): LighthouseReport {
+export function buildErrorReport(requestedUrl: string, message: string): LighthouseReport {
   return {
     requestedUrl,
     finalUrl: requestedUrl,
@@ -95,7 +96,7 @@ function buildErrorReport(requestedUrl: string, message: string): LighthouseRepo
   };
 }
 
-function parseReport(requestedUrl: string, rawJson: string): LighthouseReport {
+export function parseLighthouseReport(requestedUrl: string, rawJson: string): LighthouseReport {
   const parsed = JSON.parse(rawJson) as {
     finalDisplayedUrl?: unknown;
     fetchTime?: unknown;
@@ -124,7 +125,8 @@ function parseReport(requestedUrl: string, rawJson: string): LighthouseReport {
       speedIndexMs: normalizeMetric(parsed.audits?.["speed-index"]?.numericValue),
       interactiveMs: normalizeMetric(parsed.audits?.interactive?.numericValue)
     },
-    error: null
+    error: null,
+    ...lighthouseDetails(parsed as Record<string, unknown>)
   };
 }
 
@@ -177,7 +179,7 @@ async function runSingleLighthouseAudit(url: string, cliPath: string): Promise<L
       }
 
       try {
-        finish(parseReport(url, stdout));
+        finish(parseLighthouseReport(url, stdout));
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unable to parse Lighthouse JSON.";
         finish(buildErrorReport(url, message));

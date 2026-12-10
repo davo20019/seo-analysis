@@ -50,7 +50,21 @@ import {
   findLikelyLcpImage,
 } from "../checks/perf-checks.js";
 import { checkMixedContent, missingSecurityHeaders } from "../checks/security-checks.js";
+import {
+  analyzeLinks,
+  checkCharsetDeclaration,
+  checkDoctype,
+  checkHeadPlacement,
+  checkMetaRefresh,
+  checkMultipleCanonicals,
+  checkMultipleDescriptions,
+  checkOgUrlCanonical,
+  checkSchemaOnNoindex,
+} from "../checks/indexability-checks.js";
 import { checkWebMcp } from "../checks/webmcp-checks.js";
+import { checkJsonLdEscaping, checkPlaceholderContent } from "../checks/hygiene-checks.js";
+import { extractPageResources } from "../checks/resource-checks.js";
+import { checkAiPageIntegrity } from "../checks/ai-page-integrity.js";
 import { TITLE_MAX_WIDTH_PX, estimateTitleWidthPx } from "../checks/title-width.js";
 import { runExtractions } from "../extract.js";
 import type { ExtractionRule, HreflangAlternate, Issue, PageReport, RobotsDirectiveGroup } from "../types.js";
@@ -59,6 +73,7 @@ import { countWords, extractVisibleText, mainContentText } from "./text.js";
 import { emptyFacts, setPageFacts, type EntityFacts, type PageFacts, type TrustPageKind } from "./page-facts.js";
 import {
   DEFAULT_USER_AGENT,
+  robotsEvaluationAgent,
   HREFLANG_PATTERN,
   createEmptyChecks,
   getPrimaryLangTag,
@@ -473,7 +488,7 @@ export function analyzeHtml(
       makeIssue(
         "URL_REDIRECT_CHAIN",
         "medium",
-        `The requested URL passes through ${response.redirectChain.length} redirects before the final page.`,
+        `The requested URL passes through ${response.redirectChain.length} redirects before the final page: ${[...response.redirectChain.map((h) => `${h.fromUrl} (${h.status})`), response.finalUrl].join(" -> ")}.`,
         "Update links and sitemap entries to point directly to the final URL and remove redirect chains."
       )
     );
@@ -544,7 +559,7 @@ export function analyzeHtml(
       makeIssue(
         "META_DESCRIPTION_LENGTH",
         "low",
-        "The meta description length is outside the typical 70-160 character range.",
+        `The meta description is ${metaDescription.length} characters, outside the typical 70-160 range: "${metaDescription.length > 200 ? `${metaDescription.slice(0, 197)}…` : metaDescription}".`,
         "Rewrite the description so it is descriptive without being truncated."
       )
     );
@@ -671,7 +686,7 @@ export function analyzeHtml(
           makeIssue(
             "CANONICAL_DIFFERS",
             "low",
-            "The canonical does not match the crawled URL.",
+            `The canonical (${canonical}) does not match the crawled URL (${finalUrl}).`,
             "Confirm that the canonical target reflects the preferred public version of the page."
           )
         );
@@ -911,6 +926,30 @@ export function analyzeHtml(
   for (const issue of checkAriaHiddenFocusable($)) pushIssue(issues, issue);
   for (const issue of checkDomSize($)) pushIssue(issues, issue);
   for (const issue of checkMixedContent($, finalUrl, documentBaseUrl)) pushIssue(issues, issue);
+  // Head structure, doctype and refresh are judged on the raw server HTML (with --render too).
+  const rawSource = rawResponse
+    ? (isHtmlContentType(rawResponse.contentType) && rawResponse.status < 300 ? rawResponse.text : null)
+    : html;
+  if (rawSource !== null) {
+    const raw$ = rawResponse ? load(rawSource) : $;
+    for (const issue of checkHeadPlacement(raw$, rawSource)) pushIssue(issues, issue);
+    for (const issue of checkMetaRefresh(raw$, response.headers, finalUrl, documentBaseUrl)) pushIssue(issues, issue);
+    for (const issue of checkDoctype(rawSource)) pushIssue(issues, issue);
+  }
+  if (!rawResponse) {
+    // --render loses the raw bytes (BOM), so the charset check runs on static crawls only.
+    for (const issue of checkCharsetDeclaration(html, response.contentType, response.bom === true)) pushIssue(issues, issue);
+  }
+  for (const issue of checkMultipleCanonicals($, documentBaseUrl)) pushIssue(issues, issue);
+  for (const issue of checkMultipleDescriptions($)) pushIssue(issues, issue);
+  for (const issue of checkOgUrlCanonical($, canonical, documentBaseUrl)) pushIssue(issues, issue);
+  for (const issue of checkSchemaOnNoindex(schemaTypes, pageNoindex)) pushIssue(issues, issue);
+  const pageNofollow = robotsGroups.some(
+    (g) => (g.agent === "*" || g.agent === "googlebot") && ("nofollow" in g.directives || "none" in g.directives),
+  );
+  const linkAnalysis = analyzeLinks($, { pageUrl: finalUrl, baseUrl: documentBaseUrl, allowedHosts: effectiveHosts, pageNofollow });
+  for (const issue of linkAnalysis.issues) pushIssue(issues, issue);
+  for (const issue of checkAiPageIntegrity($)) pushIssue(issues, issue);
   if (analyzeOptions.experimental) {
     for (const issue of checkAutocomplete($)) pushIssue(issues, issue);
     for (const issue of checkRenderBlockingHeadScripts(rawResponse ? load(rawResponse.text) : $)) pushIssue(issues, issue);
@@ -921,8 +960,10 @@ export function analyzeHtml(
   for (const issue of checkLinkCanonicalHeader(response.headers, canonical, finalUrl)) pushIssue(issues, issue);
   for (const issue of checkContentEncoding(response.headers, response.contentType)) pushIssue(issues, issue);
   for (const issue of checkVaryAcceptEncoding(response.headers)) pushIssue(issues, issue);
-  for (const issue of checkUrlAgainstRobots(response.finalUrl, userAgent, robotsRules)) pushIssue(issues, issue);
+  for (const issue of checkUrlAgainstRobots(response.finalUrl, robotsEvaluationAgent(userAgent), robotsRules)) pushIssue(issues, issue);
   for (const issue of checkJsonLdValidation(ldScripts, { parsed: parsedJsonLd })) pushIssue(issues, issue);
+  for (const issue of checkJsonLdEscaping(ldScripts)) pushIssue(issues, issue);
+  for (const issue of checkPlaceholderContent($, parsedJsonLd.nodes, title, h1s)) pushIssue(issues, issue);
 
   if (extracted) {
     for (const name of extracted.missingRequired) {
@@ -978,8 +1019,12 @@ export function analyzeHtml(
     trustLinks: [...trustLinks].sort(),
     ...schemaFacts(parsedJsonLd.nodes, parsedJsonLd.resolve),
     missingSecurityHeaders: missingSecurityHeaders(response.headers),
+    nofollowLinks: linkAnalysis.nofollowLinks,
+    relNofollowLinks: linkAnalysis.relNofollowLinks,
     platformSample: { url: finalUrl, headers: response.headers, html: html.slice(0, 200_000) },
+    resources: extractPageResources($, documentBaseUrl, effectiveHosts),
   });
+  if (response.timing) report.timing = response.timing;
   return report;
 }
 
@@ -1024,13 +1069,20 @@ export async function analyzePage(
     let response: FetchResult;
     if (renderBrowser) {
       const { renderPageWithRetry } = await import("../render.js");
-      const context = await renderBrowser.newContext();
+      const renderUa = options.userAgent ?? DEFAULT_USER_AGENT;
+      // Emulate a phone when crawling as one, so responsive layouts render their mobile version.
+      const context = await renderBrowser.newContext(
+        /\bMobile\b/.test(renderUa)
+          ? { userAgent: renderUa, viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2.625 }
+          : { userAgent: renderUa, viewport: { width: 1350, height: 940 } },
+      );
       try {
         response = await renderPageWithRetry(
           url,
           {
             timeoutMs: options.timeoutMs ?? 30000,
             userAgent: options.userAgent ?? DEFAULT_USER_AGENT,
+            ...(options.siteHeaders ? { siteHeaders: options.siteHeaders } : {}),
           },
           context,
           options.retries ?? 0,
@@ -1071,6 +1123,21 @@ export async function analyzePage(
         },
       });
       return offsite;
+    }
+
+    if (response.status === 429) {
+      // The site throttled this crawler. That says nothing about what Googlebot gets.
+      return emptyPage(
+        url,
+        response.finalUrl,
+        response,
+        makeIssue(
+          "CRAWL_RATE_LIMITED",
+          "info",
+          `The site answered HTTP 429 (Too Many Requests) to the crawler${response.headers["retry-after"] ? ` with Retry-After: ${response.headers["retry-after"]}` : ""}, even after retries, so this page was not checked.`,
+          "Re-run with a lower --concurrency, or allow the crawler's IP. If Googlebot also gets 429s (check Search Console's crawl stats or --gsc-inspect), raise the rate limit."
+        )
+      );
     }
 
     if (response.status >= 400) {

@@ -38,7 +38,12 @@ describe("audit: v0.9 flags", () => {
     expect(opts(["https://x.test", "--render=auto"], "audit").options.renderMode).toBe("auto");
     const o = opts(["https://x.test", "--render", "auto", "https://y.test"], "audit").options;
     expect(o.urls).toEqual(["https://x.test", "https://y.test"]);
-    expect(opts(["https://x.test"], "audit").options.renderMode).toBe("off");
+    // Default is auto: static crawl, rendered only if pages look client-rendered.
+    expect(opts(["https://x.test"], "audit").options.renderMode).toBe("auto");
+    expect(opts(["https://x.test", "--no-render"], "audit").options.renderMode).toBe("off");
+    expect(() => opts(["https://x.test", "--no-render", "--render"], "audit")).toThrow(/--no-render/);
+    expect(opts(["https://x.test"], "audit").options.device).toBe("mobile");
+    expect(opts(["https://x.test", "--device", "desktop"], "audit").options.device).toBe("desktop");
   });
 
   it("wires body text, caps, gsc rows and experimental", () => {

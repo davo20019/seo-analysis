@@ -58,11 +58,22 @@ export async function launchChromium(
   try {
     return await chromium.launch(options);
   } catch (error) {
-    if (isMissingBrowser(error)) {
-      throw new MissingDependencyError(
-        `Playwright's Chromium browser is not installed. ${PLAYWRIGHT_INSTALL_HINT}`,
-      );
+    if (!isMissingBrowser(error)) throw error;
+    // Playwright's own Chromium is missing (often a version mismatch after an
+    // upgrade). Fall back to a Chrome the machine already has: CHROME_PATH, then
+    // the installed Google Chrome channel.
+    const fallbacks: LaunchOptions[] = [];
+    if (process.env.CHROME_PATH) fallbacks.push({ ...options, executablePath: process.env.CHROME_PATH });
+    fallbacks.push({ ...options, channel: "chrome" });
+    for (const fallback of fallbacks) {
+      try {
+        return await chromium.launch(fallback);
+      } catch {
+        // try the next one
+      }
     }
-    throw error;
+    throw new MissingDependencyError(
+      `Playwright's Chromium browser is not installed and no system Chrome was found. ${PLAYWRIGHT_INSTALL_HINT}`,
+    );
   }
 }

@@ -118,7 +118,7 @@ export function checkRobotsDirectives(groups: RobotsDirectiveGroup[], now: Date 
         severity: "medium",
         message: `The ${where} sets ${nosnippet ? "nosnippet" : "max-snippet:0"}. Google shows no text snippet for this page and doesn't use it as a direct input to AI Overviews and AI Mode; Apple uses nosnippet to keep pages out of Siri and Spotlight answers.`,
         recommendation:
-          "Remove nosnippet / max-snippet:0 if you want AI search visibility, or use data-nosnippet on specific passages instead. If the opt-out is intentional, no change is needed.",
+          "Remove nosnippet / max-snippet:0 if you want AI search visibility, or use data-nosnippet on specific passages instead. If the goal is only to keep the site out of Google's AI features, Search Console's \"Search generative AI\" control does that without removing text snippets from classic results. If the opt-out is intentional, no change is needed.",
       });
     } else if (limit !== null && limit > 0 && limit < 50) {
       issues.push({
@@ -164,11 +164,16 @@ export function checkRobotsDirectives(groups: RobotsDirectiveGroup[], now: Date 
   return issues;
 }
 
-/** Bing AI-preference values (`ai-training`, `ai-grounding`) for `*` / bingbot. */
+/**
+ * Bing AI-preference values (`ai-training`, `ai-grounding`) scoped to bingbot:
+ * `<meta name="bingbot">` or `X-Robots-Tag: bingbot: ...`, the only forms
+ * Bing's announcement shows. Unscoped values are reported by
+ * `genericAiPreferenceDirectives` instead.
+ */
 export function bingAiPreferences(groups: RobotsDirectiveGroup[]): { aiTraining?: string; aiGrounding?: string } {
   const out: { aiTraining?: string; aiGrounding?: string } = {};
   for (const g of groups) {
-    if (g.agent !== "*" && g.agent !== "bingbot") continue;
+    if (g.agent !== "bingbot") continue;
     const t = g.directives["ai-training"];
     const r = g.directives["ai-grounding"];
     if (typeof t === "string") out.aiTraining = t.toLowerCase();
@@ -178,8 +183,22 @@ export function bingAiPreferences(groups: RobotsDirectiveGroup[]): { aiTraining?
 }
 
 /**
+ * `ai-training` / `ai-grounding` in an unscoped robots meta tag or
+ * X-Robots-Tag. Bing documents only the bingbot-scoped form, so whether Bing
+ * reads these is unconfirmed.
+ */
+export function genericAiPreferenceDirectives(groups: RobotsDirectiveGroup[]): string[] {
+  const found = new Set<string>();
+  for (const g of groups) {
+    if (g.agent !== "*") continue;
+    for (const name of ["ai-training", "ai-grounding"]) if (name in g.directives) found.add(name);
+  }
+  return [...found].sort();
+}
+
+/**
  * Legacy `noarchive` / `nocache` for `*` or bingbot. Skipped when the page
- * already declares the new ai-training / ai-grounding values.
+ * already declares the new ai-training / ai-grounding values for bingbot.
  */
 export function bingLegacyDirectives(groups: RobotsDirectiveGroup[]): string[] {
   const prefs = bingAiPreferences(groups);
@@ -194,21 +213,36 @@ export function bingLegacyDirectives(groups: RobotsDirectiveGroup[]): string[] {
 
 const BING_EFFECTIVE = "2027-02-01";
 const BING_DEADLINE = "2027-03-01";
+const BWT_TRANSITION_OPENS = "2026-12-15";
+const BWT_TRANSITION_EXPIRES = "2027-09-30";
 
-/** One site-level issue: directive → affected page URLs. */
-export function buildBingLegacyIssue(byDirective: Map<string, string[]>, now: Date = new Date()): Issue | null {
+/**
+ * One site-level issue: directive → affected page URLs. `genericPrefPages`
+ * counts those pages that declare ai-training / ai-grounding only in an
+ * unscoped robots tag (not documented by Bing).
+ */
+export function buildBingLegacyIssue(
+  byDirective: Map<string, string[]>,
+  now: Date = new Date(),
+  genericPrefPages = 0,
+): Issue | null {
   const entries = [...byDirective.entries()].filter(([, urls]) => urls.length > 0).sort(([a], [b]) => a.localeCompare(b));
   if (entries.length === 0) return null;
   const counts = entries.map(([d, urls]) => `${d} on ${urls.length} page(s)`).join(", ");
   const pastDeadline = now.getTime() >= Date.parse(`${BING_DEADLINE}T00:00:00Z`);
-  const message = pastDeadline
+  let message = pastDeadline
     ? `Pages use legacy ${counts}. Bing has stopped treating noarchive / nocache as AI training or grounding preferences (since ${BING_DEADLINE}); Google ignores them too.`
-    : `Pages use legacy ${counts}. Google ignores these. Bing's new ai-training / ai-grounding preferences take effect on ${BING_EFFECTIVE}, and after ${BING_DEADLINE} Bing stops reading noarchive / nocache as AI training or grounding opt-outs.`;
+    : `Pages use legacy ${counts}. Google ignores these. Bing's new ai-training / ai-grounding preferences take effect on ${BING_EFFECTIVE}, and after ${BING_DEADLINE} Bing stops reading noarchive / nocache as AI training or grounding opt-outs. Sites still using them can record a temporary grounding preference in Bing Webmaster Tools between ${BWT_TRANSITION_OPENS} and ${BING_DEADLINE}; it lasts until ${BWT_TRANSITION_EXPIRES} or the page's next crawl.`;
+  if (genericPrefPages > 0) {
+    message += ` ${genericPrefPages} of these page(s) set ai-training / ai-grounding in a generic robots meta tag or X-Robots-Tag; Bing's announcement only shows the bingbot-scoped form, so it's unconfirmed that Bing reads them.`;
+  }
+  const noarchive = entries.some(([d]) => d === "noarchive");
   return {
     code: "BING_LEGACY_AI_DIRECTIVE",
     severity: "medium",
     message,
     recommendation:
-      'If you want the opt-out, add <meta name="bingbot" content="ai-training:disallow"> and/or ai-grounding:disallow (or the X-Robots-Tag equivalent). If you don\'t, remove the old tags so the pages aren\'t excluded from Copilot answers.',
+      'If you want the opt-out, add <meta name="bingbot" content="ai-training:disallow"> and/or ai-grounding:disallow (or X-Robots-Tag: bingbot: ai-training:disallow). If you don\'t, remove the old tags so the pages aren\'t excluded from Copilot answers.' +
+      (noarchive ? " Amazon still reads noarchive as its \"don't use for model training\" signal for Amazonbot, so keep it if you rely on that." : ""),
   };
 }

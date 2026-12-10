@@ -116,10 +116,17 @@ function buildCoverage(report: SiteReport, htmlPages: string[], opts: AssessOpti
     notes.push(
       `The crawl stopped at ${maxPages ?? crawled} pages` +
         (missing !== null ? `; the sitemap lists ${sitemapUrls} URLs, so about ${missing} were not crawled` : "") +
-        `. Findings cover crawled pages only. Re-run with --max-pages ${Math.max(sitemapUrls ?? 0, crawled * 2)} or --full-sitemap for full coverage.`,
+        `. Findings cover crawled pages only. Re-run with --max-pages ${Math.max(sitemapUrls ?? 0, crawled * 2)} or --full-sitemap for full coverage` +
+        (sitemapUrls !== null && sitemapUrls > crawled * 3
+          ? `, or --sample-sitemap to check a spread of page types within --max-pages ${maxPages ?? crawled}.`
+          : "."),
     );
   }
   if (sm?.coverageLimited) notes.push("The sitemap was only partly read (too large or nested); some sitemap URLs were not compared.");
+  const throttled = report.pages.filter((p) => p.status === 429).length;
+  if (throttled > 0) {
+    notes.push(`${throttled} page(s) were not checked because the site rate-limited the crawler (HTTP 429); re-run with a lower --concurrency.`);
+  }
   if (crawled > htmlPages.length) notes.push(`${crawled - htmlPages.length} crawled URL(s) were not successful HTML pages.`);
   return {
     pagesCrawled: crawled,
@@ -175,6 +182,8 @@ function buildBlindSpots(report: SiteReport, coverage: CoverageInfo): string[] {
     "Bing's AI Performance report has no public API; check it in Bing Webmaster Tools.",
   ];
   if (!report.gsc && !report.ga4) out.push("Search and analytics traffic per page: add --gsc and/or --ga4 to rank fixes by traffic.");
+  if (!report.gscInspection) out.push("Google's own index status not checked; --gsc-inspect adds it (URL Inspection, needs the --gsc service account).");
+  else if (report.gscInspection.error) out.push("Google's own index status could not be checked (see the GSC URL Inspection error).");
   if (!coverage.rendered) out.push("Content that appears only after JavaScript runs was not seen (static crawl). Use --render for client-rendered pages.");
   if (coverage.capReached) out.push("Pages beyond the crawl limit were not checked.");
   return out;

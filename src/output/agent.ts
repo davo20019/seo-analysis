@@ -6,6 +6,7 @@
 // byte-identical.
 
 import { htmlPageUrls, type Assessment, type Finding } from "../assess/index.js";
+import { ignoredLine, type IgnoreSummary } from "../cli/ignore.js";
 import type { SiteReport } from "../types.js";
 import { bucketUrls, isOk, oneLine, quoted, relativeTo, SCHEMA_VERSION, siteWideExtras, yesNo, type OutputContext, type SiteResult } from "./common.js";
 
@@ -25,11 +26,13 @@ function legend(): string[] {
     "# Paths are relative to ORIGIN. 'URLS <dir> [n]: a b' means ORIGIN<dir>a and ORIGIN<dir>b (every URL is listed); '.' is the directory itself.",
     "# 'SITE_WIDE ... except [n]: ...' means every crawled HTML page in PAGES except the ones listed.",
     "# Findings are computed from the fetched responses; MESSAGE and AT lines carry the observed values, so there is no need to re-fetch pages to confirm them.",
+    "# LH_* findings come from Lighthouse (--lighthouse): lab data from one simulated mobile load per page.",
+    "# GSC_* findings come from Google Search Console URL Inspection (--gsc-inspect): Google's own index status for that page.",
     "# ACTION lines rank the FINDING blocks (same code); the fix and affected URLs are in the FINDING block. SOURCES ids refer to the SOURCE lines at the end of the site.",
   ];
 }
 
-function header(report: SiteReport, a: Assessment, ctx: OutputContext): string[] {
+function header(report: SiteReport, a: Assessment, ctx: OutputContext, ignored: IgnoreSummary | null | undefined): string[] {
   const out = [`SITE ${report.startUrl}`, `ORIGIN ${a.origin}`];
   if (a.platform) {
     const also = a.platform.alsoDetected.length > 0 ? ` also=${a.platform.alsoDetected.join(",")}` : "";
@@ -40,9 +43,18 @@ function header(report: SiteReport, a: Assessment, ctx: OutputContext): string[]
   const c = a.coverage;
   out.push(
     `COVERAGE pages=${c.pagesCrawled} html=${c.htmlPages} max_pages=${c.maxPages ?? "n/a"} cap_reached=${yesNo(c.capReached)}` +
-      ` sitemap_urls=${c.sitemapUrls ?? "none"} rendered=${yesNo(c.rendered)}`,
+      ` sitemap_urls=${c.sitemapUrls ?? "none"} rendered=${yesNo(c.rendered)}` +
+      (report.responseTimes
+        ? ` ttfb_median_ms=${report.responseTimes.ttfbMedianMs} ttfb_p90_ms=${report.responseTimes.ttfbP90Ms} html_median_bytes=${report.responseTimes.htmlBytesMedian}`
+        : ""),
   );
   for (const n of c.notes) out.push(`COVERAGE_NOTE ${oneLine(n)}`);
+  const parity = report.deviceParity;
+  out.push(
+    parity
+      ? `DEVICE crawled_as=${parity.crawledAs} robots_evaluated_for=Googlebot parity_pages=${parity.pages.length} mismatches=${parity.pages.filter((p) => p.severity).length} (Google indexes the mobile version; MOBILE_DESKTOP_MISMATCH lists differences)`
+      : "DEVICE parity=not-checked robots_evaluated_for=Googlebot (--no-probes)",
+  );
   const edge = a.scorecards.agent.edgeProbe;
   out.push(
     edge.status === "not-checked"
@@ -51,10 +63,31 @@ function header(report: SiteReport, a: Assessment, ctx: OutputContext): string[]
   );
   if (report.gsc) out.push(`DATA gsc rows=${report.gsc.totalRows} matched=${report.gsc.matchedPages}${report.gsc.truncated ? " truncated=yes" : ""}${report.gsc.error ? ` error=${quoted(report.gsc.error)}` : ""}`);
   if (report.ga4) out.push(`DATA ga4 rows=${report.ga4.totalRows} matched=${report.ga4.matchedPages}${report.ga4.error ? ` error=${quoted(report.ga4.error)}` : ""}`);
+  const ai = report.ga4?.aiReferrals;
+  if (ai) {
+    const sources = Object.entries(ai.bySource).sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)).map(([k, v]) => `${k}:${v}`).join(",");
+    out.push(`DATA ga4_ai_referrals sessions=${ai.sessions}${sources ? ` sources=${sources}` : ""}${ai.error ? ` error=${quoted(ai.error)}` : ""}`);
+    for (const p of ai.topPages) out.push(`  AI_REFERRED ${relativeTo(a.origin, p.url)} sessions=${p.sessions}`);
+  }
+  const sd = report.searchData;
+  if (sd) {
+    out.push(`SEARCH_DATA crawl_complete=${yesNo(sd.crawlComplete)} uncrawled_with_traffic=${sd.uncrawledWithTraffic.length} fetched=${sd.fetched}`);
+    for (const u of sd.uncrawledWithTraffic) {
+      out.push(`  UNCRAWLED ${relativeTo(a.origin, u.url)} clicks=${u.clicks} impressions=${u.impressions} sessions=${u.sessions} status=${u.status ?? "not-fetched"}`);
+    }
+  }
+  const res = report.resources;
+  if (res) {
+    out.push(
+      `RESOURCES internal=${res.distinctResources} status_checked=${res.checked} budget=${res.budget} broken=${res.broken.length}` +
+        ` blocked_by_robots=${res.blockedByRobots.length} over_2mb=${res.oversized.length}${res.budget === 0 ? " (status not checked: --no-probes)" : ""}`,
+    );
+  }
   const t = a.totals;
   out.push(
     `TOTALS instances=${t.instances} codes=${t.codes} high=${t.bySeverity.high} medium=${t.bySeverity.medium} low=${t.bySeverity.low} info=${t.bySeverity.info}`,
   );
+  if (ignored) out.push(ignoredLine(ignored));
   void ctx;
   return out;
 }
@@ -194,6 +227,71 @@ function pagesBlock(report: SiteReport, a: Assessment): string[] {
   return out;
 }
 
+function lighthouseBlock(report: SiteReport, a: Assessment): string[] {
+  const runs = report.lighthouse ?? [];
+  if (runs.length === 0) return [];
+  const first = runs.find((r) => !r.error);
+  const out = [
+    `LIGHTHOUSE pages=${runs.length} form_factor=${first?.formFactor ?? "unknown"} version=${first?.lighthouseVersion ?? "unknown"}` +
+      " (lab data from one simulated load per page; values vary between runs; failing audits are LH_* FINDING blocks)",
+  ];
+  for (const r of runs) {
+    const path = relativeTo(a.origin, r.finalUrl);
+    if (r.error) {
+      out.push(`  LH_PAGE ${path} error=${quoted(r.error)}`);
+      continue;
+    }
+    const s = r.scores;
+    const ms = (v: number | null) => (v === null ? "n/a" : String(Math.round(v)));
+    const m = {
+      largestContentfulPaintMs: ms(r.metrics.largestContentfulPaintMs),
+      firstContentfulPaintMs: ms(r.metrics.firstContentfulPaintMs),
+      totalBlockingTimeMs: ms(r.metrics.totalBlockingTimeMs),
+      speedIndexMs: ms(r.metrics.speedIndexMs),
+      cumulativeLayoutShift: r.metrics.cumulativeLayoutShift,
+    };
+    out.push(
+      `  LH_PAGE ${path} performance=${s.performance ?? "n/a"} accessibility=${s.accessibility ?? "n/a"} best_practices=${s.bestPractices ?? "n/a"} seo=${s.seo ?? "n/a"}` +
+        ` lcp_ms=${m.largestContentfulPaintMs ?? "n/a"} fcp_ms=${m.firstContentfulPaintMs ?? "n/a"} tbt_ms=${m.totalBlockingTimeMs ?? "n/a"} cls=${m.cumulativeLayoutShift ?? "n/a"} si_ms=${m.speedIndexMs ?? "n/a"}`,
+    );
+    if (r.lcpElement) {
+      const phases = r.lcpElement.phases ? ` phases=${quoted(Object.entries(r.lcpElement.phases).map(([k, v]) => `${k}:${v}`).join(","))}` : "";
+      out.push(`    LCP_ELEMENT ${quoted(r.lcpElement.selector ?? r.lcpElement.snippet ?? "")}${r.lcpElement.label ? ` label=${quoted(r.lcpElement.label)}` : ""}${phases}`);
+    }
+    const failing = r.audits ?? [];
+    for (const cat of ["performance", "accessibility", "best-practices", "seo"] as const) {
+      const ids = failing.filter((x) => x.category === cat).map((x) => x.id);
+      if (ids.length > 0) out.push(`    FAILED ${cat} [${ids.length}]: ${ids.join(" ")}`);
+    }
+  }
+  return out;
+}
+
+function gscInspectionBlock(report: SiteReport, a: Assessment): string[] {
+  const g = report.gscInspection;
+  if (!g) return [];
+  const out = [
+    `GSC_INSPECTION property=${g.property || "none"} inspected=${g.inspected.length} not_inspected=${g.notInspected.length} max_pages=${g.maxPages}` +
+      ` quota_exhausted=${yesNo(g.quotaExhausted)}${g.error ? ` error=${quoted(g.error)}` : ""}` +
+      " (Google's own index status; problems are GSC_* FINDING blocks)",
+  ];
+  const na = (v: string | null) => v ?? "n/a";
+  for (const r of g.inspected) {
+    const rich = r.richResults
+      ? ` rich_results=${na(r.richResults.verdict)}:${r.richResults.items.map((i) => i.type).filter((t, i, all) => all.indexOf(t) === i).join(",") || "none"}`
+      : "";
+    out.push(
+      `  GSC_PAGE ${relativeTo(a.origin, r.url)} verdict=${na(r.verdict)} coverage=${quoted(r.coverageState ?? "n/a")} fetch=${na(r.pageFetchState)}` +
+        ` google_canonical=${r.googleCanonical ? relativeTo(a.origin, r.googleCanonical) : "n/a"}` +
+        ` user_canonical=${r.userCanonical ? relativeTo(a.origin, r.userCanonical) : "n/a"}` +
+        ` crawled_as=${na(r.crawledAs)} last_crawl=${na(r.lastCrawlTime)}${rich}` +
+        (r.crawlExplains ? ` crawl_explains=${quoted(r.crawlExplains)}` : ""),
+    );
+  }
+  for (const n of g.notInspected) out.push(`  GSC_NOT_INSPECTED ${relativeTo(a.origin, n.url)} reason=${quoted(n.reason)}`);
+  return out;
+}
+
 function policy(a: Assessment): string[] {
   const p = a.policy;
   const out: string[] = [];
@@ -228,10 +326,10 @@ function policy(a: Assessment): string[] {
   return out;
 }
 
-function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext): string[] {
+function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext, ignored?: IgnoreSummary | null): string[] {
   const htmlPages = htmlPageUrls(report);
   const out: string[] = [];
-  out.push(...header(report, a, ctx), "");
+  out.push(...header(report, a, ctx, ignored), "");
   out.push(...scores(a), "");
   out.push(...plan(a), "");
   if (a.rootCauses.length > 0) out.push(...rootCauses(a), "");
@@ -239,6 +337,10 @@ function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext): stri
   for (const f of a.findings) out.push(...finding(f, a, htmlPages, sources));
   if (a.findings.length > 0) out.push("");
   out.push(...pagesBlock(report, a), "");
+  const lh = lighthouseBlock(report, a);
+  if (lh.length > 0) out.push(...lh, "");
+  const gi = gscInspectionBlock(report, a);
+  if (gi.length > 0) out.push(...gi, "");
   out.push(...policy(a), "");
   out.push(
     `RENDER suggested=${yesNo(a.render.suggested)} rendered=${yesNo(a.render.rendered)} candidates=${a.render.candidates.length}` +
@@ -264,7 +366,7 @@ export function renderAgent(results: SiteResult[], ctx: OutputContext): string {
       out.push(`SITE ${r.url}`, `ERROR ${oneLine(r.error)}`, "END_SITE", "");
       continue;
     }
-    out.push(...renderSite(r.report, r.assessment, ctx), "END_SITE", "");
+    out.push(...renderSite(r.report, r.assessment, ctx, r.ignored), "END_SITE", "");
   }
   out.push("END");
   return out.join("\n");

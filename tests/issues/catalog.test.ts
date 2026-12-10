@@ -15,6 +15,8 @@ const NOT_ISSUE_CODES = new Set([
   "END_SITE",
   "MODULE_NOT_FOUND",
   "WEB_DATA_STREAM",
+  // GA4 Data API string filter match type.
+  "FULL_REGEXP",
 ]);
 
 function walk(dir: string): string[] {

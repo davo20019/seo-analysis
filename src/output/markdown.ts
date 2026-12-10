@@ -3,6 +3,7 @@
 // spots, then an appendix with every finding and every affected URL.
 
 import { htmlPageUrls, platformName, type Assessment, type Finding } from "../assess/index.js";
+import { ignoredLine, type IgnoreSummary } from "../cli/ignore.js";
 import type { SiteReport } from "../types.js";
 import { bucketUrls, isOk, siteWideExtras, type OutputContext, type SiteResult } from "./common.js";
 
@@ -220,19 +221,84 @@ function findingSection(f: Finding, a: Assessment, htmlPages: string[]): string[
   return out;
 }
 
-function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext, heading: string): string[] {
+function lighthouseSection(report: SiteReport): string[] {
+  const runs = report.lighthouse ?? [];
+  if (runs.length === 0) return [];
+  const out = [
+    "## Lighthouse (lab)",
+    "",
+    "One simulated mobile load per page; values vary between runs. Field data (`--crux`) is what Google uses. Failing audits are listed with the other findings (codes starting with `LH_`).",
+    "",
+    "| Page | Performance | Accessibility | Best practices | SEO | LCP | TBT | CLS |",
+    "|---|---|---|---|---|---|---|---|",
+  ];
+  const na = (v: number | null, f: (n: number) => string = String) => (v === null ? "n/a" : f(v));
+  for (const r of runs) {
+    if (r.error) {
+      out.push(`| ${mdUrl(r.requestedUrl)} | error: ${cell(r.error)} | | | | | | |`);
+      continue;
+    }
+    const s = r.scores;
+    const m = r.metrics;
+    out.push(
+      `| ${mdUrl(r.finalUrl)} | ${na(s.performance)} | ${na(s.accessibility)} | ${na(s.bestPractices)} | ${na(s.seo)} | ${na(m.largestContentfulPaintMs, (v) => `${(v / 1000).toFixed(1)} s`)} | ${na(m.totalBlockingTimeMs, (v) => `${Math.round(v)} ms`)} | ${na(m.cumulativeLayoutShift)} |`,
+    );
+  }
+  out.push("");
+  for (const r of runs) {
+    if (r.error || !r.lcpElement) continue;
+    const phases = r.lcpElement.phases
+      ? ` (${Object.entries(r.lcpElement.phases).map(([k, v]) => `${md(k)} ${v} ms`).join(", ")})`
+      : "";
+    out.push(`- LCP element on ${mdUrl(r.finalUrl)}: ${code(r.lcpElement.selector ?? r.lcpElement.snippet ?? "")}${phases}`);
+  }
+  out.push("");
+  return out;
+}
+
+function gscInspectionSection(report: SiteReport): string[] {
+  const g = report.gscInspection;
+  if (!g) return [];
+  const out = ["## Google's index status (URL Inspection)", ""];
+  out.push(
+    `Google Search Console URL Inspection for property ${code(g.property || "none")}: ${g.inspected.length} page(s) inspected, ${g.notInspected.length} not inspected${g.quotaExhausted ? " (daily quota exhausted)" : ""}. Problems are listed with the other findings (codes starting with \`GSC_\`).`,
+    "",
+  );
+  if (g.error) out.push(`Error: ${md(g.error)}`, "");
+  if (g.inspected.length > 0) {
+    out.push("| Page | Verdict | Coverage | Last crawl | Google canonical | Crawled as |", "|---|---|---|---|---|---|");
+    for (const r of g.inspected) {
+      const canonical = !r.googleCanonical ? "n/a" : r.googleCanonical === r.url ? "same" : mdUrl(r.googleCanonical);
+      out.push(
+        `| ${mdUrl(r.url)} | ${cell(r.verdict ?? "n/a")} | ${cell(r.coverageState ?? "n/a")}${r.crawlExplains ? ` (crawl: ${cell(r.crawlExplains)})` : ""} | ${cell(r.lastCrawlTime?.slice(0, 10) ?? "never")} | ${canonical} | ${cell(r.crawledAs ?? "n/a")} |`,
+      );
+    }
+    out.push("");
+  }
+  if (g.notInspected.length > 0) {
+    out.push("Not inspected:", "");
+    for (const n of g.notInspected) out.push(`- ${mdUrl(n.url)}: ${md(n.reason)}`);
+    out.push("");
+  }
+  return out;
+}
+
+function renderSite(report: SiteReport, a: Assessment, ctx: OutputContext, heading: string, ignored?: IgnoreSummary | null): string[] {
   const htmlPages = htmlPageUrls(report);
   const out = [
     `${heading} SEO audit: ${md(report.startUrl)}`,
     "",
     `Generated ${ctx.generatedAt.slice(0, 10)} by ${md(ctx.tool.name)} ${md(ctx.tool.version)}. ${a.coverage.pagesCrawled} page(s) crawled${a.coverage.rendered ? " with JavaScript rendering" : ""}.`,
     "",
+    ...(ignored ? [`> ${md(ignoredLine(ignored, "Ignored by configuration:"))}. These are left out of the scores and findings below.`, ""] : []),
     ...executiveSummary(report, a),
     "",
     ...scorecards(a),
     ...actionPlan(a),
     ...rootCauses(a),
     ...policyPanel(a),
+    ...lighthouseSection(report),
+    ...gscInspectionSection(report),
     "## What this audit can't see",
     "",
     ...a.blindSpots.map((b) => `- ${md(b)}`),
@@ -266,7 +332,7 @@ export function renderMarkdown(results: SiteResult[], ctx: OutputContext): strin
       out.push(`${multi ? "##" : "#"} SEO audit: ${md(r.url)}`, "", `The site could not be audited: ${md(r.error)}`, "");
       continue;
     }
-    out.push(...renderSite(r.report, r.assessment, ctx, multi ? "##" : "#"));
+    out.push(...renderSite(r.report, r.assessment, ctx, multi ? "##" : "#", r.ignored));
   }
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
 }

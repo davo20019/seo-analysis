@@ -25,7 +25,10 @@ function stripVolatile(s: string): string {
   return s
     .replace(/"generatedAt": "[^"]+"/g, '"generatedAt": "X"')
     .replace(/"(crawledAt|fetchedAt|startedAt|finishedAt|timestamp)": "[^"]+"/g, '"$1": "X"')
-    .replace(/"(durationMs|responseTimeMs|elapsedMs|ttfbMs)": \d+(\.\d+)?/g, '"$1": 0')
+    .replace(/"(durationMs|responseTimeMs|elapsedMs|ttfbMs|totalMs)": \d+(\.\d+)?/g, '"$1": 0')
+    // Medians and the slowest-pages ranking are timing data.
+    .replace(/^( *)"responseTimes": \{[\s\S]*?\n\1\}/gm, '$1"responseTimes": {}')
+    .replace(/\b(ttfb_median_ms|ttfb_p90_ms)=\d+/g, "$1=0")
     .replace(/Generated \d{4}-\d{2}-\d{2}/g, "Generated X");
 }
 

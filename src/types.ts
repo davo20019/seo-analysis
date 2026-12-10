@@ -94,10 +94,87 @@ export interface PageReport {
   checks: PageChecks;
   issues: Issue[];
   discoveredLinks: string[];
+  /**
+   * Clicks from the start page: shortest path through internal links between
+   * crawled pages (0 = start page). Absent when no crawled page links here.
+   * An upper bound when the crawl was capped, sampled or path-filtered.
+   */
+  depth?: number;
   keywordMatches?: KeywordMatch[];
   metrics?: PageMetrics;
   linkGraph?: LinkGraphPage;
   extracted?: ExtractionResult;
+  /**
+   * Static crawl only: time to first byte of the final response and total
+   * fetch time (redirects and body included), in ms. One measurement from the
+   * crawler's network; varies between runs.
+   */
+  timing?: PageTiming;
+}
+
+export interface PageTiming {
+  ttfbMs: number;
+  totalMs: number;
+}
+
+/** Site-level response time and HTML weight summary (static crawl). */
+export interface ResponseTimeSummary {
+  /** HTML pages (2xx) with a timing measurement. */
+  pagesMeasured: number;
+  ttfbMedianMs: number;
+  ttfbP90Ms: number;
+  htmlBytesMedian: number;
+  /** Slowest pages by TTFB (at most 5). */
+  slowestPages: Array<{ url: string; ttfbMs: number; htmlBytes: number | null }>;
+  /** Heaviest pages by HTML bytes (at most 5). */
+  heaviestPages: Array<{ url: string; htmlBytes: number }>;
+}
+
+export type PageResourceKind = "css" | "js" | "image";
+
+/** Internal CSS/JS/image references checked after the crawl (robots.txt and a bounded status sample). */
+export interface ResourceCheckReport {
+  /** Distinct internal resource URLs referenced by crawled pages. */
+  distinctResources: number;
+  /** Resources whose status was requested (bounded; 0 with --no-probes). */
+  checked: number;
+  /** Request budget for status checks. */
+  budget: number;
+  /** Resources that returned 4xx/5xx. */
+  broken: Array<{ url: string; kind: PageResourceKind; status: number; pages: number }>;
+  /** Resources robots.txt disallows for Googlebot (Googlebot-Image for images). */
+  blockedByRobots: Array<{ url: string; kind: PageResourceKind; pages: number }>;
+  /** CSS/JS files larger than Googlebot's 2 MB per-file limit (uncompressed). */
+  oversized: Array<{ url: string; kind: PageResourceKind; bytes: number; pages: number }>;
+}
+
+/** Search-data cross-checks (`--gsc` / `--ga4`): URLs with traffic the crawl did not reach. */
+export interface SearchDataReport {
+  /** True when the crawl was complete (not capped), so uncrawled URLs are real orphan candidates. */
+  crawlComplete: boolean;
+  /** Top uncrawled same-site URLs with GSC clicks or GA4 sessions, most traffic first (at most 20). */
+  uncrawledWithTraffic: Array<{
+    url: string;
+    clicks: number;
+    impressions: number;
+    sessions: number;
+    /** Status when fetched (bounded sample); null when not fetched. 0 = fetch failed. */
+    status: number | null;
+    finalUrl: string | null;
+  }>;
+  /** Uncrawled URLs fetched to get their status. */
+  fetched: number;
+}
+
+/** Sessions referred by AI assistants (GA4 sessionSource). */
+export interface AiReferralSummary {
+  sessions: number;
+  /** Source name (chatgpt, perplexity, ...) → sessions. */
+  bySource: Record<string, number>;
+  /** Pages with the most AI-referred sessions (at most 10). */
+  topPages: Array<{ url: string; sessions: number }>;
+  /** Set when the AI-referrer query failed; the rest of GA4 data is unaffected. */
+  error?: string | null;
 }
 
 export interface PageMetrics {
@@ -117,6 +194,9 @@ export interface Ga4PageMetrics {
   screenPageViews: number;
   totalUsers: number;
   engagementRate: number;
+  /** Sessions whose source is an AI assistant (chatgpt.com, perplexity.ai, ...). Set when there were any. */
+  aiSessions?: number;
+  aiSources?: Record<string, number>;
 }
 
 export interface Ga4EnrichmentReport {
@@ -127,6 +207,8 @@ export interface Ga4EnrichmentReport {
   matchedPages: number;
   unmatchedRows: number;
   error: string | null;
+  /** Sessions from AI assistants (sessionSource), site-wide and per page. */
+  aiReferrals?: AiReferralSummary;
 }
 
 export interface GscEnrichmentReport {
@@ -139,6 +221,67 @@ export interface GscEnrichmentReport {
   error: string | null;
   /** True when the GSC row cap was hit and some pages got no data. */
   truncated?: boolean;
+}
+
+/** One rich result item from URL Inspection, with Google's issues for it. */
+export interface GscRichResultItem {
+  /** Rich result type as Google names it, e.g. Breadcrumbs, Product snippets. */
+  type: string;
+  /** Item name as Google reports it (often the schema type or "Unnamed item"). */
+  name: string;
+  issues: Array<{ message: string; severity: "error" | "warning" }>;
+}
+
+/**
+ * Google's URL Inspection result for one page (`--gsc-inspect`). Enum values
+ * are passed through as Google returns them; null when Google omitted the field.
+ */
+export interface GscUrlInspection {
+  url: string;
+  /** Index verdict: PASS (indexed), NEUTRAL (excluded), FAIL, PARTIAL or VERDICT_UNSPECIFIED. */
+  verdict: string | null;
+  /** Human-readable state, e.g. Submitted and indexed, Crawled - currently not indexed. */
+  coverageState: string | null;
+  /** ALLOWED or DISALLOWED. */
+  robotsTxtState: string | null;
+  /** INDEXING_ALLOWED, BLOCKED_BY_META_TAG, BLOCKED_BY_HTTP_HEADER or BLOCKED_BY_ROBOTS_TXT. */
+  indexingState: string | null;
+  /** RFC 3339 time of Google's last crawl; null when never crawled. */
+  lastCrawlTime: string | null;
+  /** SUCCESSFUL, SOFT_404, BLOCKED_ROBOTS_TXT, NOT_FOUND, ACCESS_DENIED, SERVER_ERROR, REDIRECT_ERROR, ACCESS_FORBIDDEN, BLOCKED_4XX, INTERNAL_CRAWL_ERROR or INVALID_URL. */
+  pageFetchState: string | null;
+  googleCanonical: string | null;
+  userCanonical: string | null;
+  /** DESKTOP or MOBILE. */
+  crawledAs: string | null;
+  sitemaps: string[];
+  referringUrls: string[];
+  /** Rich results verdict and detected items; null when Google reported none. */
+  richResults: { verdict: string | null; items: GscRichResultItem[] } | null;
+  /** Link to the URL Inspection report in Search Console. */
+  inspectionResultLink: string | null;
+  /**
+   * Set when Google reports the page as not indexed and the crawl already
+   * explains why (noindex, robots.txt, canonical elsewhere, non-200). No
+   * GSC_NOT_INDEXED finding is raised then; the crawl's own finding covers it.
+   */
+  crawlExplains?: string | null;
+}
+
+/** `--gsc-inspect`: Google's own index status for the most important crawled pages. */
+export interface GscInspectionReport {
+  /** Search Console property the URLs were inspected under ("" when none was found). */
+  property: string;
+  /** Page cap (`--gsc-inspect-pages`). */
+  maxPages: number;
+  /** Inspected pages, in selection order. */
+  inspected: GscUrlInspection[];
+  /** Selected pages that were not inspected, with the reason (quota, API error). */
+  notInspected: Array<{ url: string; reason: string }>;
+  /** True when Google answered HTTP 429; no further requests were sent. */
+  quotaExhausted: boolean;
+  /** Set when inspection could not run at all (no credentials, no property, no access). */
+  error: string | null;
 }
 
 export interface PrioritySummaryEntry {
@@ -165,6 +308,8 @@ export interface InfrastructureReport {
     sitemaps: string[];
     blocksAllCrawlers: boolean;
     rules?: RobotsRules;
+    /** `License:` lines (RSL licensing for AI crawlers), when present. */
+    licenses?: string[];
   };
   sitemap: {
     url: string;
@@ -183,7 +328,34 @@ export interface InfrastructureReport {
   };
   /** Present unless origin probes were disabled. */
   originProbes?: OriginProbeReport;
+  /** Host canonicalization, TLS and favicon probes; absent with --no-probes. */
+  siteProbes?: SiteProbeReport;
+  /** URLs that answered HTTP 402 Payment Required (crawl or opt-in AI user-agent probe). */
+  paymentRequired?: string[];
   issues: Issue[];
+}
+
+export interface SiteProbeReport {
+  /** The other-protocol / other-host variants of the start page that were requested. */
+  hostVariants: Array<{ url: string; status: number | null; finalUrl: string | null; canonical: string | null }>;
+  tls: TlsCertificateInfo | null;
+  favicon: { url: string | null; declared: boolean; status: number | null; contentType: string | null; width: number | null; height: number | null } | null;
+  /** Requests and TLS connections spent. */
+  requests: number;
+}
+
+export interface TlsCertificateInfo {
+  host: string;
+  port: number;
+  /** Negotiated protocol, e.g. "TLSv1.3". */
+  protocol: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  daysLeft: number | null;
+  issuer: string | null;
+  hostnameMatches: boolean;
+  /** Set when the connection failed (no certificate read). */
+  error?: string;
 }
 
 export interface DuplicateGroup {
@@ -208,6 +380,30 @@ export interface LighthouseMetrics {
   interactiveMs: number | null;
 }
 
+/** One failing Lighthouse audit (score below 0.9), with what it found. */
+export interface LighthouseAuditResult {
+  id: string;
+  category: "performance" | "accessibility" | "best-practices" | "seo";
+  title: string;
+  /** 0-1. */
+  score: number;
+  displayValue: string | null;
+  /** The audit's weight in its category score (0 for diagnostics). */
+  weight: number;
+  /** Estimated savings Lighthouse reports, when it does. */
+  savings: { lcpMs?: number; fcpMs?: number; tbtMs?: number; cls?: number; ms?: number; bytes?: number };
+  /** The resources or elements involved, already formatted (at most 10). */
+  items: string[];
+  itemCount: number;
+  docsUrl: string | null;
+}
+
+export interface LighthouseElement {
+  selector: string | null;
+  snippet: string | null;
+  label: string | null;
+}
+
 export interface LighthouseReport {
   requestedUrl: string;
   finalUrl: string;
@@ -215,6 +411,14 @@ export interface LighthouseReport {
   scores: LighthouseScores;
   metrics: LighthouseMetrics;
   error: string | null;
+  lighthouseVersion?: string | null;
+  formFactor?: string | null;
+  /** Every failing audit in the four categories (score < 0.9), worst first. */
+  audits?: LighthouseAuditResult[];
+  /** The LCP element and, when Lighthouse reports them, the LCP phases in ms. */
+  lcpElement?: (LighthouseElement & { phases?: Record<string, number> }) | null;
+  /** The elements that shifted most, with their shift scores. */
+  layoutShifts?: Array<LighthouseElement & { score: number }>;
 }
 
 export interface SiteSummary {
@@ -256,8 +460,12 @@ export interface AgentBotPolicy {
   matchedRule?: string;
   category?: AgentBotCategory;
   operator?: string;
-  /** Which robots.txt group decided the status: the bot's own, `*`, or none. */
-  source?: "specific" | "wildcard" | "none";
+  /**
+   * Which robots.txt group decided the status: the bot's own, another bot's
+   * group the vendor says it follows when it isn't named (`fallback`, e.g.
+   * Applebot → Googlebot), `*`, or none.
+   */
+  source?: "specific" | "fallback" | "wildcard" | "none";
   /** Crawled page paths disallowed for this bot (when status is partial/blocked). */
   blockedPaths?: string[];
   /** Short caveat, e.g. legacy token or "may not follow robots.txt". */
@@ -296,6 +504,13 @@ export interface AgentLlmsTxtAnalysis {
 
 export interface AgentSchemaCoverage {
   homepageHasOrgOrWebsite: boolean;
+  /**
+   * The crawled page judged as the homepage: the origin root after redirects
+   * (e.g. `/` → `/en`). False when the root wasn't crawled, so
+   * `homepageHasOrgOrWebsite` is unknown rather than "no".
+   */
+  homepageCrawled?: boolean;
+  homepageUrl?: string;
   articleLikePages: number;
   articleLikePagesWithSchema: number;
 }
@@ -312,6 +527,8 @@ export interface AgentWellKnownProbe {
   invalidReason?: string;
   /** Superseded discovery location (e.g. mcp/server-card.json, agent.json). */
   legacy?: boolean;
+  /** Spec problems in a valid document (ARD entry rules, pre-1.0 A2A card shape). */
+  specProblems?: string[];
   /** Kept response headers: only content-type and access-control-allow-origin. */
   headers?: Record<string, string>;
 }
@@ -369,7 +586,12 @@ export interface AgentReadinessReport {
    * requests were sent with these AI crawler user-agent strings to check for
    * CDN/WAF blocks (AGENT_EDGE_BLOCKS_AI_UA).
    */
-  aiUserAgentProbe?: { userAgents: string[]; urls: string[] };
+  aiUserAgentProbe?: {
+    userAgents: string[];
+    urls: string[];
+    /** URLs that answered 402 Payment Required to an AI user agent (pay-per-crawl). */
+    paymentRequired?: string[];
+  };
   issues: Issue[];
 }
 
@@ -383,16 +605,26 @@ export interface SiteReport {
   topTerms?: TermFrequency[];
   agentReadiness?: AgentReadinessReport;
   gsc?: GscEnrichmentReport;
+  /** Present when `gscInspect` (`--gsc-inspect`) was set. */
+  gscInspection?: GscInspectionReport;
   ga4?: Ga4EnrichmentReport;
   contentDedup?: ContentDedupReport;
   linkGraph?: LinkGraphReport;
   extractionSummary?: ExtractionSummary;
+  /** Mobile/desktop comparison of a few representative pages (absent with --no-probes). */
+  deviceParity?: import("./crawl/device-parity.js").DeviceParityReport;
   /** Detected site platform/stack, used for stack-specific fix text. Null when undetected. */
   platform?: DetectedPlatform | null;
   /** AI usage preferences and crawler access, for the policy panel. Opt-outs are choices, not defects. */
   aiPolicy?: AiPolicySummary;
   /** Internal URLs whose redirect chain left the site. Not crawled; not in `pages`. */
   offsiteRedirects?: OffsiteRedirect[];
+  /** Median/p90 TTFB and HTML weight of the crawled pages (static crawl). */
+  responseTimes?: ResponseTimeSummary;
+  /** Internal CSS/JS/image checks (robots.txt, bounded status sample). */
+  resources?: ResourceCheckReport;
+  /** Present with --gsc / --ga4: URLs with traffic that the crawl did not reach. */
+  searchData?: SearchDataReport;
 }
 
 /** Origin probes run by default (skipped with `probes: false`). */
@@ -595,7 +827,17 @@ export interface LogAnalysisReport {
   orphans: OrphanFinding[];
   stalePriorities: StaleFinding[];
   statusMismatches: StatusMismatchFinding[];
+  /** Human visits (non-bot user agents, page URLs) whose Referer is an AI assistant. */
+  aiReferrals?: LogAiReferrals;
   issues: Issue[];
+}
+
+export interface LogAiReferrals {
+  visits: number;
+  /** Assistant name (chatgpt, perplexity, claude...) → visits. */
+  bySource: Record<string, number>;
+  /** Pages with the most AI-referred visits (at most 10). */
+  topPages: Array<{ url: string; visits: number }>;
 }
 
 export type LogAnalysisProgressEvent =
@@ -641,8 +883,10 @@ export type AnalyzeProgressPhase =
 
 export type AnalyzeProgressStage =
   | "lighthouse"
+  | "device-parity"
   | "agent-readiness"
   | "gsc"
+  | "gsc-inspect"
   | "ga4";
 
 export interface AnalyzeProgressEvent {
@@ -661,11 +905,25 @@ export interface AnalyzeOptions {
   maxPages?: number;
   timeoutMs?: number;
   userAgent?: string;
+  /** Which device to crawl as when no userAgent is given (default mobile, like Google's mobile-first indexing). */
+  device?: "mobile" | "desktop";
   concurrency?: number;
   retries?: number;
   seedSitemap?: boolean;
   fullSitemap?: boolean;
   sampleSitemap?: boolean;
+  /**
+   * Audit exactly these URLs (plus the start URL) and nothing else: no link
+   * following and no sitemap seeding. Used by `recheck` after fixes.
+   */
+  onlyUrls?: string[];
+  /**
+   * Extra request headers for a protected staging/preview deploy (e.g.
+   * `authorization`, a preview-bypass token). Sent only to the start URL's
+   * host and its www twin (same port; https only when the start URL is
+   * https), never to other hosts. Lighthouse does not run when this is set.
+   */
+  requestHeaders?: Record<string, string>;
   lighthouse?: boolean;
   lighthousePageCount?: number;
   includePathPatterns?: string[];
@@ -689,6 +947,14 @@ export interface AnalyzeOptions {
   gscMaxRows?: number;
   gscServiceAccountKey?: string;
   gscServiceAccountKeyFile?: string;
+  /**
+   * Inspect the most important crawled pages with Google Search Console's URL
+   * Inspection API (Google's own index status). Uses the GSC credentials and
+   * property. Default false.
+   */
+  gscInspect?: boolean;
+  /** Pages to inspect with `gscInspect` (1-2000). Default 20. Quota is about 2,000 per property per day. */
+  gscInspectPageCount?: number;
   ga4?: boolean;
   ga4Property?: string;
   ga4Days?: number;

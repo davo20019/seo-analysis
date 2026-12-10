@@ -34,6 +34,14 @@ export interface FetchResult {
   bodyBytes?: number;
   /** --render only: the raw server HTML for the same navigation (before JavaScript ran). */
   rawHtml?: string;
+  /** True when the body started with a byte order mark (it declares the encoding). */
+  bom?: boolean;
+  /**
+   * Static fetches only. ttfbMs: request start to response headers for the
+   * final URL (redirect hops excluded). totalMs: first request to body read,
+   * redirects included. One measurement from the crawler's network.
+   */
+  timing?: { ttfbMs: number; totalMs: number };
 }
 
 export interface FetchOptions {
@@ -43,6 +51,82 @@ export interface FetchOptions {
   userAgent: string;
   /** Maximum body bytes to read; defaults to 10 MB. */
   maxBodyBytes?: number;
+  /**
+   * Extra request headers (--header, --basic-auth) for the audited site only.
+   * Sent to a URL only when its origin is in `origins`; never to other hosts.
+   */
+  siteHeaders?: SiteHeaders;
+}
+
+export interface SiteHeaders {
+  /** Lower-case header names and their values. */
+  headers: Record<string, string>;
+  /** Origins (scheme://host[:port]) that receive the headers. */
+  origins: string[];
+}
+
+/**
+ * Origins that count as the audited site for request headers: the start
+ * host and its www twin, on the start URL's port. An https start URL never
+ * sends the headers over plain http.
+ */
+export function siteOriginsFor(startUrl: string): string[] {
+  const u = new URL(startUrl);
+  const host = u.hostname.toLowerCase();
+  const hosts = host.startsWith("www.") ? [host, host.slice(4)] : [host, `www.${host}`];
+  const schemes = u.protocol === "https:" ? ["https:"] : ["http:", "https:"];
+  const port = u.port ? `:${u.port}` : "";
+  return hosts.flatMap((h) => schemes.map((scheme) => `${scheme}//${h}${port}`));
+}
+
+/** The per-site header set, or undefined when there are no headers. */
+export function buildSiteHeaders(startUrl: string, headers: Record<string, string> | undefined): SiteHeaders | undefined {
+  if (!headers || Object.keys(headers).length === 0) return undefined;
+  const lower: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) lower[k.toLowerCase()] = v;
+  return { headers: lower, origins: siteOriginsFor(startUrl) };
+}
+
+/**
+ * fetch() for probes that need the raw Response (bytes, headers) and may hit the
+ * audited site: site headers are added only on the site's own origins, and
+ * redirects are followed by hand so they never travel to another host.
+ */
+export async function fetchScoped(
+  url: string,
+  init: { method?: string; headers: Record<string, string>; signal?: AbortSignal },
+  site: SiteHeaders | undefined,
+  maxHops = 5,
+): Promise<Response> {
+  if (!site) return fetch(url, { ...init, redirect: "follow" });
+  let current = url;
+  for (let hop = 0; ; hop += 1) {
+    const response = await fetch(current, {
+      ...init,
+      headers: { ...init.headers, ...siteHeadersFor(current, site) },
+      redirect: "manual",
+    });
+    const location = response.headers.get("location");
+    if (response.status < 300 || response.status >= 400 || !location || hop >= maxHops) return response;
+    try {
+      await response.body?.cancel();
+    } catch {
+      // ignore
+    }
+    current = new URL(location, current).href;
+  }
+}
+
+/** The site headers that apply to `url` (empty for any other origin). */
+export function siteHeadersFor(url: string, site: SiteHeaders | undefined): Record<string, string> {
+  if (!site) return {};
+  let origin: string;
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    return {};
+  }
+  return site.origins.includes(origin) ? site.headers : {};
 }
 
 export interface FetchTextBehavior {
@@ -247,7 +331,8 @@ async function fetchOnce(
     redirect: "manual",
     headers: {
       "user-agent": options.userAgent,
-      ...REQUEST_HEADERS
+      ...REQUEST_HEADERS,
+      ...siteHeadersFor(url, options.siteHeaders)
     },
     signal: controller.signal,
     dispatcher
@@ -282,6 +367,7 @@ export async function fetchText(
   const redirectChain: RedirectHop[] = [];
   const visitedRedirects = new Set<string>();
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const startedAt = performance.now();
 
   while (true) {
     if (visitedRedirects.has(currentUrl)) {
@@ -298,7 +384,9 @@ export async function fetchText(
 
     try {
       const sink: HeaderSink = {};
+      const hopStartedAt = performance.now();
       const response = await fetchOnce(currentUrl, options, controller, sink);
+      const ttfbMs = Math.round(performance.now() - hopStartedAt);
       const location = response.headers.get("location");
 
       if (response.status >= 300 && response.status < 400 && location) {
@@ -332,7 +420,7 @@ export async function fetchText(
 
       if (behavior.htmlOnly && contentType && !isHtmlContentType(contentType)) {
         await cancelBody(response);
-        return { ...base, text: "", bodySkipped: true };
+        return { ...base, text: "", bodySkipped: true, timing: { ttfbMs, totalMs: Math.round(performance.now() - startedAt) } };
       }
 
       let { bytes, truncated } = await readBodyCapped(response, maxBodyBytes);
@@ -345,12 +433,60 @@ export async function fetchText(
         ...base,
         text: decodeBody(bytes, contentType),
         bodyBytes: bytes.byteLength,
-        ...(truncated ? { truncated: true } : {})
+        ...(bomEncoding(bytes) ? { bom: true } : {}),
+        ...(truncated ? { truncated: true } : {}),
+        timing: { ttfbMs, totalMs: Math.round(performance.now() - startedAt) }
       };
     } finally {
       clearTimeout(timeout);
     }
   }
+}
+
+/** Longest Retry-After the crawler will honor; a longer one is treated as "come back later". */
+export const MAX_RETRY_AFTER_MS = 30_000;
+/** Longest every worker pauses for one origin after a 429/503. */
+export const MAX_ORIGIN_PAUSE_MS = 5_000;
+
+/** Milliseconds from a Retry-After header (delta-seconds or HTTP-date), or null. */
+export function parseRetryAfter(value: string | undefined, now = Date.now()): number | null {
+  if (!value) return null;
+  const v = value.trim();
+  if (/^\d+$/.test(v)) return Number(v) * 1000;
+  const at = Date.parse(v);
+  return Number.isNaN(at) ? null : Math.max(0, at - now);
+}
+
+/**
+ * Per-origin pause. When a site answers 429/503, every worker waits before its
+ * next request to that origin, so the crawl slows down instead of hammering it.
+ */
+const originPauseUntil = new Map<string, number>();
+
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url;
+  }
+}
+
+async function waitForOrigin(url: string): Promise<void> {
+  const until = originPauseUntil.get(originOf(url));
+  if (until === undefined) return;
+  const wait = until - Date.now();
+  if (wait > 0) await sleep(wait);
+}
+
+function pauseOrigin(url: string, ms: number): void {
+  const origin = originOf(url);
+  const until = Date.now() + ms;
+  if ((originPauseUntil.get(origin) ?? 0) < until) originPauseUntil.set(origin, until);
+}
+
+/** Test hook. */
+export function resetOriginPauses(): void {
+  originPauseUntil.clear();
 }
 
 export async function fetchTextWithRetry(
@@ -362,11 +498,21 @@ export async function fetchTextWithRetry(
 
   for (let attempt = 0; attempt <= options.retries; attempt += 1) {
     try {
+      await waitForOrigin(url);
       const response = await fetchText(url, options, behavior);
 
-      if (attempt < options.retries && isRetryableStatus(response.status)) {
-        await sleep(RETRY_BASE_DELAY_MS * 2 ** attempt);
-        continue;
+      if (isRetryableStatus(response.status)) {
+        const backoff = RETRY_BASE_DELAY_MS * 2 ** attempt;
+        const retryAfter = parseRetryAfter(response.headers["retry-after"]);
+        if (response.status === 429 || response.status === 503) {
+          // Slow every worker down for this origin, not just this request.
+          pauseOrigin(url, Math.min(retryAfter ?? backoff * 4, MAX_ORIGIN_PAUSE_MS));
+        }
+        const tooLong = retryAfter !== null && retryAfter > MAX_RETRY_AFTER_MS;
+        if (attempt < options.retries && !tooLong) {
+          await sleep(Math.max(backoff, retryAfter ?? 0));
+          continue;
+        }
       }
 
       return response;
@@ -392,15 +538,33 @@ export async function probeFetch(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs);
   try {
-    const response = await fetch(url, {
-      method: init.method ?? "GET",
-      redirect: "follow",
-      headers: {
-        "user-agent": options.userAgent,
-        ...(init.headers ?? {})
-      },
-      signal: controller.signal
-    });
+    const request = (target: string, redirect: "follow" | "manual") =>
+      fetch(target, {
+        method: init.method ?? "GET",
+        redirect,
+        headers: {
+          "user-agent": options.userAgent,
+          ...siteHeadersFor(target, options.siteHeaders),
+          ...(init.headers ?? {})
+        },
+        signal: controller.signal
+      });
+    let response: Response;
+    let finalUrl: string;
+    if (!options.siteHeaders) {
+      response = await request(url, "follow");
+      finalUrl = response.url || url;
+    } else {
+      // Follow redirects by hand so the site headers never reach another origin.
+      finalUrl = url;
+      response = await request(url, "manual");
+      for (let hops = 0; response.status >= 300 && response.status < 400 && response.headers.get("location"); hops += 1) {
+        if (hops >= MAX_REDIRECT_HOPS) throw new Error(`Exceeded ${MAX_REDIRECT_HOPS} redirect hops.`);
+        await cancelBody(response);
+        finalUrl = new URL(response.headers.get("location") as string, finalUrl).toString();
+        response = await request(finalUrl, "manual");
+      }
+    }
     let text = "";
     if (init.method !== "HEAD") {
       const { bytes } = await readBodyCapped(response, options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES);
@@ -410,7 +574,7 @@ export async function probeFetch(
       status: response.status,
       headers: extractHeaderMap(response.headers),
       text,
-      finalUrl: response.url || url
+      finalUrl
     };
   } finally {
     clearTimeout(timeout);

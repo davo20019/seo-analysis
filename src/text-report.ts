@@ -7,6 +7,7 @@ import type {
   ExtractionSummary,
   Ga4EnrichmentReport,
   GscEnrichmentReport,
+  GscInspectionReport,
   KeywordSummary,
   LighthouseReport,
   LinkGraphReport,
@@ -78,7 +79,9 @@ function formatLighthouseReport(lighthouse: LighthouseReport[]): string[] {
       return [
         `- ${entry.finalUrl}`,
         `  performance=${entry.scores.performance ?? "n/a"} accessibility=${entry.scores.accessibility ?? "n/a"} best_practices=${entry.scores.bestPractices ?? "n/a"} seo=${entry.scores.seo ?? "n/a"}`,
-        `  lcp_ms=${entry.metrics.largestContentfulPaintMs ?? "n/a"} cls=${entry.metrics.cumulativeLayoutShift ?? "n/a"} tbt_ms=${entry.metrics.totalBlockingTimeMs ?? "n/a"}`
+        `  lcp_ms=${entry.metrics.largestContentfulPaintMs ?? "n/a"} cls=${entry.metrics.cumulativeLayoutShift ?? "n/a"} tbt_ms=${entry.metrics.totalBlockingTimeMs ?? "n/a"}`,
+        ...(entry.lcpElement ? [`  lcp_element=${entry.lcpElement.selector ?? entry.lcpElement.snippet ?? "?"}`] : []),
+        ...((entry.audits ?? []).length > 0 ? [`  failing_audits=${(entry.audits ?? []).map((x) => x.id).join(",")}`] : [])
       ].join("\n");
     })
   ];
@@ -117,6 +120,18 @@ function formatGscEnrichment(gsc: GscEnrichmentReport): string[] {
     `GSC enrichment: property=${gsc.property} window=${gsc.startDate}..${gsc.endDate}`,
     `  rows fetched: ${gsc.totalRows}, matched to crawled pages: ${gsc.matchedPages}, unmatched: ${gsc.unmatchedRows}`
   ];
+}
+
+function formatGscInspection(g: GscInspectionReport): string[] {
+  const lines = [
+    "",
+    `GSC URL Inspection: property=${g.property || "none"} inspected=${g.inspected.length} not_inspected=${g.notInspected.length}${g.quotaExhausted ? " quota_exhausted" : ""}`,
+  ];
+  if (g.error) lines.push(`  ${g.error}`);
+  for (const r of g.inspected) {
+    lines.push(`  ${r.url}  verdict=${r.verdict ?? "n/a"}  coverage="${r.coverageState ?? "n/a"}"  last_crawl=${r.lastCrawlTime?.slice(0, 10) ?? "never"}`);
+  }
+  return lines;
 }
 
 function formatGa4Enrichment(ga4: Ga4EnrichmentReport): string[] {
@@ -280,7 +295,7 @@ function formatAgentReadiness(readiness: AgentReadinessReport): string[] {
 
   const cov = readiness.capabilities.schemaCoverage;
   lines.push(
-    `  homepage Org/WebSite schema: ${cov.homepageHasOrgOrWebsite ? "yes" : "no"}; article schema: ${cov.articleLikePagesWithSchema}/${cov.articleLikePages}`
+    `  homepage Org/WebSite schema: ${cov.homepageCrawled === false ? "homepage not crawled" : cov.homepageHasOrgOrWebsite ? "yes" : "no"}; article schema: ${cov.articleLikePagesWithSchema}/${cov.articleLikePages}`
   );
 
   if (readiness.issues.length > 0) {
@@ -397,6 +412,10 @@ export function formatTextReport(report: SiteReport, assessment?: Assessment): s
     lines.push(...formatGscEnrichment(report.gsc));
   }
 
+  if (report.gscInspection) {
+    lines.push(...formatGscInspection(report.gscInspection));
+  }
+
   if (report.ga4) {
     lines.push(...formatGa4Enrichment(report.ga4));
   }
@@ -441,6 +460,10 @@ export function formatLogAnalysisReport(r: LogAnalysisReport): string {
   if (r.aiTraffic) {
     const a = r.aiTraffic;
     lines.push(`AI traffic:      crawlers=${a.crawlerHits} (verified ${a.crawlerVerifiedHits}), user fetches=${a.userFetchHits} (verified ${a.userFetchVerifiedHits})`);
+  }
+  if (r.aiReferrals && r.aiReferrals.visits > 0) {
+    const sources = Object.entries(r.aiReferrals.bySource).map(([k, v]) => `${k} ${v}`).join(", ");
+    lines.push(`AI referrals:    ${r.aiReferrals.visits} human visits from AI assistants (${sources})`);
   }
   lines.push("");
   lines.push("Bots:");

@@ -53,6 +53,8 @@ export interface CrawlScopeOptions {
   sampleSitemap?: boolean;
   seedSitemap?: boolean;
   render?: boolean;
+  /** --urls-file: the exact URL list (a list-mode crawl only compares with the same list). */
+  urlList?: string[];
 }
 
 export interface CrawlScope {
@@ -65,6 +67,8 @@ export interface CrawlScope {
   sampleSitemap: boolean;
   seedSitemap: boolean;
   render: boolean;
+  /** Present only for --urls-file crawls: the sorted URL list. */
+  urlList?: string[];
 }
 
 export function buildCrawlScope(startUrl: string, opts: CrawlScopeOptions = {}): CrawlScope {
@@ -78,6 +82,7 @@ export function buildCrawlScope(startUrl: string, opts: CrawlScopeOptions = {}):
     sampleSitemap: opts.sampleSitemap ?? false,
     seedSitemap: opts.seedSitemap ?? true,
     render: opts.render ?? false,
+    ...(opts.urlList && opts.urlList.length > 0 ? { urlList: [...new Set(opts.urlList)].sort() } : {}),
   };
 }
 
@@ -101,7 +106,7 @@ function urlHashOf(scopeKey: string): string {
 
 /** Fields of a scope that differ between two crawls (empty when the same). */
 export function diffCrawlScopes(a: CrawlScope, b: CrawlScope): string[] {
-  const keys = Object.keys(a) as Array<keyof CrawlScope>;
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])] as Array<keyof CrawlScope>;
   return keys.filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
 }
 

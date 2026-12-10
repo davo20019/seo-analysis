@@ -11,7 +11,7 @@ export function buildJsonEntries(results: SiteResult[], ctx: OutputContext): Arr
   return results.map((r) => {
     const meta = { schemaVersion: SCHEMA_VERSION, tool: ctx.tool, generatedAt: ctx.generatedAt, options: ctx.options };
     if (!isOk(r)) return { ...meta, startUrl: r.url, error: r.error };
-    return { ...meta, ...r.report, assessment: r.assessment };
+    return { ...meta, ...r.report, assessment: r.assessment, ...(r.ignored ? { ignored: r.ignored } : {}) };
   });
 }
 
@@ -66,6 +66,7 @@ export function renderNdjson(results: SiteResult[], ctx: OutputContext): string 
         },
         actionPlan: a.actionPlan.map((x) => ({ rank: x.rank, bucket: x.bucket, code: x.code, severity: x.severity, pages: x.pages, fix: x.fix })),
         rootCauses: a.rootCauses.map((g) => ({ id: g.id, kind: g.kind, codes: g.codes, label: g.label, count: g.count, cause: g.cause, fix: g.fix })),
+        ...(r.ignored ? { ignored: r.ignored } : {}),
       }),
     );
   }

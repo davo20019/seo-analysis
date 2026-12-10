@@ -52,6 +52,10 @@ function crawl(format: "json" | "agent") {
   });
 }
 
+/** stderr minus the informational `--render auto:` note (rendering is on "auto" by default). */
+const unexpectedStderr = (stderr: string) =>
+  stderr.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("--render auto:")).join("\n");
+
 const key = (issue: { code: string; url: string; severity: string }) =>
   `${issue.code}|${issue.url}|${issue.severity}`;
 
@@ -67,7 +71,7 @@ describe("fixture site accuracy", () => {
 
   it("finds every planted issue and nothing unexpected", async () => {
     const result = await crawl("json");
-    expect(result.stderr).toBe("");
+    expect(unexpectedStderr(result.stderr)).toBe("");
     const report = (JSON.parse(result.stdout) as SiteReport[])[0];
     const origin = new URL(report.startUrl).origin;
     const path = (url: string) => (url.startsWith(origin) ? url.slice(origin.length) : url);
@@ -131,8 +135,11 @@ describe("fixture site accuracy", () => {
   it("gives identical --format agent output on two crawls", async () => {
     const first = await crawl("agent");
     const second = await crawl("agent");
-    expect(first.stderr).toBe("");
+    expect(unexpectedStderr(first.stderr)).toBe("");
     expect(first.stdout.length).toBeGreaterThan(1000);
-    expect(second.stdout).toBe(first.stdout);
+    // Response times are the one documented non-deterministic field.
+    const untimed = (s: string) => s.replace(/\b(ttfb_median_ms|ttfb_p90_ms)=\d+/g, "$1=0");
+    expect(first.stdout).toMatch(/ttfb_median_ms=\d+/);
+    expect(untimed(second.stdout)).toBe(untimed(first.stdout));
   }, TIMEOUT);
 });

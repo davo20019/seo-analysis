@@ -4,9 +4,30 @@ export const DEFAULT_TIMEOUT_MS = 10_000;
 export const DEFAULT_MAX_PAGES = 10;
 export const DEFAULT_CONCURRENCY = 6;
 export const DEFAULT_RETRIES = 2;
-export const DEFAULT_LIGHTHOUSE_PAGE_COUNT = 1;
-export const DEFAULT_USER_AGENT =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:142.0) Gecko/20100101 Firefox/142.0";
+export const DEFAULT_LIGHTHOUSE_PAGE_COUNT = 3;
+/** Google indexes the mobile version of pages, so the crawl identifies as a phone by default. */
+export const MOBILE_USER_AGENT =
+  "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36";
+export const DESKTOP_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
+export const DEFAULT_USER_AGENT = MOBILE_USER_AGENT;
+export type CrawlDevice = "mobile" | "desktop";
+export function userAgentForDevice(device: CrawlDevice): string {
+  return device === "desktop" ? DESKTOP_USER_AGENT : MOBILE_USER_AGENT;
+}
+
+/**
+ * The robots.txt user agent to judge crawlability for. A configured user agent
+ * that names a crawler (e.g. "Googlebot", "bingbot/2.0") is used as is;
+ * a browser user agent means "would Google crawl this?", so Googlebot.
+ */
+export function robotsEvaluationAgent(userAgent: string | undefined): string {
+  const ua = (userAgent ?? "").trim();
+  if (!ua) return "Googlebot";
+  if (/^[A-Za-z0-9_-]+(?:\/\S*)?$/.test(ua)) return ua;
+  const crawler = ua.match(/\b([A-Za-z][A-Za-z0-9_-]*bot[A-Za-z0-9_-]*)\b/i);
+  return crawler ? crawler[1] : "Googlebot";
+}
 export const MAX_QUEUE_FACTOR = 20;
 export const MAX_SITEMAP_FILES = 50;
 export const MAX_REDIRECT_HOPS = 10;
@@ -149,14 +170,14 @@ export function truncate(value: string, maxLength = 90): string {
   return `${value.slice(0, Math.max(0, maxLength - 1))}…`;
 }
 
-export function summarizeValues(values: Iterable<string>, maxItems = 3): string {
+export function summarizeValues(values: Iterable<string>, maxItems = 3, maxLength = 90): string {
   const uniqueValues = [...new Set(values)];
 
   if (uniqueValues.length === 0) {
     return "none";
   }
 
-  const preview = uniqueValues.slice(0, maxItems).map((value) => truncate(value)).join(", ");
+  const preview = uniqueValues.slice(0, maxItems).map((value) => truncate(value, maxLength)).join(", ");
 
   if (uniqueValues.length > maxItems) {
     return `${preview}, +${uniqueValues.length - maxItems} more`;

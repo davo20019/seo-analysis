@@ -100,8 +100,25 @@ describe("seo-audit mcp (stdio JSON-RPC)", () => {
 
     const list = await client.request(5, "tools/list");
     const names = list.result.tools.map((t: Msg) => t.name).sort();
-    expect(names).toEqual(["analyze_logs", "audit_site", "diff_crawls", "explain_issue", "list_issues", "render_report"]);
+    expect(names).toEqual(["analyze_logs", "audit_site", "diff_crawls", "explain_issue", "get_page", "list_issues", "recheck_pages", "render_report"]);
     for (const t of list.result.tools) expect(t.inputSchema.type).toBe("object");
+    const tool = (name: string) => list.result.tools.find((t: { name: string }) => t.name === name);
+    const auditTool = tool("audit_site");
+    expect(Object.keys(auditTool.inputSchema.properties)).toEqual(
+      expect.arrayContaining(["lighthouse", "lighthousePages", "gscInspect", "gscInspectPages", "headers", "ignore", "pageUrls"]),
+    );
+    expect(auditTool.inputSchema.properties.gscInspectPages).toMatchObject({ type: "integer", minimum: 1, maximum: 2000, default: 20 });
+    expect(auditTool.inputSchema.properties.headers).toMatchObject({ type: "object", additionalProperties: { type: "string" } });
+    expect(auditTool.inputSchema.properties.ignore).toMatchObject({ type: "array", items: { type: "string" } });
+    expect(auditTool.inputSchema.properties.pageUrls).toMatchObject({ type: "array", items: { type: "string" } });
+    expect(tool("list_issues").inputSchema.properties.ignore).toMatchObject({ type: "array", items: { type: "string" } });
+    expect(tool("list_issues").inputSchema.properties.format.enum).toEqual(expect.arrayContaining(["csv", "sarif"]));
+    expect(tool("recheck_pages").inputSchema.properties.headers).toMatchObject({ type: "object" });
+    const getPage = tool("get_page");
+    expect(getPage.inputSchema.required).toEqual(["pageUrl"]);
+    expect(Object.keys(getPage.inputSchema.properties).sort()).toEqual(["format", "pageUrl", "reportPath", "url"]);
+    expect(getPage.inputSchema.properties.format.enum).toEqual(["agent", "json"]);
+    expect(getPage.annotations).toMatchObject({ readOnlyHint: true });
 
     expect((await client.request(6, "nope/method")).error.code).toBe(-32601);
     expect((await client.request(7, "tools/call", { name: "no_such_tool", arguments: {} })).error.code).toBe(-32602);
@@ -151,6 +168,53 @@ describe("seo-audit mcp (stdio JSON-RPC)", () => {
       const diff = await client.request(6, "tools/call", { name: "diff_crawls", arguments: { url: origin, format: "json" } });
       const d = JSON.parse(diff.result.content[0].text);
       expect(d.issues.new.some((x: Msg) => x.code === "TITLE_MISSING")).toBe(true);
+
+      // get_page: one page of the saved crawl, by path or absolute URL.
+      const pageAgent = await client.request(7, "tools/call", { name: "get_page", arguments: { url: origin, pageUrl: "/about" } });
+      expect(pageAgent.result.isError).toBe(false);
+      const pt: string = pageAgent.result.content[0].text;
+      expect(pt).toMatch(new RegExp(`^PAGE ${origin}/about$`, "m"));
+      expect(pt).toMatch(/^ {2}STATUS 200 /m);
+      expect(pt).toMatch(/^ {2}TITLE none length=0$/m);
+      expect(pt).toMatch(/^ {4}ISSUE TITLE_MISSING severity=high /m);
+      expect(pt).toMatch(/^ {2}LINKS internal_out=\d+ external_out=\d+ internal_in=\d+ /m);
+      expect(pt.trimEnd()).toMatch(/END$/);
+      const pageJson = await client.request(8, "tools/call", { name: "get_page", arguments: { url: origin, pageUrl: `${origin}/about`, format: "json" } });
+      const detail = JSON.parse(pageJson.result.content[0].text);
+      expect(detail).toMatchObject({ finalUrl: `${origin}/about`, status: 200, title: null });
+      expect(detail.issues.find((i: Msg) => i.code === "TITLE_MISSING")).toMatchObject({ severity: "high", title: expect.any(String), fix: expect.any(String) });
+      const missing = await client.request(9, "tools/call", { name: "get_page", arguments: { url: origin, pageUrl: "/abou" } });
+      expect(missing.result.isError).toBe(true);
+      expect(missing.result.content[0].text).toMatch(/not in the saved crawl.*Similar: .*\/about/);
+
+      // ignore: removed from the findings and counted.
+      const ignored = await client.request(10, "tools/call", { name: "list_issues", arguments: { url: origin, ignore: ["TITLE_MISSING"] } });
+      expect(ignored.result.content[0].text).toMatch(/^IGNORED 1 instance across 1 code \(ignore; 1 rule\): TITLE_MISSING=1$/m);
+      expect(ignored.result.content[0].text).not.toMatch(/CODE TITLE_MISSING/);
+      const auditIgnored = await client.request(11, "tools/call", {
+        name: "audit_site",
+        arguments: { url: origin, maxPages: 2, persist: false, ignore: ["TITLE_MISSING@/about$"], render: false },
+      });
+      expect(auditIgnored.result.content[0].text).toMatch(/^IGNORED 1 instance/m);
+      expect(auditIgnored.result.content[0].text).not.toMatch(/^FINDING TITLE_MISSING /m);
+
+      // pageUrls: list mode audits exactly those pages; other origins are refused.
+      const list = await client.request(12, "tools/call", {
+        name: "audit_site",
+        arguments: { url: `${origin}/about`, pageUrls: [`${origin}/about`], format: "json", persist: false, render: false },
+      });
+      const entry = JSON.parse(list.result.content[0].text)[0];
+      expect(entry.pages.map((p: Msg) => p.finalUrl)).toEqual([`${origin}/about`]);
+      const cross = await client.request(13, "tools/call", { name: "audit_site", arguments: { url: origin, pageUrls: ["https://elsewhere.example/"] } });
+      expect(cross.result.isError).toBe(true);
+      expect(cross.result.content[0].text).toMatch(/pageUrls must all be on/);
+
+      // headers: validated, and lighthouse is refused with them.
+      const badHeader = await client.request(14, "tools/call", { name: "audit_site", arguments: { url: origin, headers: { "Bad Name": "x" } } });
+      expect(badHeader.result.isError).toBe(true);
+      const lh = await client.request(15, "tools/call", { name: "audit_site", arguments: { url: origin, headers: { "X-Token": "secret-value-123" }, lighthouse: true } });
+      expect(lh.result.isError).toBe(true);
+      expect(lh.result.content[0].text).not.toContain("secret-value-123");
     });
   }, 60_000);
 });

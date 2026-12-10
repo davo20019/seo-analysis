@@ -29,8 +29,15 @@ export type FailOnSeverity = (typeof SEVERITIES)[number];
 export const OUTPUT_FORMATS = ["text", "json", "agent", "markdown", "ndjson"] as const;
 export type OutputFormat = (typeof OUTPUT_FORMATS)[number];
 
+/** One record per issue instance: CSV rows or SARIF 2.1.0 results (audit, issues, report). */
+export const ISSUE_EXPORT_FORMATS = ["csv", "sarif"] as const;
+
+/** Formats for `seo-audit <url>` and `seo-audit issues`. */
+export const AUDIT_FORMATS = [...OUTPUT_FORMATS, ...ISSUE_EXPORT_FORMATS] as const;
+export type AuditFormat = (typeof AUDIT_FORMATS)[number];
+
 /** Formats `seo-audit report` can re-render a saved crawl into. */
-export const REPORT_FORMATS = [...OUTPUT_FORMATS, "html", "pdf"] as const;
+export const REPORT_FORMATS = [...OUTPUT_FORMATS, ...ISSUE_EXPORT_FORMATS, "html", "pdf"] as const;
 export type ReportFormat = (typeof REPORT_FORMATS)[number];
 
 export const PILLARS = ["seo", "aeo", "agentic", "performance", "accessibility", "security"] as const;

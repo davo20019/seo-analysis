@@ -12,7 +12,7 @@ import {
   type RobotsGroup,
   type RobotsRules,
 } from "./robots-checks.js";
-import { AI_SEARCH_TOKENS, AI_USER_AGENTS } from "./agent-user-agents.js";
+import { AI_SEARCH_TOKENS, AI_USER_AGENTS, aiUserAgent } from "./agent-user-agents.js";
 
 export function toRobotsGroups(robots: string | RobotsGroup[] | RobotsRules): RobotsGroup[] {
   if (typeof robots === "string") return parseRobotsTxt(robots).groups;
@@ -36,6 +36,67 @@ function sameOriginPaths(origin: string, urls: string[]): string[] {
 }
 
 /**
+ * The robots.txt group that decides access for `token`: its own group, else
+ * the group of the vendor-documented fallback token (Applebot follows
+ * Googlebot when it isn't named, per Apple), else `*`.
+ * https://support.apple.com/en-us/119829
+ */
+export function resolveRobotsAgent(
+  groups: RobotsGroup[],
+  token: string,
+): { token: string; kind: "specific" | "fallback" | "wildcard" | "none" } {
+  const own = robotsGroupKind(groups, token);
+  if (own === "specific") return { token, kind: own };
+  const fallback = aiUserAgent(token)?.fallbackToken;
+  if (fallback && robotsGroupKind(groups, fallback) === "specific") return { token: fallback, kind: "fallback" };
+  return { token, kind: own };
+}
+
+/**
+ * AI bots named by more than one robots.txt group whose rules disagree at `/`
+ * on their own. RFC 9309 merges such groups (and the less restrictive rule
+ * wins a tie), which often hides a block the owner thinks is in force, e.g. a
+ * CDN-managed `Disallow: /` group cancelled by a later `Allow: /` group.
+ */
+export function mergedAiGroupConflicts(groups: RobotsGroup[]): Array<{ token: string; groups: number; allowed: boolean }> {
+  const out: Array<{ token: string; groups: number; allowed: boolean }> = [];
+  for (const bot of AI_USER_AGENTS) {
+    if (bot.purpose === "agent") continue;
+    const want = bot.token.toLowerCase();
+    const own = groups.filter((g) => g.userAgents.some((ua) => ua !== "*" && (ua.match(/^[a-z0-9_-]+/)?.[0] ?? ua) === want));
+    if (own.length < 2) continue;
+    const verdicts = new Set(own.map((g) => isAllowed([g], bot.token, "/")));
+    if (verdicts.size < 2) continue;
+    out.push({ token: bot.token, groups: own.length, allowed: isAllowed(groups, bot.token, "/") });
+  }
+  return out;
+}
+
+/** AI_ROBOTS_GROUPS_MERGED (info): see mergedAiGroupConflicts. */
+export function checkMergedAiGroups(groups: RobotsGroup[]): Issue[] {
+  const conflicts = mergedAiGroupConflicts(groups);
+  if (conflicts.length === 0) return [];
+  const allowed = conflicts.filter((c) => c.allowed).map((c) => c.token);
+  const blocked = conflicts.filter((c) => !c.allowed).map((c) => c.token);
+  const outcome = [
+    allowed.length > 0 ? `${allowed.join(", ")} end up allowed at /` : null,
+    blocked.length > 0 ? `${blocked.join(", ")} end up blocked at /` : null,
+  ].filter(Boolean).join("; ");
+  return [{
+    code: "AI_ROBOTS_GROUPS_MERGED",
+    severity: "info",
+    message: `robots.txt names ${conflicts.map((c) => c.token).join(", ")} in more than one User-agent group, and those groups disagree (one disallows / while another allows it). Crawlers merge every group naming them, so ${outcome}. This often happens when a CDN-managed block (for example Cloudflare's managed robots.txt) is followed by your own group for the same bots.`,
+    recommendation: "Keep one group per crawler so robots.txt says what you mean: remove the group you don't want, or the conflicting rule in it.",
+  }];
+}
+
+/**
+ * Search bots whose vendor says that, when unnamed, they follow "other search
+ * bots" without saying which (Amazon), so `*` may not decide them.
+ */
+const UNCLEAR_WHEN_UNNAMED = new Set(["Amzn-SearchBot"]);
+
+/**
  * Effective robots.txt state per AI user agent (RFC 9309 group selection via
  * the shared parser). A bot's own group overrides `*`; with no applicable
  * group it is allowed by default. Agents without a robots token are listed but
@@ -48,27 +109,33 @@ export function evaluateAiBotPolicy(
 ): AgentBotPolicy[] {
   const groups = toRobotsGroups(robots);
   const probePaths = sameOriginPaths(origin, probeUrls);
+  const merged = new Map(mergedAiGroupConflicts(groups).map((c) => [c.token, c]));
 
   return AI_USER_AGENTS.map((bot) => {
+    const conflict = merged.get(bot.token);
+    const mergeNote = conflict
+      ? `${conflict.groups} robots.txt groups name it and disagree at /; they merge, so it is ${conflict.allowed ? "allowed" : "blocked"}.`
+      : null;
+    const note = [mergeNote, bot.note].filter(Boolean).join(" ");
     const base: AgentBotPolicy = {
       userAgent: bot.token,
       status: "allowed",
       category: bot.purpose,
       operator: bot.vendor,
       source: "none",
-      ...(bot.note ? { note: bot.note } : {}),
+      ...(note ? { note } : {}),
     };
     if (bot.purpose === "agent") {
       return { ...base, note: `Not controllable by robots.txt.${bot.note ? ` ${bot.note}` : ""}` };
     }
-    const source = robotsGroupKind(groups, bot.token);
-    const rootAllowed = isAllowed(groups, bot.token, "/");
-    const blockedPaths = probePaths.filter((p) => !isAllowed(groups, bot.token, p)).slice(0, 20);
+    const { token, kind: source } = resolveRobotsAgent(groups, bot.token);
+    const rootAllowed = isAllowed(groups, token, "/");
+    const blockedPaths = probePaths.filter((p) => !isAllowed(groups, token, p)).slice(0, 20);
     return {
       ...base,
       status: !rootAllowed ? "blocked" : blockedPaths.length > 0 ? "partial" : "allowed",
       source,
-      ...(source === "specific" ? { matchedRule: `User-agent: ${bot.token}` } : {}),
+      ...(source === "specific" || source === "fallback" ? { matchedRule: `User-agent: ${token}` } : {}),
       ...(source === "wildcard" ? { matchedRule: "User-agent: *" } : {}),
       ...(blockedPaths.length > 0 ? { blockedPaths } : {}),
     };
@@ -91,28 +158,33 @@ export function checkAiSearchCrawlersBlocked(
 
   const inherited: string[] = [];
   const named: string[] = [];
+  const viaFallback: string[] = [];
   const wildcardPartial: string[] = [];
   const blockedPaths = new Set<string>();
 
-  for (const token of AI_SEARCH_TOKENS) {
-    const kind = robotsGroupKind(groups, token);
+  for (const bot of AI_SEARCH_TOKENS) {
+    const { token, kind } = resolveRobotsAgent(groups, bot);
     if (kind === "none") continue;
+    // Amazon doesn't say which group an unnamed Amzn-SearchBot follows: don't guess.
+    if (kind === "wildcard" && UNCLEAR_WHEN_UNNAMED.has(bot)) continue;
     const rootBlocked = !isAllowed(groups, token, "/");
     const blocked = paths.filter((p) => !isAllowed(groups, token, p));
     if (!rootBlocked && blocked.length === 0) continue;
     if (rootBlocked) blockedPaths.add("/");
     for (const p of blocked) blockedPaths.add(p);
-    if (kind === "specific") named.push(token);
-    else if (rootBlocked) inherited.push(token);
-    else wildcardPartial.push(token);
+    if (kind === "specific") named.push(bot);
+    else if (kind === "fallback") viaFallback.push(`${bot} (it follows the \`User-agent: ${token}\` group when it has none of its own)`);
+    else if (rootBlocked) inherited.push(bot);
+    else wildcardPartial.push(bot);
   }
 
-  if (inherited.length + named.length + wildcardPartial.length === 0) return [];
+  if (inherited.length + named.length + viaFallback.length + wildcardPartial.length === 0) return [];
 
   const parts: string[] = [];
   if (inherited.length > 0) parts.push(`${inherited.join(", ")} (inherited from the \`User-agent: *\` group)`);
   if (wildcardPartial.length > 0) parts.push(`${wildcardPartial.join(", ")} (on some pages, via \`User-agent: *\`)`);
   if (named.length > 0) parts.push(`${named.join(", ")} (by their own User-agent group)`);
+  parts.push(...viaFallback);
   const examples = [...blockedPaths].slice(0, 3);
 
   return [{
@@ -120,7 +192,7 @@ export function checkAiSearchCrawlersBlocked(
     severity: inherited.length > 0 ? "high" : "medium",
     message: `robots.txt blocks AI search crawlers: ${parts.join("; ")}. Blocked paths include ${examples.join(", ")}. These bots fetch pages for ChatGPT search, Claude, Perplexity, Copilot and others.`,
     recommendation:
-      "Blocked sites aren't shown or cited in those AI answers. Allow these bots unless you want out of AI search. To opt out of training only, block GPTBot, ClaudeBot, Google-Extended and similar tokens instead.",
+      "Blocked pages aren't shown or cited in those AI answers (OpenAI notes a blocked site can still appear as a navigational link in ChatGPT). Allow these bots unless you want out of AI search. To opt out of training only, block GPTBot, ClaudeBot, Google-Extended and similar tokens instead.",
   }];
 }
 
@@ -273,9 +345,30 @@ export function checkAiPreferenceConflict(args: {
   usage: AgentContentUsage;
   aiSearchBlocked: boolean;
   groups: RobotsGroup[];
+  /**
+   * `Content-Signal` header of the start page's markdown response (Accept:
+   * text/markdown), when one was served. Cloudflare Markdown for Agents adds
+   * `ai-train=yes, search=yes, ai-input=yes` unless the origin sends its own.
+   */
+  markdownContentSignal?: string | null;
 }): Issue[] {
   const { signals, usage, aiSearchBlocked, groups } = args;
   const findings: string[] = [];
+
+  // (d) the markdown variant states different signals than robots.txt / the HTML response
+  if (args.markdownContentSignal) {
+    const md = emptySignals();
+    applySignalEntries(args.markdownContentSignal, md, []);
+    const labels: Record<keyof SignalSet, string> = { search: "search", aiTrain: "ai-train", aiInput: "ai-input" };
+    const differ = (Object.keys(labels) as Array<keyof SignalSet>).filter(
+      (k) => md[k] !== "unspecified" && signals[k] !== "unspecified" && md[k] !== signals[k],
+    );
+    if (differ.length > 0) {
+      findings.push(
+        `The markdown version of the start page (Accept: text/markdown) is served with \`Content-Signal: ${args.markdownContentSignal.trim()}\`, which contradicts the site's declared ${differ.map((k) => `${labels[k]}=${signals[k]}`).join(", ")}. Cloudflare Markdown for Agents adds \`ai-train=yes, search=yes, ai-input=yes\` to converted responses unless the origin sends its own Content-Signal header.`,
+      );
+    }
+  }
 
   // (a) search allowed in words, blocked in robots.txt
   if (aiSearchBlocked) {
@@ -300,7 +393,7 @@ export function checkAiPreferenceConflict(args: {
     const unbacked = optOutPaths.filter(({ path }) => TRAINING_ENFORCERS.every((t) => isAllowed(groups, t, path)));
     if (unbacked.length > 0) {
       findings.push(
-        `A training opt-out is declared (${unbacked.map((u) => u.label).join("; ")}), but GPTBot, ClaudeBot and Google-Extended are all allowed and there is no \`User-agent: __usage_ai-training\` group, so the declared preference isn't backed by crawler rules. Content signals are a policy statement, not enforcement. Google says it intends to support \`__usage_ai-training\` in early 2027.`,
+        `A training opt-out is declared (${unbacked.map((u) => u.label).join("; ")}), but GPTBot, ClaudeBot and Google-Extended are all allowed and there is no \`User-agent: __usage_ai-training\` group, so the declared preference isn't backed by crawler rules. Content signals are a policy statement, not enforcement. Support for machine-readable training signals is still arriving: Anthropic says it has recognized an aipref-based no-training signal since 2026-10-30 (rolling out gradually), Bing honors \`User-agent: __usage_ai-training\` from 2027-02-01, and Google intends to support it in early 2027.`,
       );
     }
   }
@@ -322,6 +415,9 @@ export function checkAiPreferenceConflict(args: {
     severity: "low",
     message: findings.join(" "),
     recommendation:
-      "Your stated AI-usage preferences and your crawler rules disagree. Align them so every vendor gets the same instruction.",
+      "Your stated AI-usage preferences and your crawler rules disagree. Align them so every vendor gets the same instruction." +
+      (findings.some((f) => f.startsWith("The markdown version"))
+        ? " For markdown responses, send your own Content-Signal header from the origin (or set the signal in the CDN) so it matches robots.txt."
+        : ""),
   }];
 }

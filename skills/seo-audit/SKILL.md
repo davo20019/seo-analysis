@@ -18,13 +18,25 @@ the file or setting to change for the detected stack.
    npx -y @davo20019/seo-audit https://example.com --max-pages 25 --format agent
    ```
 
-   If the site is a JavaScript app, add `--render auto`. `--no-probes` skips
+   JavaScript apps are re-crawled with rendering automatically when Playwright
+   is installed (`--no-render` turns that off). The crawl identifies as a
+   phone, like Google. `--no-probes` skips
    the default origin probes (at most 25 extra requests). `--experimental`
    adds checks that may change between versions.
 
    `--probe-ai-user-agents` sends a few requests identifying as AI crawlers to
    check whether the CDN/WAF blocks them. Use it only when the user asks and
    owns the site or is authorized to test it.
+
+   If the user has a Search Console service account
+   (`GOOGLE_APPLICATION_CREDENTIALS`), `--gsc-inspect` adds Google's own index
+   status for the most important pages (`GSC_*` findings, `GSC_INSPECTION`
+   block; about 2,000 inspections per property per day).
+
+   For a password-protected staging or preview deploy, set
+   `SEO_AUDIT_BASIC_AUTH=user:pass` or `SEO_AUDIT_HEADERS` (sent only to that
+   site). Findings the user has accepted go in `.seo-audit.json`
+   (`{"ignore": ["CODE", "CODE@url-regex"]}`); the `IGNORED` line counts them.
 
 2. Read the output top-down: `SCORE` and `GATE` lines, then `PLAN` /
    `ACTION` (already ranked), then `ROOT_CAUSE`. Fix in that order. A
@@ -40,11 +52,15 @@ the file or setting to change for the detected stack.
    npx -y @davo20019/seo-audit explain <CODE>
    ```
 
-4. After making fixes, re-run step 1 and compare:
+4. After making fixes (and deploying them), check only the pages you touched:
 
    ```bash
-   npx -y @davo20019/seo-audit diff https://example.com
+   npx -y @davo20019/seo-audit recheck https://example.com --code <CODE> --format agent
    ```
+
+   It lists, per page, which codes are fixed, still present or new. For
+   `unverified` codes (cross-page, sitemap, Search Console), re-run step 1 and
+   compare with `npx -y @davo20019/seo-audit diff https://example.com`.
 
 5. For a client deliverable:
 

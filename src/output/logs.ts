@@ -20,6 +20,12 @@ export function renderLogsAgent(r: LogAnalysisReport, ctx: OutputContext): strin
     const a = r.aiTraffic;
     out.push(`AI_TRAFFIC crawler_hits=${a.crawlerHits} crawler_verified=${a.crawlerVerifiedHits} user_fetch_hits=${a.userFetchHits} user_fetch_verified=${a.userFetchVerifiedHits}`);
   }
+  if (r.aiReferrals) {
+    const ref = r.aiReferrals;
+    const sources = Object.entries(ref.bySource).map(([k, v]) => `${k}:${v}`).join(",");
+    out.push(`AI_REFERRALS human_visits=${ref.visits}${sources ? ` sources=${sources}` : ""} (visits whose Referer is an AI assistant)`);
+    for (const p of ref.topPages) out.push(`  AI_REFERRED ${p.url} visits=${p.visits}`);
+  }
   for (const b of r.bots) {
     out.push(
       `BOT ${b.name} category=${b.category ?? "n/a"} hits=${b.hits} urls=${b.uniqueUrls} ips=${b.uniqueIps}` +
@@ -59,6 +65,7 @@ export function renderLogsNdjson(r: LogAnalysisReport, ctx: OutputContext): stri
       timeWindow: r.timeWindow,
       bots: r.bots,
       aiTraffic: r.aiTraffic ?? null,
+      aiReferrals: r.aiReferrals ?? null,
       orphans: r.orphans.length,
       stalePriorities: r.stalePriorities.length,
       statusMismatches: r.statusMismatches.length,
@@ -79,6 +86,11 @@ export function renderLogsMarkdown(r: LogAnalysisReport, ctx: OutputContext): st
   if (r.aiTraffic) {
     const a = r.aiTraffic;
     out.push(`AI crawler hits: ${a.crawlerHits} (${a.crawlerVerifiedHits} verified). AI user fetches: ${a.userFetchHits} (${a.userFetchVerifiedHits} verified).`, "");
+  }
+  if (r.aiReferrals && r.aiReferrals.visits > 0) {
+    const ref = r.aiReferrals;
+    out.push(`Visits referred by AI assistants: ${ref.visits} (${Object.entries(ref.bySource).map(([k, v]) => `${md(k)} ${v}`).join(", ")}).`, "");
+    out.push(...ref.topPages.map((p) => `- ${mdUrl(p.url)} (${p.visits} visits)`), "");
   }
   out.push("## Findings", "");
   if (r.issues.length === 0) out.push("No findings.", "");

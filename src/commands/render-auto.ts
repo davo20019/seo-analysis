@@ -3,6 +3,8 @@
 // to re-crawl with a headless browser.
 
 import { detectClientRendered } from "../assess/index.js";
+import { probeFetch, type SiteHeaders } from "../crawl/http.js";
+import { userAgentForDevice } from "../crawl/util.js";
 import type { SiteReport } from "../types.js";
 
 const THIN_WORDS = 50;
@@ -23,8 +25,17 @@ export function spaMarkers(html: string): string[] {
 
 export type HtmlFetcher = (url: string) => Promise<string | null>;
 
-export const defaultHtmlFetcher = (userAgent: string | null, timeoutMs: number): HtmlFetcher => async (url) => {
+export const defaultHtmlFetcher = (userAgent: string | null, timeoutMs: number, siteHeaders?: SiteHeaders): HtmlFetcher => async (url) => {
   try {
+    if (siteHeaders) {
+      // probeFetch follows redirects by hand so the headers stay on the site's origins.
+      const res = await probeFetch(
+        url,
+        { headers: { accept: "text/html" } },
+        { retries: 0, timeoutMs, userAgent: userAgent ?? userAgentForDevice("mobile"), maxBodyBytes: MAX_BYTES, siteHeaders },
+      );
+      return res.status >= 200 && res.status < 300 ? res.text : null;
+    }
     const res = await fetch(url, {
       headers: { accept: "text/html", ...(userAgent ? { "user-agent": userAgent } : {}) },
       signal: AbortSignal.timeout(timeoutMs),

@@ -29,8 +29,14 @@ export interface PageFacts {
   /** Pages with snippet opt-outs, Bing preferences etc. are read from checks.robotsDirectives. */
   /** Headers + leading HTML for platform detection; dropped once consumed. */
   platformSample?: { url: string; headers: Record<string, string>; html: string };
+  /** Internal targets this page links to only with nofollow (rel=nofollow or page-level robots nofollow). */
+  nofollowLinks?: string[];
+  /** Internal targets this page links to only with rel=nofollow on the anchor. */
+  relNofollowLinks?: string[];
   /** Set when the URL's redirect chain left the site; the page is not a crawled page. */
   offsite?: { finalUrl: string; status: number; firstHopStatus: number };
+  /** Internal CSS, JS and <img> URLs the page loads (checked after the crawl). */
+  resources?: { css: string[]; js: string[]; image: string[] };
 }
 
 const facts = new WeakMap<PageReport, PageFacts>();

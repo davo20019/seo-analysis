@@ -2,8 +2,11 @@ import { readFile, writeFile } from "node:fs/promises";
 
 import { analyzeSite as defaultAnalyzeSite } from "../analyzer.js";
 import { EXIT_FAILURE, EXIT_OK, EXIT_RUNTIME, UsageError } from "../cli/args.js";
+import { applyIgnoreRules, ignoredLine, loadIgnoreRules, type IgnoreRule, type IgnoreSummary } from "../cli/ignore.js";
+import { redactHeaders, urlHasCredentials } from "../cli/request-headers.js";
+import { buildSiteHeaders } from "../crawl/http.js";
 import { mapToGa4Creds, mapToGscCreds, resolveGoogleCredentialOptions } from "../cli/credentials.js";
-import type { AuditOptions } from "../cli/options.js";
+import { isHttpUrl, type AuditOptions } from "../cli/options.js";
 import { createCliProgressReporter } from "../cli/progress.js";
 import { evaluateFailOn } from "../diff.js";
 import { scanDirectory } from "../directory-scanner.js";
@@ -30,6 +33,59 @@ export interface AuditDeps {
   fetchHtml?: HtmlFetcher;
   /** Injected in tests; defaults to the current time. */
   now?: () => Date;
+  /** Injected in tests; reads stdin for `--urls-file -`. */
+  readStdin?: () => Promise<string>;
+}
+
+/** Most URLs one --urls-file run accepts (the analyzer's default hard page cap). */
+export const MAX_URL_LIST = 10_000;
+
+async function readAllStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * Parse a --urls-file list: one URL per line, blank lines and `#` comments
+ * skipped, duplicates dropped (first kept). Every URL must be on the first
+ * URL's origin: one list is one site.
+ */
+export function parseUrlList(text: string, label = "--urls-file"): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (line === "" || line.startsWith("#")) continue;
+    if (!isHttpUrl(line)) throw new UsageError(`${label} line ${i + 1}: not an http(s) URL ("${line}").`);
+    if (urlHasCredentials(line)) {
+      throw new UsageError(`${label} line ${i + 1}: put credentials in --basic-auth or SEO_AUDIT_BASIC_AUTH, not in the URL.`);
+    }
+    if (seen.has(line)) continue;
+    seen.add(line);
+    urls.push(line);
+  }
+  if (urls.length === 0) throw new UsageError(`${label} has no URLs.`);
+  if (urls.length > MAX_URL_LIST) throw new UsageError(`${label} lists ${urls.length} URLs; the limit is ${MAX_URL_LIST}.`);
+  const origin = new URL(urls[0]).origin;
+  const others = urls.filter((u) => new URL(u).origin !== origin);
+  if (others.length > 0) {
+    throw new UsageError(
+      `${label}: every URL must be on ${origin} (the first URL's origin); ${others.length} ${others.length === 1 ? "is" : "are"} not: ${others.slice(0, 3).join(" ")}${others.length > 3 ? " ..." : ""}. Run one list per origin.`,
+    );
+  }
+  return urls;
+}
+
+async function loadUrlList(path: string, readStdin: () => Promise<string>): Promise<string[]> {
+  let text: string;
+  try {
+    text = path === "-" ? await readStdin() : await readFile(path, "utf8");
+  } catch (err) {
+    throw new Error(`Could not read --urls-file ${path}: ${(err as Error).message}`);
+  }
+  return parseUrlList(text);
 }
 
 async function loadKeywords(
@@ -88,10 +144,17 @@ async function preflightOptionalDependencies(options: AuditOptions): Promise<voi
   }
 }
 
-/** Options echoed in JSON output. Leaves out local file paths and debug toggles. */
-export function auditOptionsEcho(options: AuditOptions): Record<string, unknown> {
+/**
+ * Options echoed in JSON output. Leaves out local file paths and debug
+ * toggles. Request headers appear by name only; their values (and the basic
+ * auth password) are never echoed.
+ */
+export function auditOptionsEcho(options: AuditOptions, extra: { urlList?: string[]; ignoreRules?: IgnoreRule[] } = {}): Record<string, unknown> {
   return {
     urls: options.urls,
+    ...(extra.urlList ? { urlList: extra.urlList.length } : {}),
+    ...(options.requestHeaders ? { requestHeaders: redactHeaders(options.requestHeaders) } : {}),
+    ...(extra.ignoreRules && extra.ignoreRules.length > 0 ? { ignore: extra.ignoreRules.map((r) => r.raw) } : {}),
     maxPages: options.maxPages,
     fullSitemap: options.fullSitemap,
     sampleSitemap: options.sampleSitemap,
@@ -106,6 +169,7 @@ export function auditOptionsEcho(options: AuditOptions): Record<string, unknown>
     crux: options.crux,
     agentReadiness: options.agentReadiness,
     gsc: options.gsc,
+    gscInspect: options.gscInspect,
     ga4: options.ga4,
     contentDedup: !options.noContentDedup,
     linkGraph: !options.noLinkGraph,
@@ -119,8 +183,9 @@ export function auditOptionsEcho(options: AuditOptions): Record<string, unknown>
   };
 }
 
-function scopeOptions(options: AuditOptions, rendered = options.renderMode === "on"): CrawlScopeOptions {
+function scopeOptions(options: AuditOptions, rendered = options.renderMode === "on", urlList?: string[]): CrawlScopeOptions {
   return {
+    ...(urlList ? { urlList } : {}),
     includePathPatterns: options.includePathPatterns,
     excludePathPatterns: options.excludePathPatterns,
     maxPages: options.maxPages,
@@ -145,8 +210,11 @@ function analyzeOptionsFor(
   extractRules: Record<string, ExtractionRule> | undefined,
   render: boolean,
   onProgress: AnalyzeOptions["onProgress"] | undefined,
+  onlyUrls?: string[],
 ): AnalyzeOptions {
   const base: AnalyzeOptions = {
+    ...(onlyUrls ? { onlyUrls } : {}),
+    ...(options.requestHeaders ? { requestHeaders: options.requestHeaders } : {}),
     ...(options.concurrency !== null ? { concurrency: options.concurrency } : {}),
     excludePathPatterns: options.excludePathPatterns,
     fullSitemap: options.fullSitemap,
@@ -164,6 +232,7 @@ function analyzeOptionsFor(
     ...(options.gscProperty ? { gscProperty: options.gscProperty } : {}),
     ...(options.gscDays !== null ? { gscDays: options.gscDays } : {}),
     ...mapToGscCreds(resolveGoogleCredentialOptions(options.gscServiceAccountKeyFile)),
+    ...(options.gscInspect ? { gscInspect: true, gscInspectPageCount: options.gscInspectPages } : {}),
     ga4: options.ga4,
     ...(options.ga4Property ? { ga4Property: options.ga4Property } : {}),
     ...(options.ga4Days !== null ? { ga4Days: options.ga4Days } : {}),
@@ -178,6 +247,7 @@ function analyzeOptionsFor(
     seedSitemap: options.seedSitemap,
     timeoutMs: options.timeoutMs,
     ...(options.userAgent ? { userAgent: options.userAgent } : {}),
+    device: options.device,
     ...(onProgress ? { onProgress } : {}),
     ...(options.hardMaxPages !== null ? { hardMaxPages: options.hardMaxPages } : {}),
     ...(options.maxBodyBytes !== null ? { maxBodyBytes: options.maxBodyBytes } : {}),
@@ -197,8 +267,16 @@ interface Audited {
   spaMarkerUrls: string[];
 }
 
-export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Promise<number> {
+export async function runAudit(inputOptions: AuditOptions, deps: AuditDeps = {}): Promise<number> {
   const analyzeSite = deps.analyzeSite ?? defaultAnalyzeSite;
+  // Read the ignore config and the URL list before crawling, so a bad file fails fast.
+  const ignoreRules = await loadIgnoreRules(inputOptions);
+  const urlList = inputOptions.urlsFile !== null ? await loadUrlList(inputOptions.urlsFile, deps.readStdin ?? readAllStdin) : undefined;
+  // List mode: the first URL is the start page, the rest are audited exactly (no link following, no sitemap seeding).
+  const options: AuditOptions = urlList
+    ? { ...inputOptions, urls: [urlList[0]], maxPages: urlList.length, seedSitemap: false }
+    : inputOptions;
+  const onlyUrls = urlList ? urlList.slice(1) : undefined;
   const keywords = await loadKeywords(options.keywords, options.keywordFile);
   const extractRules = await loadExtractRules(options);
   if (!options.fromDirectory) await preflightOptionalDependencies(options);
@@ -222,11 +300,12 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
       const progress = createCliProgressReporter(options);
       try {
         const renderFirst = options.renderMode === "on";
-        let report = await analyzeSite(url, analyzeOptionsFor(options, keywords, extractRules, renderFirst, progress.onProgress));
+        let report = await analyzeSite(url, analyzeOptionsFor(options, keywords, extractRules, renderFirst, progress.onProgress, onlyUrls));
         let rendered = renderFirst;
         let spaMarkerUrls: string[] = [];
         if (options.renderMode === "auto") {
-          const fetchHtml = deps.fetchHtml ?? defaultHtmlFetcher(options.userAgent, options.timeoutMs);
+          const fetchHtml =
+            deps.fetchHtml ?? defaultHtmlFetcher(options.userAgent, options.timeoutMs, buildSiteHeaders(url, options.requestHeaders ?? undefined));
           spaMarkerUrls = await findSpaMarkerUrls(report, fetchHtml);
           const decision = decideRenderAuto(report, spaMarkerUrls);
           if (decision.rerender) {
@@ -239,12 +318,19 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
             }
             if (chromiumReady) {
               process.stderr.write(`--render auto: ${decision.reason}; re-crawling ${url} with rendering.\n`);
-              report = await analyzeSite(url, analyzeOptionsFor(options, keywords, extractRules, true, progress.onProgress));
+              report = await analyzeSite(url, analyzeOptionsFor(options, keywords, extractRules, true, progress.onProgress, onlyUrls));
               rendered = true;
             }
           } else if (decision.candidates.length > 0) {
             process.stderr.write(`--render auto: ${decision.reason}.\n`);
           }
+        }
+        const inspection = report.gscInspection;
+        if (inspection?.error) process.stderr.write(`Warning: ${inspection.error}\n`);
+        if (inspection?.quotaExhausted) {
+          process.stderr.write(
+            `Warning: GSC URL Inspection quota exhausted for ${inspection.property}; ${inspection.notInspected.length} page(s) not inspected. Try again tomorrow or lower --gsc-inspect-pages.\n`,
+          );
         }
         if (report.gsc?.truncated) {
           process.stderr.write(`Warning: GSC rows for ${url} hit the row cap; some pages got no GSC data. Raise --gsc-max-rows.\n`);
@@ -261,12 +347,18 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
     }
   }
 
+  // Ignore rules shape what is shown, scored and gated; the saved crawl keeps every instance.
+  const views = new Map<SiteReport, { report: SiteReport; ignored: IgnoreSummary | null }>();
+  for (const a of audited) views.set(a.report, applyIgnoreRules(a.report, ignoreRules));
+  const viewOf = (raw: SiteReport): SiteReport => views.get(raw)?.report ?? raw;
+
   const assessments = new Map<SiteReport, Assessment>();
   for (const a of audited) {
+    const view = viewOf(a.report);
     assessments.set(
-      a.report,
-      assessReport(a.report, {
-        maxPages: options.fullSitemap ? null : options.maxPages,
+      view,
+      assessReport(view, {
+        maxPages: options.fullSitemap || urlList ? null : options.maxPages,
         render: a.rendered,
         spaMarkerUrls: a.spaMarkerUrls,
       }),
@@ -274,12 +366,19 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
   }
   const results: SiteResult[] = order.map((url) => {
     const ok = audited.find((a) => a.url === url);
-    if (ok) return { url, report: ok.report, assessment: assessments.get(ok.report)! };
+    if (ok) {
+      const view = views.get(ok.report)!;
+      return { url, report: view.report, assessment: assessments.get(view.report)!, ...(view.ignored ? { ignored: view.ignored } : {}) };
+    }
     return { url, error: errors.find((e) => e.url === url)?.error ?? "unknown error" };
   });
+  for (const r of results) if ("ignored" in r && r.ignored) process.stderr.write(`${ignoredLine(r.ignored)} [${r.url}]\n`);
   const renderedByReport = new Map(audited.map((a) => [a.report, a.rendered]));
 
-  const reports = results.flatMap((r) => ("report" in r ? [r.report] : []));
+  /** Raw (unfiltered) reports: persisted as crawled. */
+  const rawReports = audited.map((a) => a.report);
+  /** Filtered views: rendered and gated. */
+  const reports = rawReports.map(viewOf);
   const failedSites = results.length - reports.length;
 
   // 1. Persist every successful crawl (never for --from-directory scans) and
@@ -288,8 +387,8 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
   const scopeByReport = new Map<SiteReport, CrawlScopeOptions>();
   if (!options.fromDirectory) {
     const persistDisabled = isPersistDisabled(options);
-    for (const report of reports) {
-      const scope = scopeOptions(options, renderedByReport.get(report) ?? false);
+    for (const report of rawReports) {
+      const scope = scopeOptions(options, renderedByReport.get(report) ?? false, urlList);
       scopeByReport.set(report, scope);
       let previousPath: string | null = null;
       if (!persistDisabled) {
@@ -319,7 +418,7 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
   //    written first so CI keeps the reports of a failing run.
   const gateFailures: string[] = [];
   if (options.failOnSeverity && !options.fromDirectory) {
-    for (const report of reports) {
+    for (const report of rawReports) {
       const previousPath = previousByReport.get(report) ?? null;
       let previous: SiteReport | null = null;
       let previousScope: CrawlScope | null = null;
@@ -338,7 +437,9 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
         );
         continue;
       }
-      const decision = evaluateFailOn(report, previous, options.failOnSeverity, { oldScope: previousScope });
+      const decision = evaluateFailOn(viewOf(report), applyIgnoreRules(previous, ignoreRules).report, options.failOnSeverity, {
+        oldScope: previousScope,
+      });
       if (decision.shouldFail) gateFailures.push(`${report.startUrl}: ${decision.reason}`);
     }
   }
@@ -347,7 +448,7 @@ export async function runAudit(options: AuditOptions, deps: AuditDeps = {}): Pro
   const ctx: OutputContext = {
     tool: toolInfo(),
     generatedAt: (deps.now ?? (() => new Date()))().toISOString(),
-    options: auditOptionsEcho(options),
+    options: auditOptionsEcho(options, { ...(urlList ? { urlList } : {}), ignoreRules }),
   };
   const output = renderResults(options.format, results, ctx);
   if (options.outputPath) {

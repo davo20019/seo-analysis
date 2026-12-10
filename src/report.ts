@@ -317,7 +317,7 @@ function renderAgentReadiness(readiness: AgentReadinessReport): string {
     .map(
       (b) =>
         `<tr><td><code>${escapeHtml(b.userAgent)}</code></td><td>${escapeHtml(b.operator ?? "")}</td><td>${escapeHtml(b.category ?? "")}</td><td>${escapeHtml(b.status)}</td><td>${escapeHtml(
-          b.source === "specific" ? "own group" : b.source === "wildcard" ? "* fallback" : b.source === "none" ? "no group" : "",
+          b.source === "specific" ? "own group" : b.source === "fallback" ? "fallback group" : b.source === "wildcard" ? "* fallback" : b.source === "none" ? "no group" : "",
         )}${b.matchedRule ? ` <code>${escapeHtml(b.matchedRule)}</code>` : ""}</td></tr>`,
     )
     .join("");
@@ -351,7 +351,7 @@ function renderAgentReadiness(readiness: AgentReadinessReport): string {
   const cov = readiness.capabilities.schemaCoverage;
   const schemaBlock = `<h3>Schema coverage</h3>
 <ul>
-<li>Homepage Organization/WebSite schema: ${cov.homepageHasOrgOrWebsite ? "yes" : "no"}</li>
+<li>Homepage Organization/WebSite schema: ${cov.homepageCrawled === false ? "homepage not crawled" : cov.homepageHasOrgOrWebsite ? "yes" : "no"}</li>
 <li>Article-like pages with schema: ${cov.articleLikePagesWithSchema}/${cov.articleLikePages}</li>
 </ul>`;
 

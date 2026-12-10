@@ -107,10 +107,21 @@ describe("parseCommandLine: audit", () => {
     expect(o.maxPages).toBe(10);
     expect(o.timeoutMs).toBe(10_000);
     expect(o.retries).toBe(2);
-    expect(o.lighthousePages).toBe(1);
+    expect(o.lighthousePages).toBe(3);
     expect(o.topTerms).toBe(20);
     expect(o.seedSitemap).toBe(true);
     expect(o.concurrency).toBeNull();
+  });
+
+  it("parses --gsc-inspect and range-checks --gsc-inspect-pages", () => {
+    const off = audit(["https://x.test"]);
+    expect(off.gscInspect).toBe(false);
+    expect(off.gscInspectPages).toBe(20);
+    const on = audit(["https://x.test", "--gsc-inspect", "--gsc-inspect-pages", "2000"]);
+    expect(on.gscInspect).toBe(true);
+    expect(on.gscInspectPages).toBe(2000);
+    expect(usage(["https://x.test", "--gsc-inspect-pages", "0"])).toMatch(/--gsc-inspect-pages/);
+    expect(usage(["https://x.test", "--gsc-inspect-pages", "2001"])).toMatch(/--gsc-inspect-pages/);
   });
 
   it("returns gsc-setup without requiring a URL", () => {

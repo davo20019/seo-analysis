@@ -441,7 +441,8 @@ describe("validateOrganization", () => {
     expect(issues[0].severity).toBe("low");
     expect(issues[0].message).toMatch(/logo/);
     expect(issues[0].message).toMatch(/url/);
-    expect(issues[0].message).toMatch(/sameAs/);
+    // sameAs is reported once, by ENTITY_ORG_SAMEAS_MISSING.
+    expect(issues[0].message).not.toMatch(/sameAs/);
   });
 
   it("accepts a complete Organization", () => {

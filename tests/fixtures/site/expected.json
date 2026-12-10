@@ -7,7 +7,6 @@
     "/blog/choosing-warm-white-bulbs/",
     "/blog/dimmer-switches/",
     "/blog/reading-nook-lighting/",
-    "/contact/",
     "/docs/",
     "/docs/assembly/floor-lamp/",
     "/es/",
@@ -56,6 +55,11 @@
       "planted": "bingbot noarchive meta on /blog/designer-interview/"
     },
     {
+      "code": "FAVICON_MISSING",
+      "url": "site",
+      "severity": "low"
+    },
+    {
       "code": "SITEMAP_LASTMOD_STALE",
       "url": "site",
       "severity": "low",
@@ -66,6 +70,11 @@
       "url": "site",
       "severity": "medium",
       "planted": "wiring-safety lastmod 04/02/2019 is not W3C Datetime"
+    },
+    {
+      "code": "SITEMAP_URL_NOINDEX",
+      "url": "site",
+      "severity": "medium"
     },
     {
       "code": "SOFT_404_SITEWIDE",
@@ -84,6 +93,18 @@
       "url": "*",
       "severity": "low",
       "planted": "no Strict-Transport-Security anywhere: fires on every HTML page, clean ones included"
+    },
+    {
+      "code": "CONTENT_PLACEHOLDER_TEXT",
+      "url": "/contact/",
+      "severity": "low",
+      "planted": "reserved fictional 555-0142 phone in the tel: link and JSON-LD"
+    },
+    {
+      "code": "CONTENT_PLACEHOLDER_TEXT",
+      "url": "/stores/",
+      "severity": "low",
+      "planted": "reserved fictional 555-0142 phone in JSON-LD"
     },
     {
       "code": "CONTENT_BYLINE_MISSING",
