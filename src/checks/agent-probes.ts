@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { load, type CheerioAPI } from "cheerio";
 import type { AgentWellKnownProbe, Issue, MarkdownNegotiationResult } from "../types.js";
+import { validateArdManifest } from "./agent-ard.js";
+import { checkUaContentDiffers, type UaResponsePair } from "./agent-ua-content.js";
 import { aiUserAgent } from "./agent-user-agents.js";
 
 export interface ProbeFetcher {
@@ -174,19 +176,40 @@ const WELL_KNOWN_PROBE_PATHS: WellKnownSpec[] = [
 
 const KEPT_HEADERS = ["content-type", "access-control-allow-origin"];
 
-function validateWellKnown(spec: WellKnownSpec, res: ProbeResponse, baseline: Soft404Probe | null | undefined): string | null {
+function validateWellKnown(
+  spec: WellKnownSpec,
+  res: ProbeResponse,
+  baseline: Soft404Probe | null | undefined,
+): { reason: string | null; doc?: unknown } {
   const ct = headerValue(res.headers, "content-type");
-  if (ct && /text\/html/i.test(ct)) return `returns an HTML page (content-type ${ct.split(";")[0].trim()}), not a ${spec.spec}`;
+  if (ct && /text\/html/i.test(ct)) return { reason: `returns an HTML page (content-type ${ct.split(";")[0].trim()}), not a ${spec.spec}` };
   if (baseline?.bodyHash && res.text && bodyHash(res.text) === baseline.bodyHash) {
-    return "returns the same body as a non-existent URL (catch-all response)";
+    return { reason: "returns the same body as a non-existent URL (catch-all response)" };
   }
   let doc: unknown;
   try {
     doc = JSON.parse(res.text.replace(/^﻿/, ""));
   } catch {
-    return `is not valid JSON, so it isn't a valid ${spec.spec}`;
+    return { reason: `is not valid JSON, so it isn't a valid ${spec.spec}` };
   }
-  return spec.validate(doc);
+  return { reason: spec.validate(doc), doc };
+}
+
+/**
+ * Spec problems in a document that parsed and passed the basic check: ARD
+ * entry rules (AGENT_ARD_INVALID) and the pre-1.0 A2A card shape (A2A 1.0
+ * moved the endpoint from a top-level `url` to `supportedInterfaces[].url`;
+ * cards with either are accepted as valid).
+ */
+function specProblems(name: string, doc: unknown): string[] {
+  if (name === "ard") return validateArdManifest(doc);
+  if (name === "agent-card" || name === "agent-json") {
+    const card = doc as Record<string, unknown>;
+    if (typeof card.url === "string" && !Array.isArray(card.supportedInterfaces)) {
+      return ["pre-1.0 A2A card: top-level url without supportedInterfaces"];
+    }
+  }
+  return [];
 }
 
 /**
@@ -217,10 +240,14 @@ export async function probeWellKnownEndpoints(
     }
     probe.headers = kept;
     if (!is2xx(res.status)) return probe;
-    const reason = validateWellKnown(spec, res, baseline);
+    const { reason, doc } = validateWellKnown(spec, res, baseline);
     probe.valid = reason === null;
     probe.present = reason === null;
     if (reason) probe.invalidReason = reason;
+    else {
+      const problems = specProblems(spec.name, doc);
+      if (problems.length > 0) probe.specProblems = problems;
+    }
     return probe;
   });
 }
@@ -259,12 +286,19 @@ export function checkDiscoveryConformance(
     headerValue(headersByName?.[p.name], name) ?? headerValue(p.headers, name) ?? (name === "content-type" ? p.contentType ?? null : null);
   const findings: string[] = [];
 
+  // Either catalog location counts: MCP's server-card extension names
+  // /.well-known/ai-catalog.json, while ARD v0.91 prefers /.well-known/ard.json
+  // and treats ai-catalog.json as its predecessor. Neither is penalized.
   const mcp = present.get("mcp-server-card");
   if (mcp && !present.has("ai-catalog") && !present.has("ard")) {
-    findings.push("Only the legacy /.well-known/mcp/server-card.json exists; MCP server cards are now discovered through an AI Catalog (/.well-known/ai-catalog.json) or ARD (/.well-known/ard.json).");
+    findings.push("Only /.well-known/mcp/server-card.json exists, a placement MCP's server-card extension considered and did not recommend. Clients discover server cards through a catalog: /.well-known/ai-catalog.json (MCP) or /.well-known/ard.json (ARD).");
   }
   if (present.has("agent-json") && !present.has("agent-card")) {
     findings.push("/.well-known/agent.json exists without /.well-known/agent-card.json, the current A2A location.");
+  }
+  const card = present.get("agent-card") ?? present.get("agent-json");
+  if (card?.specProblems?.some((p) => p.startsWith("pre-1.0 A2A card"))) {
+    findings.push(`${pathOf(card.url)} uses the pre-1.0 A2A card shape (a top-level url and no supportedInterfaces); A2A 1.0 moved the endpoint to supportedInterfaces[].url.`);
   }
   const catalog = present.get("api-catalog");
   if (catalog) {
@@ -273,11 +307,9 @@ export function checkDiscoveryConformance(
       findings.push(`/.well-known/api-catalog is served as ${ct ? ct.split(";")[0].trim() : "no content type"}, not application/linkset+json.`);
     }
   }
-  for (const name of ["mcp-server-card", "ai-catalog"]) {
-    const p = present.get(name);
-    if (p && !headerOf(p, "access-control-allow-origin")) {
-      findings.push(`${pathOf(p.url)} has no Access-Control-Allow-Origin header, which MCP card discovery requires.`);
-    }
+  // MCP requires CORS on hosted server-card endpoints (not on the catalog itself).
+  if (mcp && !headerOf(mcp, "access-control-allow-origin")) {
+    findings.push(`${pathOf(mcp.url)} has no Access-Control-Allow-Origin header, which MCP requires on server-card endpoints.`);
   }
 
   if (findings.length === 0) return [];
@@ -286,7 +318,7 @@ export function checkDiscoveryConformance(
     severity: "low",
     message: findings.join(" "),
     recommendation:
-      "Move to the current discovery locations: AI Catalog or ARD for MCP server cards, agent-card.json for A2A. Serve them with the right media type and CORS.",
+      "List MCP server cards in a catalog: publish /.well-known/ard.json and keep /.well-known/ai-catalog.json as a mirror so both ARD and MCP clients find them. Use agent-card.json with supportedInterfaces for A2A, and serve each document with the right media type and CORS.",
   }];
 }
 
@@ -473,8 +505,9 @@ function challengeMarker(res: ProbeResponse): string | null {
 
 /**
  * AGENT_EDGE_BLOCKS_AI_UA: for each AI search/user token that robots.txt
- * allows, GET up to 2 URLs with the vendor's published UA and compare with a
- * baseline request. Reported as probable: our request is spoofed.
+ * allows, GET up to 2 URLs with the vendor's UA string and compare with a
+ * baseline request. Reported as probable: our request is spoofed. The same
+ * 2xx responses feed AGENT_UA_CONTENT_DIFFERS (no extra requests).
  */
 export async function probeEdgeBlocks(urls: string[], fetcher: ProbeFetcher, allowedTokens: string[]): Promise<Issue[]> {
   const allowed = new Set(allowedTokens.map((t) => t.toLowerCase()));
@@ -484,6 +517,7 @@ export async function probeEdgeBlocks(urls: string[], fetcher: ProbeFetcher, all
   if (tokens.length === 0) return [];
 
   const findings: Array<{ token: string; url: string; what: string; baseline: number }> = [];
+  const served: UaResponsePair[] = [];
   for (const url of urls.slice(0, 2)) {
     const baseline = await safeFetch(fetcher, url, { method: "GET" });
     if (!baseline || !is2xx(baseline.status) || challengeMarker(baseline)) continue;
@@ -493,17 +527,20 @@ export async function probeEdgeBlocks(urls: string[], fetcher: ProbeFetcher, all
       const challenge = challengeMarker(res);
       if ([403, 429, 503].includes(res.status) || challenge) {
         findings.push({ token: bot.token, url, what: challenge ? `${res.status} with ${challenge}` : String(res.status), baseline: baseline.status });
+      } else if (is2xx(res.status)) {
+        served.push({ token: bot.token, url, baseline, bot: res });
       }
     }
   }
-  if (findings.length === 0) return [];
+  const contentIssues = checkUaContentDiffers(served);
+  if (findings.length === 0) return contentIssues;
 
   const bots = [...new Set(findings.map((f) => f.token))];
   const examples = findings.slice(0, 4).map((f) => `${f.token} got ${f.what} on ${f.url} (normal request: ${f.baseline})`);
   return [{
     code: "AGENT_EDGE_BLOCKS_AI_UA",
     severity: "medium",
-    message: `Probable edge block: robots.txt allows ${bots.join(", ")}, but requests sent with ${bots.length > 1 ? "their" : "its"} published user-agent string were refused: ${examples.join("; ")}. These requests were spoofed from an unverified IP, and many CDNs and WAFs block spoofed bot user agents on purpose, so real ${bots.length > 1 ? "crawler" : bots[0]} traffic may still get through. Confirm with \`seo-audit logs\` or your CDN's bot analytics.`,
+    message: `Probable edge block: robots.txt allows ${bots.join(", ")}, but requests sent with ${bots.length > 1 ? "their" : "its"} user-agent string were refused: ${examples.join("; ")}. These requests were spoofed from an unverified IP, and many CDNs and WAFs block spoofed bot user agents on purpose, so real ${bots.length > 1 ? "crawler" : bots[0]} traffic may still get through. Confirm with \`seo-audit logs\` or your CDN's bot analytics.`,
     recommendation: `If verified ${bots.join(", ")} traffic is blocked too, those AI services can't read your pages. Check your CDN or WAF verified-bot settings, for example Cloudflare AI Crawl Control.`,
-  }];
+  }, ...contentIssues];
 }

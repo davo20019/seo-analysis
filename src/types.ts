@@ -349,8 +349,12 @@ export interface AgentBotPolicy {
   matchedRule?: string;
   category?: AgentBotCategory;
   operator?: string;
-  /** Which robots.txt group decided the status: the bot's own, `*`, or none. */
-  source?: "specific" | "wildcard" | "none";
+  /**
+   * Which robots.txt group decided the status: the bot's own, another bot's
+   * group the vendor says it follows when it isn't named (`fallback`, e.g.
+   * Applebot → Googlebot), `*`, or none.
+   */
+  source?: "specific" | "fallback" | "wildcard" | "none";
   /** Crawled page paths disallowed for this bot (when status is partial/blocked). */
   blockedPaths?: string[];
   /** Short caveat, e.g. legacy token or "may not follow robots.txt". */
@@ -389,6 +393,13 @@ export interface AgentLlmsTxtAnalysis {
 
 export interface AgentSchemaCoverage {
   homepageHasOrgOrWebsite: boolean;
+  /**
+   * The crawled page judged as the homepage: the origin root after redirects
+   * (e.g. `/` → `/en`). False when the root wasn't crawled, so
+   * `homepageHasOrgOrWebsite` is unknown rather than "no".
+   */
+  homepageCrawled?: boolean;
+  homepageUrl?: string;
   articleLikePages: number;
   articleLikePagesWithSchema: number;
 }
@@ -405,6 +416,8 @@ export interface AgentWellKnownProbe {
   invalidReason?: string;
   /** Superseded discovery location (e.g. mcp/server-card.json, agent.json). */
   legacy?: boolean;
+  /** Spec problems in a valid document (ARD entry rules, pre-1.0 A2A card shape). */
+  specProblems?: string[];
   /** Kept response headers: only content-type and access-control-allow-origin. */
   headers?: Record<string, string>;
 }

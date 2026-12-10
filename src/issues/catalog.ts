@@ -10,6 +10,7 @@ import { CORE_DEFINITIONS } from "./definitions/core.js";
 import { V09_DEFINITIONS } from "./definitions/v09.js";
 import { LIGHTHOUSE_DEFINITIONS } from "./definitions/lighthouse.js";
 import { GSC_INSPECTION_DEFINITIONS } from "./definitions/gsc-inspection.js";
+import { AGENT_AI_DEFINITIONS } from "./definitions/agent-ai.js";
 
 /** Which scorecard an issue counts toward. */
 export type IssuePillar =
@@ -83,6 +84,7 @@ const definitions: IssueDefinition[] = [
   ...V09_DEFINITIONS,
   ...LIGHTHOUSE_DEFINITIONS,
   ...GSC_INSPECTION_DEFINITIONS,
+  ...AGENT_AI_DEFINITIONS,
 ];
 
 export const ISSUE_CATALOG: ReadonlyMap<string, IssueDefinition> = new Map(

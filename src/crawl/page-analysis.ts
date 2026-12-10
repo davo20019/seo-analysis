@@ -51,6 +51,7 @@ import {
 } from "../checks/perf-checks.js";
 import { checkMixedContent, missingSecurityHeaders } from "../checks/security-checks.js";
 import { checkWebMcp } from "../checks/webmcp-checks.js";
+import { checkAiPageIntegrity } from "../checks/ai-page-integrity.js";
 import { TITLE_MAX_WIDTH_PX, estimateTitleWidthPx } from "../checks/title-width.js";
 import { runExtractions } from "../extract.js";
 import type { ExtractionRule, HreflangAlternate, Issue, PageReport, RobotsDirectiveGroup } from "../types.js";
@@ -912,6 +913,7 @@ export function analyzeHtml(
   for (const issue of checkAriaHiddenFocusable($)) pushIssue(issues, issue);
   for (const issue of checkDomSize($)) pushIssue(issues, issue);
   for (const issue of checkMixedContent($, finalUrl, documentBaseUrl)) pushIssue(issues, issue);
+  for (const issue of checkAiPageIntegrity($)) pushIssue(issues, issue);
   if (analyzeOptions.experimental) {
     for (const issue of checkAutocomplete($)) pushIssue(issues, issue);
     for (const issue of checkRenderBlockingHeadScripts(rawResponse ? load(rawResponse.text) : $)) pushIssue(issues, issue);
