@@ -34,6 +34,8 @@ export interface FetchResult {
   bodyBytes?: number;
   /** --render only: the raw server HTML for the same navigation (before JavaScript ran). */
   rawHtml?: string;
+  /** True when the body started with a byte order mark (it declares the encoding). */
+  bom?: boolean;
 }
 
 export interface FetchOptions {
@@ -345,6 +347,7 @@ export async function fetchText(
         ...base,
         text: decodeBody(bytes, contentType),
         bodyBytes: bytes.byteLength,
+        ...(bomEncoding(bytes) ? { bom: true } : {}),
         ...(truncated ? { truncated: true } : {})
       };
     } finally {

@@ -29,6 +29,10 @@ export interface PageFacts {
   /** Pages with snippet opt-outs, Bing preferences etc. are read from checks.robotsDirectives. */
   /** Headers + leading HTML for platform detection; dropped once consumed. */
   platformSample?: { url: string; headers: Record<string, string>; html: string };
+  /** Internal targets this page links to only with nofollow (rel=nofollow or page-level robots nofollow). */
+  nofollowLinks?: string[];
+  /** Internal targets this page links to only with rel=nofollow on the anchor. */
+  relNofollowLinks?: string[];
   /** Set when the URL's redirect chain left the site; the page is not a crawled page. */
   offsite?: { finalUrl: string; status: number; firstHopStatus: number };
 }
