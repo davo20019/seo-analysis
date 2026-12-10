@@ -47,13 +47,27 @@ function docsUrl(description: unknown): string | null {
   return m ? m[1] : null;
 }
 
+/** Long ad and tracking URLs bloat output; keep origin + path and a hint that a query existed. */
+function shortUrl(u: string | null | undefined): string | null {
+  if (!u) return null;
+  if (u.startsWith("data:")) return "data: URI";
+  try {
+    const url = new URL(u);
+    const base = `${url.origin}${url.pathname}`;
+    const out = url.search ? `${base}?…` : base;
+    return out.length > 120 ? `${out.slice(0, 117)}…` : out;
+  } catch {
+    return u.length > 120 ? `${u.slice(0, 117)}…` : u;
+  }
+}
+
 function describeItem(item: Json): string | null {
   const node = element(item.node);
   const subject =
-    str(item.url) ??
+    shortUrl(str(item.url)) ??
     (node ? describeElement(node) : null) ??
     str(item.href) ??
-    str(item.source && isObj(item.source) ? item.source.url : null) ??
+    shortUrl(str(item.source && isObj(item.source) ? item.source.url : null)) ??
     str(item.name) ??
     str(item.entity && isObj(item.entity) ? item.entity.text : item.entity) ??
     str(item.groupLabel) ??
@@ -117,8 +131,9 @@ export function failingAudits(parsed: Json): LighthouseAuditResult[] {
     if (!isObj(cat) || !Array.isArray(cat.auditRefs)) continue;
     for (const ref of cat.auditRefs) {
       if (!isObj(ref) || typeof ref.id !== "string") continue;
-      // Insight audits in the hidden group repeat the classic diagnostics.
-      if (ref.group === "hidden" || LIGHTHOUSE_SKIPPED_AUDITS.has(ref.id)) continue;
+      // Performance insight audits in the hidden group repeat the classic diagnostics.
+      // Other categories put real audits there (e.g. accessibility's label-content-name-mismatch).
+      if ((ref.group === "hidden" && category === "performance") || LIGHTHOUSE_SKIPPED_AUDITS.has(ref.id)) continue;
       const key = `${category}:${ref.id}`;
       if (seen.has(key)) continue;
       const audit = audits[ref.id];

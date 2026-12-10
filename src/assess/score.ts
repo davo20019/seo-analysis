@@ -87,16 +87,19 @@ export function agentUsabilityScorecard(findings: Finding[], crawled: number, re
     (f) => f.pillar === "accessibility" || f.code.startsWith("A11Y_") || AGENT_USABILITY_CODES.has(f.code),
   );
   const card = scorecard(scoped, crawled, AGENT_CAPTION, (c) => AGENT_USABILITY_CODES.get(c) ?? 1);
-  // Lab CLS from Lighthouse when no CrUX CLS finding exists.
+  // Lab CLS from Lighthouse when no CrUX CLS finding exists. One lab run is noisy,
+  // so the deduction is scaled by the share of measured pages that shift, and a
+  // lab-only signal is never rated high.
   const hasCruxCls = scoped.some((f) => f.code.startsWith("CRUX_CLS_"));
-  const worstCls = Math.max(
-    -1,
-    ...(report.lighthouse ?? []).map((l) => l.metrics?.cumulativeLayoutShift ?? -1),
-  );
-  if (!hasCruxCls && worstCls > 0.1) {
-    const severity: Severity = worstCls > 0.25 ? "high" : "medium";
-    const points = round4(SEVERITY_WEIGHT[severity] * 100);
-    card.deductions.push({ code: "LIGHTHOUSE_CLS", severity, evidence: "official", ratio: 1, points });
+  const measured = (report.lighthouse ?? [])
+    .map((l) => l.metrics?.cumulativeLayoutShift)
+    .filter((v): v is number => typeof v === "number");
+  const shifting = measured.filter((v) => v > 0.1);
+  if (!hasCruxCls && shifting.length > 0) {
+    const severity: Severity = Math.max(...shifting) > 0.25 ? "medium" : "low";
+    const ratio = round4(shifting.length / measured.length);
+    const points = round4(SEVERITY_WEIGHT[severity] * 100 * ratio);
+    card.deductions.push({ code: "LIGHTHOUSE_CLS", severity, evidence: "official", ratio, points });
     card.score = Math.max(0, Math.round(card.score - points));
   }
   return card;

@@ -9,6 +9,8 @@ export interface LikelyLcpImage {
   element: unknown;
   selector: string;
   inCarousel: boolean;
+  /** Words of visible body text (outside header/nav/footer) before the image in document order. */
+  wordsBefore: number;
 }
 
 const CAROUSEL = /carousel|slider|swiper|slick|splide|glide/i;
@@ -31,6 +33,7 @@ interface ImgCandidate {
   el: DomNode;
   inMain: boolean;
   inCarousel: boolean;
+  wordsBefore: number;
 }
 
 function isEligible(el: DomNode, inChrome: boolean): boolean {
@@ -68,13 +71,20 @@ export function findLikelyLcpImage($: CheerioAPI, ogImage: string | null, baseUr
     const kids = n.children;
     if (!kids) return;
     for (let i = kids.length - 1; i >= 0; i--) {
-      if (isElementNode(kids[i])) stack.push([kids[i], hn, m, c, hid]);
+      if (isElementNode(kids[i]) || kids[i].type === "text") stack.push([kids[i], hn, m, c, hid]);
     }
   };
+  let wordsBefore = 0;
   push(rootNode($), false, false, false, false);
   while (stack.length > 0) {
     const [el, hn0, m0, c0, hid0] = stack.pop()!;
+    if (el.type === "text") {
+      // Document-order text count: a rough stand-in for "how far down the page".
+      if (!hn0 && !hid0) wordsBefore += (el.data ?? "").split(/\s+/).filter(Boolean).length;
+      continue;
+    }
     const name = el.name;
+    if (name === "script" || name === "style") continue;
     if (name === "template" || name === "head" || name === "noscript") continue;
     const a = el.attribs ?? {};
     const hidden = hid0 || a.hidden !== undefined || (a.style !== undefined && /display\s*:\s*none/i.test(a.style));
@@ -85,24 +95,30 @@ export function findLikelyLcpImage($: CheerioAPI, ogImage: string | null, baseUr
       if (ogResolved && !ogMatch) {
         const src = (a.src ?? "").trim();
         if (src && !src.startsWith("data:") && resolveUrl(src, baseUrl) === ogResolved) {
-          ogMatch = { el, inMain: m, inCarousel: c };
+          ogMatch = { el, inMain: m, inCarousel: c, wordsBefore };
         }
       }
-      if (isEligible(el, hn)) candidates.push({ el, inMain: m, inCarousel: c });
+      if (isEligible(el, hn)) candidates.push({ el, inMain: m, inCarousel: c, wordsBefore });
     }
     push(el, hn, m, c, hidden);
   }
 
   const pick = ogMatch ?? candidates.find((x) => x.inMain) ?? candidates[0] ?? null;
   if (!pick) return null;
-  return { element: pick.el, selector: describeElement(pick.el), inCarousel: pick.inCarousel };
+  return { element: pick.el, selector: describeElement(pick.el), inCarousel: pick.inCarousel, wordsBefore: pick.wordsBefore };
 }
+
+/** About one phone screen of text (412x915 viewport at body text size). */
+export const ABOVE_FOLD_WORDS = 120;
 
 export function checkLcpImageLazy($: CheerioAPI, ogImage: string | null, baseUrl: string): Issue[] {
   const lcp = findLikelyLcpImage($, ogImage, baseUrl);
   if (!lcp) return [];
   const el = lcp.element as DomNode;
   if ((el.attribs?.loading ?? "").trim().toLowerCase() !== "lazy") return [];
+  // An image after a screenful of text is below the fold on a phone, so it isn't the
+  // LCP element and lazy-loading it is correct.
+  if (lcp.wordsBefore > ABOVE_FOLD_WORDS) return [];
   const where = lcp.inCarousel ? " It sits in a carousel, so it may not always be the LCP element." : "";
   return [{
     code: "PERF_LCP_IMAGE_LAZY",

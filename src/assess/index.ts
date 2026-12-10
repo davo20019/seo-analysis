@@ -116,7 +116,10 @@ function buildCoverage(report: SiteReport, htmlPages: string[], opts: AssessOpti
     notes.push(
       `The crawl stopped at ${maxPages ?? crawled} pages` +
         (missing !== null ? `; the sitemap lists ${sitemapUrls} URLs, so about ${missing} were not crawled` : "") +
-        `. Findings cover crawled pages only. Re-run with --max-pages ${Math.max(sitemapUrls ?? 0, crawled * 2)} or --full-sitemap for full coverage.`,
+        `. Findings cover crawled pages only. Re-run with --max-pages ${Math.max(sitemapUrls ?? 0, crawled * 2)} or --full-sitemap for full coverage` +
+        (sitemapUrls !== null && sitemapUrls > crawled * 3
+          ? `, or --sample-sitemap to check a spread of page types within --max-pages ${maxPages ?? crawled}.`
+          : "."),
     );
   }
   if (sm?.coverageLimited) notes.push("The sitemap was only partly read (too large or nested); some sitemap URLs were not compared.");

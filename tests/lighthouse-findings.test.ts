@@ -134,6 +134,41 @@ describe("pickLighthouseUrls", () => {
     ];
     expect(pickLighthouseUrls(pages, 3)).toEqual(["https://example.com/", "https://example.com/products/x", "https://example.com/blog/a"]);
     expect(pickLighthouseUrls(pages, 1)).toEqual(["https://example.com/"]);
-    expect(pickLighthouseUrls(pages, 10)).toHaveLength(4);
+    // More slots than templates: the rest are filled with further pages in crawl order.
+    expect(pickLighthouseUrls(pages, 10)).toHaveLength(7);
+  });
+});
+
+describe("lighthouse false-positive guards", () => {
+  const base = (over: Partial<LighthouseReport>): LighthouseReport =>
+    ({
+      requestedUrl: "https://example.com/",
+      finalUrl: "https://example.com/",
+      error: null,
+      metrics: { largestContentfulPaintMs: null, firstContentfulPaintMs: null, totalBlockingTimeMs: null, cumulativeLayoutShift: null },
+      audits: [],
+      ...over,
+    }) as unknown as LighthouseReport;
+  const audit = (over: Record<string, unknown>) => ({
+    id: "unused-javascript", category: "performance", title: "Reduce unused JavaScript", score: 0.5, displayValue: null,
+    weight: 0, savings: {}, items: [], itemCount: 0, docsUrl: null, ...over,
+  });
+
+  it("makes a zero-savings opportunity info, not a scored finding", () => {
+    const [i] = lighthouseIssues(base({ audits: [audit({}) as never] }));
+    expect(i.severity).toBe("info");
+    expect(i.message).toMatch(/no measurable savings/);
+  });
+
+  it("explains a robots.txt failure caused only by Content-Signal", () => {
+    const [i] = lighthouseIssues(base({ audits: [audit({ id: "robots-txt", category: "seo", title: "robots.txt is not valid", items: ["line 12: Unknown directive Content-Signal: search=yes"] }) as never] }));
+    expect(i.severity).toBe("info");
+    expect(i.message).toMatch(/Content-Signal/);
+  });
+
+  it("drops the static lazy-LCP guess when Lighthouse measured a text LCP element", () => {
+    const page = { url: "https://example.com/", finalUrl: "https://example.com/", issues: [{ code: "PERF_LCP_IMAGE_LAZY", severity: "medium", message: "", recommendation: "" }] } as unknown as PageReport;
+    applyLighthouseIssues([page], [base({ lcpElement: { selector: "main > p.lead", snippet: "<p class=\"lead\">", label: "Intro" } as never })]);
+    expect(page.issues.map((i) => i.code)).not.toContain("PERF_LCP_IMAGE_LAZY");
   });
 });

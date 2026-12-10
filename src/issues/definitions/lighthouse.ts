@@ -93,7 +93,7 @@ const FALLBACKS: IssueDefinition[] = [
     why: "Lighthouse's best-practices checks cover HTTPS, deprecated APIs, console errors, third-party cookies and similar. Few of them affect search directly.",
     fix: "Review the audit named in the message; its documentation is linked.",
     evidence: "practitioner",
-    sources: ["https://developer.chrome.com/docs/lighthouse/best-practices/is-on-https"],
+    sources: ["https://developer.chrome.com/docs/lighthouse/overview"],
     scope: "page",
   },
   {
@@ -104,7 +104,7 @@ const FALLBACKS: IssueDefinition[] = [
     why: "Lighthouse's SEO checks overlap with this tool's own crawl checks, which are more detailed; listed so nothing Lighthouse reports is dropped.",
     fix: "See the matching crawl finding, or the audit's documentation linked in the message.",
     evidence: "practitioner",
-    sources: ["https://developer.chrome.com/docs/lighthouse/seo/is-crawlable"],
+    sources: ["https://developer.chrome.com/docs/lighthouse/overview"],
     scope: "page",
   },
 ];

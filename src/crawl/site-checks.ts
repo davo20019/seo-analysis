@@ -549,6 +549,12 @@ export function pickLighthouseUrls(pages: PageReport[], maxPages: number): strin
     if (urls.length >= maxPages) break;
     if (!urls.includes(group.first)) urls.push(group.first);
   }
+  // Fewer templates than slots (e.g. every page sits at the root): fill the rest
+  // with further pages in crawl order, so the budget isn't left unused.
+  for (const page of eligible) {
+    if (urls.length >= maxPages) break;
+    if (!urls.includes(page.finalUrl)) urls.push(page.finalUrl);
+  }
   return urls.slice(0, maxPages);
 }
 

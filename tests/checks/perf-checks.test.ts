@@ -46,6 +46,14 @@ describe("findLikelyLcpImage", () => {
 });
 
 describe("checkLcpImageLazy", () => {
+  it("ignores a lazy image that sits below a screenful of text", () => {
+    const words = Array.from({ length: 300 }, (_, i) => `w${i}`).join(" ");
+    const below = load(`<body><main><h1>Title</h1><p>${words}</p><img src="https://i.ytimg.com/vi/x/hqdefault.jpg" width="480" height="360" loading="lazy"></main></body>`);
+    expect(checkLcpImageLazy(below, null, BASE)).toEqual([]);
+    const hero = load(`<body><main><h1>Title</h1><p>Short intro.</p><img src="/hero.jpg" width="1200" height="600" loading="lazy"><p>${words}</p></main></body>`);
+    expect(checkLcpImageLazy(hero, null, BASE).map((i) => i.code)).toEqual(["PERF_LCP_IMAGE_LAZY"]);
+  });
+
   it("ignores a small lazy footer logo when the page has no content image", () => {
     const $ = load(`<html><body><header><img src="/logo.svg" alt="Site Logo" width="32" height="32" loading="eager"></header>
       <main><h1>Hello</h1><p>Text only.</p></main>

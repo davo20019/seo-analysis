@@ -650,13 +650,13 @@ export function validateBreadcrumb(obj: JsonLdObject, resolve: Resolver = identi
 /**
  * Organization: no required properties; logo/url/sameAs (and name) recommended.
  * https://developers.google.com/search/docs/appearance/structured-data/organization
+ * sameAs is left to ENTITY_ORG_SAMEAS_MISSING (homepage entity), so one gap isn't counted twice.
  */
 export function validateOrganization(obj: JsonLdObject, resolve: Resolver = identity): Issue[] {
   const missing = [
     ["name", ["name"]],
     ["url", ["url"]],
     ["logo", ["logo"]],
-    ["sameAs", ["sameAs"]],
   ].filter(([, paths]) => !hasAny(obj, paths as string[], resolve)).map(([label]) => label as string);
   if (missing.length === 0) return [];
   return [makeIssue("SCHEMA_ORG_RECOMMENDED_MISSING", "low",

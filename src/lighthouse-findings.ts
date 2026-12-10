@@ -72,7 +72,19 @@ function savingsText(a: LighthouseAuditResult): string {
   return parts.length > 0 ? ` Estimated savings: ${parts.join(", ")}.` : "";
 }
 
+/** A performance opportunity Lighthouse failed but estimates saves nothing. */
+function noSavings(a: LighthouseAuditResult): boolean {
+  const s = a.savings;
+  return a.category === "performance" && !s.lcpMs && !s.fcpMs && !s.tbtMs && !s.cls && !s.ms && !s.bytes;
+}
+
+/** Lighthouse's robots.txt validator predates Cloudflare's Content-Signal directive. */
+function contentSignalOnly(a: LighthouseAuditResult): boolean {
+  return a.id === "robots-txt" && a.items.length > 0 && a.items.every((i) => /content-signal/i.test(i));
+}
+
 function severityOf(a: LighthouseAuditResult): Severity {
+  if (noSavings(a) || contentSignalOnly(a)) return "info";
   if (a.category === "performance") {
     const s = a.savings;
     const big = (s.lcpMs ?? 0) >= 1000 || (s.fcpMs ?? 0) >= 1000 || (s.tbtMs ?? 0) >= 300 || (s.ms ?? 0) >= 1000 || (s.cls ?? 0) >= 0.1;
@@ -91,10 +103,15 @@ function auditIssue(a: LighthouseAuditResult): Issue {
     ? ` ${a.itemCount > a.items.length ? `Top ${a.items.length} of ${a.itemCount}` : a.items.length === 1 ? "Item" : "Items"}: ${a.items.join("; ")}.`
     : "";
   const docs = !mapped && a.docsUrl ? ` Docs: ${a.docsUrl}` : "";
+  const note = contentSignalOnly(a)
+    ? " Only the Content-Signal line (Cloudflare's AI-use directive) is unknown to Lighthouse; Google ignores lines it doesn't understand, so this isn't a crawling problem."
+    : noSavings(a)
+      ? " Lighthouse estimates no measurable savings on this page."
+      : "";
   return {
     code,
     severity: severityOf(a),
-    message: `${LAB}. ${head}${value}.${savingsText(a)}${items}${docs}`,
+    message: `${LAB}. ${head}${value}.${savingsText(a)}${items}${note}${docs}`,
     recommendation: mapped?.fix ?? "Follow the linked Lighthouse documentation for this audit.",
   };
 }
@@ -110,5 +127,11 @@ export function applyLighthouseIssues(pages: PageReport[], reports: LighthouseRe
     const page = pages.find((p) => p.finalUrl === r.requestedUrl) ?? pages.find((p) => p.finalUrl === r.finalUrl);
     if (!page) continue;
     page.issues.push(...lighthouseIssues(r));
+    // A measured LCP element beats the static guess: if it isn't an image, a lazy
+    // image on the page isn't delaying LCP.
+    const lcp = r.lcpElement;
+    if (lcp && !/\bimg\b|<img/i.test(`${lcp.selector ?? ""} ${lcp.snippet ?? ""}`)) {
+      page.issues = page.issues.filter((i) => i.code !== "PERF_LCP_IMAGE_LAZY");
+    }
   }
 }

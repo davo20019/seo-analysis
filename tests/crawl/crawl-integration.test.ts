@@ -98,6 +98,23 @@ describe("host scope", () => {
     });
   });
 
+  it("spreads a capped crawl across URL templates", async () => {
+    const sounds = Array.from({ length: 12 }, (_, i) => `<a href="/sounds/s${i}">S${i}</a>`).join(" ");
+    await withSite((req, res) => {
+      res.setHeader("content-type", "text/html");
+      if (req.url === "/") {
+        res.end(html(`${sounds} <a href="/blog/post">Post</a> <a href="/about">About</a>`));
+        return;
+      }
+      res.end(html(`<p>${req.url}</p>`));
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 4, concurrency: 1, seedSitemap: false });
+      const paths = report.pages.map((p) => new URL(p.url).pathname);
+      expect(paths).toContain("/blog/post");
+      expect(paths).toContain("/about");
+    });
+  });
+
   it("does not spend the page budget on off-site redirects", async () => {
     const links = Array.from({ length: 5 }, (_, i) => `<a href="/go/${i}">Go ${i}</a>`).join(" ");
     await withSite((req, res, origin) => {
@@ -126,7 +143,9 @@ describe("host scope", () => {
     }, async (origin) => {
       const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 3, concurrency: 1, seedSitemap: false });
       expect(report.pages.map((p) => new URL(p.url).pathname)).toEqual(["/", "/a", "/b"]);
-      expect(report.offsiteRedirects).toHaveLength(5);
+      // A capped crawl spreads its budget across URL templates, so it stops once
+      // /a and /b are done; the off-site hops it did take were not counted as pages.
+      expect(report.offsiteRedirects.length).toBeGreaterThan(0);
     });
   });
 

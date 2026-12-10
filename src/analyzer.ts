@@ -38,6 +38,7 @@ import {
   buildDuplicateGroups,
   buildSummary,
   pickLighthouseUrls,
+  lighthouseTemplateKey,
   type RedirectSource,
   uncrawledCanonicalTargets,
 } from "./crawl/site-checks.js";
@@ -611,9 +612,29 @@ export async function analyzeSite(
   // Bounded worker pool: a slow page only occupies its own slot.
   const inFlight = new Set<Promise<void>>();
 
+  // When the page budget can't cover the queue, spread it across URL templates
+  // (sections) instead of draining one big section first, so a capped crawl
+  // still sees every kind of page.
+  const takenPerTemplate = new Map<string, number>();
+  const pickIndex = (): number => {
+    const remaining = pageLimit - pages.length - inFlight.size;
+    if (!Number.isFinite(pageLimit) || queue.length <= remaining || onlyUrls) return 0;
+    let best = 0;
+    let bestCount = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < queue.length; i += 1) {
+      const n = takenPerTemplate.get(lighthouseTemplateKey(queue[i])) ?? 0;
+      if (n < bestCount) {
+        best = i;
+        bestCount = n;
+        if (n === 0) break;
+      }
+    }
+    return best;
+  };
+
   const takeNextUrl = (): string | null => {
     while (queue.length > 0) {
-      const nextUrl = queue.shift() as string;
+      const nextUrl = queue.splice(pickIndex(), 1)[0] as string;
       const key = normalizeUrl(nextUrl);
       queuedKeys.delete(key);
 
@@ -622,6 +643,8 @@ export async function analyzeSite(
       }
 
       visitedKeys.add(key);
+      const template = lighthouseTemplateKey(nextUrl);
+      takenPerTemplate.set(template, (takenPerTemplate.get(template) ?? 0) + 1);
       return nextUrl;
     }
 
