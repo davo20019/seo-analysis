@@ -56,14 +56,22 @@ export function findPage(report: SiteReport, pageUrl: string): PageReport | null
   const k = key(pageUrl);
   const loose = pages.find((p) => key(p.finalUrl) === k || key(p.url) === k);
   if (loose) return loose;
-  if (pageUrl.startsWith("/")) {
-    let origin: string;
+  if (!pageUrl.startsWith("/")) return null;
+  // A path: the start URL's origin first, then any crawled origin (the site
+  // often redirects to its www twin or another scheme).
+  const origins: string[] = [];
+  for (const u of [report.startUrl, ...pages.flatMap((p) => [p.finalUrl, p.url])]) {
     try {
-      origin = new URL(report.startUrl).origin;
+      const o = new URL(u).origin;
+      if (!origins.includes(o)) origins.push(o);
     } catch {
-      return null;
+      // skip
     }
-    return findPage(report, `${origin}${pageUrl}`);
+  }
+  for (const origin of origins) {
+    const k2 = key(`${origin}${pageUrl}`);
+    const hit = pages.find((p) => key(p.finalUrl) === k2 || key(p.url) === k2);
+    if (hit) return hit;
   }
   return null;
 }
