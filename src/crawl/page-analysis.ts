@@ -50,6 +50,17 @@ import {
   findLikelyLcpImage,
 } from "../checks/perf-checks.js";
 import { checkMixedContent, missingSecurityHeaders } from "../checks/security-checks.js";
+import {
+  analyzeLinks,
+  checkCharsetDeclaration,
+  checkDoctype,
+  checkHeadPlacement,
+  checkMetaRefresh,
+  checkMultipleCanonicals,
+  checkMultipleDescriptions,
+  checkOgUrlCanonical,
+  checkSchemaOnNoindex,
+} from "../checks/indexability-checks.js";
 import { checkWebMcp } from "../checks/webmcp-checks.js";
 import { TITLE_MAX_WIDTH_PX, estimateTitleWidthPx } from "../checks/title-width.js";
 import { runExtractions } from "../extract.js";
@@ -912,6 +923,29 @@ export function analyzeHtml(
   for (const issue of checkAriaHiddenFocusable($)) pushIssue(issues, issue);
   for (const issue of checkDomSize($)) pushIssue(issues, issue);
   for (const issue of checkMixedContent($, finalUrl, documentBaseUrl)) pushIssue(issues, issue);
+  // Head structure, doctype and refresh are judged on the raw server HTML (with --render too).
+  const rawSource = rawResponse
+    ? (isHtmlContentType(rawResponse.contentType) && rawResponse.status < 300 ? rawResponse.text : null)
+    : html;
+  if (rawSource !== null) {
+    const raw$ = rawResponse ? load(rawSource) : $;
+    for (const issue of checkHeadPlacement(raw$, rawSource)) pushIssue(issues, issue);
+    for (const issue of checkMetaRefresh(raw$, response.headers, finalUrl, documentBaseUrl)) pushIssue(issues, issue);
+    for (const issue of checkDoctype(rawSource)) pushIssue(issues, issue);
+  }
+  if (!rawResponse) {
+    // --render loses the raw bytes (BOM), so the charset check runs on static crawls only.
+    for (const issue of checkCharsetDeclaration(html, response.contentType, response.bom === true)) pushIssue(issues, issue);
+  }
+  for (const issue of checkMultipleCanonicals($, documentBaseUrl)) pushIssue(issues, issue);
+  for (const issue of checkMultipleDescriptions($)) pushIssue(issues, issue);
+  for (const issue of checkOgUrlCanonical($, canonical, documentBaseUrl)) pushIssue(issues, issue);
+  for (const issue of checkSchemaOnNoindex(schemaTypes, pageNoindex)) pushIssue(issues, issue);
+  const pageNofollow = robotsGroups.some(
+    (g) => (g.agent === "*" || g.agent === "googlebot") && ("nofollow" in g.directives || "none" in g.directives),
+  );
+  const linkAnalysis = analyzeLinks($, { pageUrl: finalUrl, baseUrl: documentBaseUrl, allowedHosts: effectiveHosts, pageNofollow });
+  for (const issue of linkAnalysis.issues) pushIssue(issues, issue);
   if (analyzeOptions.experimental) {
     for (const issue of checkAutocomplete($)) pushIssue(issues, issue);
     for (const issue of checkRenderBlockingHeadScripts(rawResponse ? load(rawResponse.text) : $)) pushIssue(issues, issue);
@@ -979,6 +1013,8 @@ export function analyzeHtml(
     trustLinks: [...trustLinks].sort(),
     ...schemaFacts(parsedJsonLd.nodes, parsedJsonLd.resolve),
     missingSecurityHeaders: missingSecurityHeaders(response.headers),
+    nofollowLinks: linkAnalysis.nofollowLinks,
+    relNofollowLinks: linkAnalysis.relNofollowLinks,
     platformSample: { url: finalUrl, headers: response.headers, html: html.slice(0, 200_000) },
   });
   return report;

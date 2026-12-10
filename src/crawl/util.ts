@@ -170,14 +170,14 @@ export function truncate(value: string, maxLength = 90): string {
   return `${value.slice(0, Math.max(0, maxLength - 1))}…`;
 }
 
-export function summarizeValues(values: Iterable<string>, maxItems = 3): string {
+export function summarizeValues(values: Iterable<string>, maxItems = 3, maxLength = 90): string {
   const uniqueValues = [...new Set(values)];
 
   if (uniqueValues.length === 0) {
     return "none";
   }
 
-  const preview = uniqueValues.slice(0, maxItems).map((value) => truncate(value)).join(", ");
+  const preview = uniqueValues.slice(0, maxItems).map((value) => truncate(value, maxLength)).join(", ");
 
   if (uniqueValues.length > maxItems) {
     return `${preview}, +${uniqueValues.length - maxItems} more`;

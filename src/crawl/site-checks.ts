@@ -14,6 +14,7 @@ import {
   pageHasIssue,
   pushIssue,
   summarizeValues,
+  truncate,
 } from "./util.js";
 
 export function normalizeDuplicateValue(value: string): string {
@@ -125,7 +126,21 @@ export interface RedirectSource {
   redirectChain: RedirectHop[];
 }
 
-export function applyInternalLinkIssues(pages: PageReport[], redirectSources: RedirectSource[] = []): void {
+/** Uncrawled link-target statuses that count as broken: not-found and server errors, not auth, bot blocks or throttling. */
+export function isBrokenProbeStatus(status: number): boolean {
+  return status >= 400 && ![401, 403, 429].includes(status);
+}
+
+/**
+ * `uncrawledStatuses`: statuses of internal link targets the crawl did not
+ * fetch, checked separately (see probeUncrawledLinkTargets). Broken ones are
+ * reported with their status.
+ */
+export function applyInternalLinkIssues(
+  pages: PageReport[],
+  redirectSources: RedirectSource[] = [],
+  uncrawledStatuses: Map<string, number> = new Map(),
+): void {
   const lookupPage = buildPageLookup(pages);
   // Exact requested URL -> its redirect, from kept pages and from redirects whose
   // final page was crawled under another URL first.
@@ -147,6 +162,8 @@ export function applyInternalLinkIssues(pages: PageReport[], redirectSources: Re
       const targetPage = redirect ? lookupPage(redirect.finalUrl) : lookupPage(targetUrl);
 
       if (!targetPage) {
+        const status = uncrawledStatuses.get(targetUrl);
+        if (status !== undefined && isBrokenProbeStatus(status)) brokenTargets.add(`${truncate(targetUrl, 90)} (HTTP ${status})`);
         continue;
       }
 
@@ -172,7 +189,7 @@ export function applyInternalLinkIssues(pages: PageReport[], redirectSources: Re
         makeIssue(
           "INTERNAL_LINK_BROKEN",
           "medium",
-          `${brokenTargets.size} internal link(s) point to broken pages: ${summarizeValues(brokenTargets)}.`,
+          `${brokenTargets.size} internal link(s) point to broken pages: ${summarizeValues(brokenTargets, 3, 110)}.`,
           "Update internal links so they point to live URLs that return a successful HTML response."
         )
       );
