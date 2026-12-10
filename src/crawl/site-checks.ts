@@ -14,6 +14,7 @@ import {
   pageHasIssue,
   pushIssue,
   summarizeValues,
+  truncate,
 } from "./util.js";
 
 export function normalizeDuplicateValue(value: string): string {
@@ -162,7 +163,7 @@ export function applyInternalLinkIssues(
 
       if (!targetPage) {
         const status = uncrawledStatuses.get(targetUrl);
-        if (status !== undefined && isBrokenProbeStatus(status)) brokenTargets.add(`${targetUrl} (HTTP ${status})`);
+        if (status !== undefined && isBrokenProbeStatus(status)) brokenTargets.add(`${truncate(targetUrl, 90)} (HTTP ${status})`);
         continue;
       }
 
@@ -188,7 +189,7 @@ export function applyInternalLinkIssues(
         makeIssue(
           "INTERNAL_LINK_BROKEN",
           "medium",
-          `${brokenTargets.size} internal link(s) point to broken pages: ${summarizeValues(brokenTargets)}.`,
+          `${brokenTargets.size} internal link(s) point to broken pages: ${summarizeValues(brokenTargets, 3, 110)}.`,
           "Update internal links so they point to live URLs that return a successful HTML response."
         )
       );
