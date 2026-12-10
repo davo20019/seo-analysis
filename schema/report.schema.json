@@ -207,7 +207,16 @@
             }
           }
         },
-        "issues": { "type": "array", "items": { "$ref": "#/definitions/issue" } }
+        "issues": { "type": "array", "items": { "$ref": "#/definitions/issue" } },
+        "timing": {
+          "type": "object",
+          "description": "Static crawl only: one measurement from the crawler's network; varies between runs.",
+          "required": ["ttfbMs", "totalMs"],
+          "properties": {
+            "ttfbMs": { "type": "integer", "minimum": 0, "description": "Request start to response headers for the final URL (redirect hops excluded)." },
+            "totalMs": { "type": "integer", "minimum": 0, "description": "First request to body read, redirects included." }
+          }
+        }
       }
     },
     "policyCell": {
@@ -543,6 +552,105 @@
         "error": { "type": ["string", "null"] }
       }
     },
+    "responseTimes": {
+      "type": "object",
+      "description": "TTFB and HTML weight of the crawled 2xx HTML pages (static crawl). Timing data: varies between runs.",
+      "required": ["pagesMeasured", "ttfbMedianMs", "ttfbP90Ms", "htmlBytesMedian", "slowestPages", "heaviestPages"],
+      "properties": {
+        "pagesMeasured": { "type": "integer", "minimum": 0 },
+        "ttfbMedianMs": { "type": "integer", "minimum": 0 },
+        "ttfbP90Ms": { "type": "integer", "minimum": 0 },
+        "htmlBytesMedian": { "type": "integer", "minimum": 0 },
+        "slowestPages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["url", "ttfbMs", "htmlBytes"],
+            "properties": { "url": { "type": "string" }, "ttfbMs": { "type": "integer" }, "htmlBytes": { "type": ["integer", "null"] } }
+          }
+        },
+        "heaviestPages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["url", "htmlBytes"],
+            "properties": { "url": { "type": "string" }, "htmlBytes": { "type": "integer" } }
+          }
+        }
+      }
+    },
+    "resourceCheck": {
+      "type": "object",
+      "description": "Internal CSS/JS/images: robots.txt verdict for all, status and size for a bounded sample (budget 0 with --no-probes).",
+      "required": ["distinctResources", "checked", "budget", "broken", "blockedByRobots", "oversized"],
+      "properties": {
+        "distinctResources": { "type": "integer", "minimum": 0 },
+        "checked": { "type": "integer", "minimum": 0 },
+        "budget": { "type": "integer", "minimum": 0 },
+        "broken": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["url", "kind", "status", "pages"],
+            "properties": { "url": { "type": "string" }, "kind": { "type": "string", "enum": ["css", "js", "image"] }, "status": { "type": "integer" }, "pages": { "type": "integer" } }
+          }
+        },
+        "blockedByRobots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["url", "kind", "pages"],
+            "properties": { "url": { "type": "string" }, "kind": { "type": "string", "enum": ["css", "js", "image"] }, "pages": { "type": "integer" } }
+          }
+        },
+        "oversized": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["url", "kind", "bytes", "pages"],
+            "properties": { "url": { "type": "string" }, "kind": { "type": "string", "enum": ["css", "js", "image"] }, "bytes": { "type": "integer" }, "pages": { "type": "integer" } }
+          }
+        }
+      }
+    },
+    "searchData": {
+      "type": "object",
+      "description": "With --gsc/--ga4: URLs with traffic that the crawl did not reach (top 20), and the status of a fetched sample.",
+      "required": ["crawlComplete", "uncrawledWithTraffic", "fetched"],
+      "properties": {
+        "crawlComplete": { "type": "boolean" },
+        "fetched": { "type": "integer", "minimum": 0 },
+        "uncrawledWithTraffic": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["url", "clicks", "impressions", "sessions", "status", "finalUrl"],
+            "properties": {
+              "url": { "type": "string" },
+              "clicks": { "type": "number" },
+              "impressions": { "type": "number" },
+              "sessions": { "type": "number" },
+              "status": { "type": ["integer", "null"] },
+              "finalUrl": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    },
+    "aiReferrals": {
+      "type": "object",
+      "description": "GA4 sessions whose sessionSource is an AI assistant (chatgpt.com, perplexity.ai, claude.ai...).",
+      "required": ["sessions", "bySource", "topPages"],
+      "properties": {
+        "sessions": { "type": "number" },
+        "bySource": { "type": "object", "additionalProperties": { "type": "number" } },
+        "topPages": {
+          "type": "array",
+          "items": { "type": "object", "required": ["url", "sessions"], "properties": { "url": { "type": "string" }, "sessions": { "type": "number" } } }
+        },
+        "error": { "type": ["string", "null"] }
+      }
+    },
     "siteEntry": {
       "allOf": [
         { "$ref": "#/definitions/meta" },
@@ -605,6 +713,13 @@
               "properties": { "truncated": { "type": "boolean", "description": "True when --gsc-max-rows was hit and some pages got no GSC data." } }
             },
             "gscInspection": { "$ref": "#/definitions/gscInspection" },
+            "ga4": {
+              "type": "object",
+              "properties": { "aiReferrals": { "$ref": "#/definitions/aiReferrals" } }
+            },
+            "responseTimes": { "$ref": "#/definitions/responseTimes" },
+            "resources": { "$ref": "#/definitions/resourceCheck" },
+            "searchData": { "$ref": "#/definitions/searchData" },
             "assessment": { "$ref": "#/definitions/assessment" }
           }
         }

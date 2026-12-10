@@ -48,6 +48,20 @@ describe("schema/report.schema.json", () => {
     expect(validate(badDir)).toMatch(/source/);
   });
 
+  it("covers response times, resources, search data and GA4 AI referrals", () => {
+    const r = cannedReport();
+    r.pages[0].timing = { ttfbMs: 120, totalMs: 180 };
+    r.responseTimes = { pagesMeasured: 1, ttfbMedianMs: 120, ttfbP90Ms: 120, htmlBytesMedian: 900, slowestPages: [{ url: "https://example.com/", ttfbMs: 120, htmlBytes: 900 }], heaviestPages: [{ url: "https://example.com/", htmlBytes: 900 }] };
+    r.resources = { distinctResources: 3, checked: 3, budget: 40, broken: [{ url: "https://example.com/a.css", kind: "css", status: 404, pages: 2 }], blockedByRobots: [], oversized: [] };
+    r.searchData = { crawlComplete: false, fetched: 1, uncrawledWithTraffic: [{ url: "https://example.com/old", clicks: 3, impressions: 40, sessions: 0, status: 404, finalUrl: "https://example.com/old" }] };
+    r.ga4 = { property: "properties/1", startDate: "", endDate: "", totalRows: 1, matchedPages: 1, unmatchedRows: 0, error: null, aiReferrals: { sessions: 4, bySource: { chatgpt: 4 }, topPages: [{ url: "https://example.com/", sessions: 4 }], error: null } };
+    const out = JSON.parse(renderJson([entry(r)], ctx));
+    expect(validate(out)).toBeNull();
+    const bad = structuredClone(out);
+    bad[0].resources.broken[0].kind = "font";
+    expect(validate(bad)).toMatch(/kind/);
+  });
+
   it("rejects malformed output", () => {
     const [bad] = JSON.parse(renderJson([entry()], ctx));
     bad.pages[0].issues[0].severity = "critical";
