@@ -461,6 +461,10 @@ export function formatLogAnalysisReport(r: LogAnalysisReport): string {
     const a = r.aiTraffic;
     lines.push(`AI traffic:      crawlers=${a.crawlerHits} (verified ${a.crawlerVerifiedHits}), user fetches=${a.userFetchHits} (verified ${a.userFetchVerifiedHits})`);
   }
+  if (r.aiReferrals && r.aiReferrals.visits > 0) {
+    const sources = Object.entries(r.aiReferrals.bySource).map(([k, v]) => `${k} ${v}`).join(", ");
+    lines.push(`AI referrals:    ${r.aiReferrals.visits} human visits from AI assistants (${sources})`);
+  }
   lines.push("");
   lines.push("Bots:");
   if (r.bots.length === 0) lines.push("  (none)");

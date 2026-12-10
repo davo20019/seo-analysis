@@ -28,6 +28,7 @@ import { findOrphans, findStalePriorities, findStatusMismatches } from "./findin
 import { findAiBotBlocked, isRefusedStatus } from "./ai-bot-blocked.js";
 import { recentCrawlsForUrl, loadCrawl } from "../persist.js";
 import { resolveLogUrl, urlJoinKey } from "./url-key.js";
+import { createAiReferralCounter } from "./ai-referrals.js";
 
 type LogInput = string | Readable;
 
@@ -122,6 +123,7 @@ export async function analyzeLogs(
   const inFlight = new Set<Promise<void>>();
 
   const parseErrorSamples: string[] = [];
+  const aiReferrals = createAiReferralCounter(site);
   for await (const parsed of parseLogLines(detectStream, resolvedFormat)) {
     totalLines += 1;
     if (totalLines - lastReport >= 5_000) {
@@ -149,7 +151,10 @@ export async function analyzeLogs(
     if (untilMs !== null && Date.parse(entry.timestamp) >= untilMs) continue;
 
     const claimed = classifyBotFromUserAgent(entry.userAgent);
-    if (claimed === null) continue;
+    if (claimed === null) {
+      aiReferrals.add(entry);
+      continue;
+    }
 
     const resolvedUrl = resolveLogUrl(entry.url, site);
     const hit: VerifiedLogEntry = { ...entry, url: resolvedUrl, key: urlJoinKey(resolvedUrl), bot: claimed, verified: false };
@@ -311,6 +316,7 @@ export async function analyzeLogs(
     orphans,
     stalePriorities,
     statusMismatches,
+    aiReferrals: aiReferrals.finish(),
     issues
   };
 }
