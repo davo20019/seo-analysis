@@ -395,3 +395,66 @@ export function applyTemporaryRedirectIssues(pages: PageReport[], redirectSource
     ));
   }
 }
+
+/** Most uncrawled internal link targets checked per crawl (each costs a HEAD, plus a GET when HEAD fails). */
+export const UNCRAWLED_LINK_TARGET_BUDGET = 30;
+/** Parallel requests while checking them. */
+export const UNCRAWLED_LINK_TARGET_CONCURRENCY = 3;
+
+/**
+ * Internal link targets found on crawled pages that the crawl never fetched
+ * (capped crawl, or links on the last pages), most-linked first, then by URL.
+ * `isEligible` drops targets out of scope, excluded by path filters or
+ * disallowed by robots.txt.
+ */
+export function uncrawledLinkTargets(
+  pages: PageReport[],
+  options: { redirectSources?: RedirectSource[]; isEligible: (url: string) => boolean; limit?: number },
+): string[] {
+  const resolve = targetResolver(pages, options.redirectSources ?? []);
+  const linkedFrom = new Map<string, number>();
+  for (const page of pages) {
+    for (const url of new Set(page.discoveredLinks)) {
+      if (resolve(url)) continue;
+      linkedFrom.set(url, (linkedFrom.get(url) ?? 0) + 1);
+    }
+  }
+  return [...linkedFrom.entries()]
+    .filter(([url]) => options.isEligible(url))
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+    .slice(0, options.limit ?? UNCRAWLED_LINK_TARGET_BUDGET)
+    .map(([url]) => url);
+}
+
+export type LinkTargetProbe = (url: string, method: "HEAD" | "GET") => Promise<number>;
+
+/**
+ * Status of each target: HEAD first, then GET when HEAD fails or is not
+ * 2xx/3xx (some servers answer HEAD wrongly). 0 = both requests failed.
+ */
+export async function probeUncrawledLinkTargets(
+  urls: string[],
+  probe: LinkTargetProbe,
+  concurrency = UNCRAWLED_LINK_TARGET_CONCURRENCY,
+): Promise<Map<string, number>> {
+  const check = async (url: string): Promise<number> => {
+    try {
+      const head = await probe(url, "HEAD");
+      if (head > 0 && head < 400) return head;
+    } catch {
+      // fall through to GET
+    }
+    try {
+      return await probe(url, "GET");
+    } catch {
+      return 0;
+    }
+  };
+  const statuses = new Map<string, number>();
+  for (let index = 0; index < urls.length; index += concurrency) {
+    const wave = urls.slice(index, index + concurrency);
+    const results = await Promise.all(wave.map(check));
+    wave.forEach((url, offset) => statuses.set(url, results[offset]));
+  }
+  return statuses;
+}

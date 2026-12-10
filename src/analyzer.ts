@@ -34,6 +34,8 @@ import {
   applyTemporaryRedirectIssues,
   computeClickDepths,
   describeCanonicalTarget,
+  probeUncrawledLinkTargets,
+  uncrawledLinkTargets,
   type CanonicalTargetInfo,
 } from "./crawl/site-indexability.js";
 import { checkLlmsTxtLinks, extractLlmsTxtLinks, type KnownPage } from "./checks/agent-llms.js";
@@ -811,7 +813,24 @@ export async function analyzeSite(
     robotsAgent,
     robotsOrigin,
   });
-  applyInternalLinkIssues(pages, redirectSources);
+  // Internal link targets the crawl never fetched: a bounded status check of its own
+  // (UNCRAWLED_LINK_TARGET_BUDGET targets, HEAD then GET), skipped with --no-probes.
+  let uncrawledLinkStatuses = new Map<string, number>();
+  if (runProbes && !onlyUrls) {
+    const linkTargets = uncrawledLinkTargets(pages, {
+      redirectSources,
+      isEligible: (url) =>
+        isInScope(url) &&
+        matchesPathFilters(url, filters) &&
+        !offsiteByUrl.has(url) &&
+        (new URL(url).origin !== robotsOrigin || isAllowed(robotsRules, robotsAgent, url)),
+    });
+    uncrawledLinkStatuses = await probeUncrawledLinkTargets(
+      linkTargets,
+      async (url, method) => (await probeFetch(url, { method }, fetchOptions)).status,
+    );
+  }
+  applyInternalLinkIssues(pages, redirectSources, uncrawledLinkStatuses);
   applyHreflangCrossChecks(pages);
   const linkGraphCoverageLimited = sampleSitemap || crawlStoppedEarly;
   applySitemapAndLinkArchitectureIssues(

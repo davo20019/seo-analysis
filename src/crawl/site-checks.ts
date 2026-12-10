@@ -125,7 +125,21 @@ export interface RedirectSource {
   redirectChain: RedirectHop[];
 }
 
-export function applyInternalLinkIssues(pages: PageReport[], redirectSources: RedirectSource[] = []): void {
+/** Uncrawled link-target statuses that count as broken: not-found and server errors, not auth, bot blocks or throttling. */
+export function isBrokenProbeStatus(status: number): boolean {
+  return status >= 400 && ![401, 403, 429].includes(status);
+}
+
+/**
+ * `uncrawledStatuses`: statuses of internal link targets the crawl did not
+ * fetch, checked separately (see probeUncrawledLinkTargets). Broken ones are
+ * reported with their status.
+ */
+export function applyInternalLinkIssues(
+  pages: PageReport[],
+  redirectSources: RedirectSource[] = [],
+  uncrawledStatuses: Map<string, number> = new Map(),
+): void {
   const lookupPage = buildPageLookup(pages);
   // Exact requested URL -> its redirect, from kept pages and from redirects whose
   // final page was crawled under another URL first.
@@ -147,6 +161,8 @@ export function applyInternalLinkIssues(pages: PageReport[], redirectSources: Re
       const targetPage = redirect ? lookupPage(redirect.finalUrl) : lookupPage(targetUrl);
 
       if (!targetPage) {
+        const status = uncrawledStatuses.get(targetUrl);
+        if (status !== undefined && isBrokenProbeStatus(status)) brokenTargets.add(`${targetUrl} (HTTP ${status})`);
         continue;
       }
 

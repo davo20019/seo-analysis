@@ -8,6 +8,8 @@ import {
   applyTemporaryRedirectIssues,
   computeClickDepths,
   isSuspectTemporaryHop,
+  probeUncrawledLinkTargets,
+  uncrawledLinkTargets,
 } from "../../src/crawl/site-indexability.js";
 import { createEmptyChecks } from "../../src/crawl/util.js";
 import type { PageReport } from "../../src/types.js";
@@ -129,6 +131,63 @@ describe("applyInternalNofollowIssues", () => {
     expect(codes(a2)).toEqual([]);
     applyInternalNofollowIssues([home2, a2], context);
     expect(codes(a2)).toEqual(["INTERNAL_LINK_NOFOLLOW_ONLY"]);
+  });
+});
+
+describe("uncrawled internal link targets", () => {
+  it("picks uncrawled, eligible targets, most-linked first", () => {
+    const pages = [page("/", ["/a", "/x", "/y", "/blocked"]), page("/a", ["/y", "/"])];
+    const targets = uncrawledLinkTargets(pages, { isEligible: (url) => !url.endsWith("/blocked") });
+    expect(targets).toEqual([`${O}/y`, `${O}/x`]);
+    expect(uncrawledLinkTargets(pages, { isEligible: () => true, limit: 1 })).toEqual([`${O}/y`]);
+  });
+
+  it("falls back to GET when HEAD fails or errors", async () => {
+    const calls: string[] = [];
+    const statuses = await probeUncrawledLinkTargets([`${O}/head-405`, `${O}/gone`, `${O}/ok`, `${O}/down`], async (url, method) => {
+      calls.push(`${method} ${url.slice(O.length)}`);
+      if (url.endsWith("/head-405")) return method === "HEAD" ? 405 : 200;
+      if (url.endsWith("/gone")) return 404;
+      if (url.endsWith("/down")) throw new Error("reset");
+      return 200;
+    });
+    expect([...statuses.entries()]).toEqual([[`${O}/head-405`, 200], [`${O}/gone`, 404], [`${O}/ok`, 200], [`${O}/down`, 0]]);
+    expect(calls.filter((c) => c.startsWith("GET"))).toEqual(["GET /head-405", "GET /gone", "GET /down"]);
+  });
+
+  it("reports broken uncrawled targets on the linking page, skipping robots-blocked ones and --no-probes", async () => {
+    let blockedRequests = 0;
+    await withSite((req, res) => {
+      const path = req.url ?? "/";
+      if (path === "/blocked") blockedRequests += 1;
+      if (path === "/robots.txt") {
+        res.setHeader("content-type", "text/plain");
+        res.end("User-agent: *\nDisallow: /blocked\n");
+        return;
+      }
+      if (path === "/") {
+        res.setHeader("content-type", "text/html");
+        res.end(html('<a href="/gone">Gone</a> <a href="/head-405">Head</a> <a href="/blocked">Blocked</a> <a href="/fine">Fine</a>'));
+        return;
+      }
+      if (path === "/head-405" || path === "/fine") {
+        res.statusCode = req.method === "HEAD" && path === "/head-405" ? 405 : 200;
+        res.setHeader("content-type", "text/html");
+        res.end(req.method === "HEAD" ? undefined : html("<p>ok</p>"));
+        return;
+      }
+      res.statusCode = 404;
+      res.end("not found");
+    }, async (origin) => {
+      const report = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 1, seedSitemap: false });
+      const broken = report.pages[0].issues.find((i) => i.code === "INTERNAL_LINK_BROKEN");
+      expect(broken?.message).toContain(`${origin}/gone (HTTP 404)`);
+      expect(broken?.message).toContain("1 internal link(s)");
+      expect(blockedRequests).toBe(0);
+
+      const quiet = await analyzeSite(`${origin}/`, { ...FAST, maxPages: 1, seedSitemap: false, probes: false });
+      expect(codes(quiet.pages[0])).not.toContain("INTERNAL_LINK_BROKEN");
+    });
   });
 });
 
