@@ -85,7 +85,7 @@ cannot see.
 
 ## What It Checks
 
-The catalog has 255 issue codes (`seo-audit codes` lists them; `seo-audit
+The catalog has 322 issue codes (`seo-audit codes` lists them; `seo-audit
 explain <CODE>` prints why it matters, the fix, stack-specific fixes and
 sources). Each code belongs to one pillar and carries an evidence level.
 
@@ -101,24 +101,38 @@ choices, not defects: they appear in the policy panel and cost nothing.
 
 - titles and meta descriptions: missing, short, long, duplicate, multiple, and
   suspicious values like `[object Object]` or `undefined`
-- canonicals: missing, invalid, cross-host, URL mismatch, and HTTP
-  `Link: rel="canonical"` conflicts with the HTML tag
+- canonicals: missing, invalid, cross-host, URL mismatch, multiple, HTTP
+  `Link: rel="canonical"` conflicts with the HTML tag, and targets that
+  redirect, are noindex, chain or are blocked by robots.txt
+- SEO tags Google ignores because they sit in `<body>` or after an element
+  that ends `<head>` early; missing doctype, late charset, meta refresh
 - indexing: meta robots and `X-Robots-Tag` noindex/nofollow, bot-specific
   noindex (`ROBOTS_META_BOT_NOINDEX`), `unavailable_after` (invalid or past),
   URLs disallowed by robots.txt
-- robots.txt: missing, blocking everything, no sitemap line, a 5xx response
+- robots.txt: missing, blocking everything, no sitemap line, invalid lines,
+  `noindex:` rules, `Crawl-delay`, HTML served as robots.txt, a 5xx response
   that makes crawlers treat the whole site as disallowed
   (`ROBOTS_TXT_SERVER_ERROR`, retried once), files over Google's 500 KiB parse
   limit (`ROBOTS_TXT_TRUNCATED`)
-- sitemaps: missing or unreachable, nested indexes, crawled pages missing from
-  the sitemap, sitemap-vs-canonical mismatches, stale and unreliable `lastmod`
-- status and redirects: HTTP errors, redirect chains, internal links that
-  redirect or break, soft 404s (per page and a site-wide catch-all probe), and
+- sitemaps: missing or unreachable, invalid XML, over 50,000 URLs or 50 MB,
+  URLs on another host, nested indexes, crawled pages missing from the
+  sitemap, listed URLs that error, redirect, are noindex or are blocked,
+  sitemap-vs-canonical mismatches, stale and unreliable `lastmod`
+- hosts and TLS: http:// not redirecting to https://, www/non-www not
+  consolidated, expired, expiring or mismatched certificates, TLS below 1.2;
+  favicon missing, broken, blocked or not square
+- status and redirects: HTTP errors, redirect chains, temporary internal
+  redirects, internal links that redirect or break (including up to 30 link
+  targets the crawl didn't fetch), soft 404s (per page and a site-wide catch-all probe), and
   internal URLs that redirect off-site (reported once per site as info, not
   per page)
 - headings, word count, `html lang` and locale, hreflang (duplicates,
-  `x-default`, self and return links, redirecting or mismatched targets)
-- internal linking: no crawlable links, empty or generic anchors, weak incoming
+  `x-default`, self and return links, redirecting or mismatched targets,
+  targets that error, are noindex or not canonical; sitemap hreflang counts),
+  invalid `html lang` values
+- internal linking: no crawlable links, internal nofollow, click depth,
+  `javascript:` and localhost links, missing `#fragment` targets, http://
+  internal links, empty or generic anchors, weak incoming
   links, orphan candidates, PageRank and under-linked important pages,
   near-duplicate content (MinHash)
 - structured data: JSON-LD parse errors and required properties for Product,
@@ -126,7 +140,14 @@ choices, not defects: they appear in the policy panel and cost nothing.
   LocalBusiness, Event, JobPosting, Recipe, Review, Video and more; Microdata
   and RDFa types are detected; retired rich results are reported as info;
   merchant return/shipping policy for product pages
-- HTML larger than the 2 MB Googlebot reads (`HTML_EXCEEDS_GOOGLEBOT_LIMIT`)
+- HTML, CSS or JS larger than the 2 MB Googlebot reads, CSS/JS/images that are
+  broken or blocked by robots.txt (bounded sample of 40), slow median TTFB
+- mobile-first: crawled as a phone by default, robots.txt evaluated for
+  Googlebot, and up to 3 pages compared against desktop
+  (`MOBILE_DESKTOP_MISMATCH`)
+- crawl traps: indexable search results, parameter variants, paginated pages
+  canonicalized to page 1; placeholder text and over-escaped JSON-LD
+- spam policies: back-button hijacking (`SPAM_BACK_BUTTON_HIJACK`)
 - Open Graph fields, mobile viewport
 - with `--render`: JavaScript that changes the title, canonical, robots or
   hreflang (`RENDER_SEO_TAGS_CHANGED`)
@@ -145,8 +166,11 @@ choices, not defects: they appear in the policy panel and cost nothing.
   structure, HTML size and valid JSON-LD
 - AI preference signals: `data-nosnippet` on most of the page, Bing's legacy
   `noarchive`/`nocache` (with the 2027-02-01 and 2027-03-01 dates), and
-  contradictions between Content-Signal, Content-Usage and robots.txt
-  (`AI_PREFERENCE_CONFLICT`)
+  contradictions between Content-Signal (in robots.txt or on markdown
+  responses), Content-Usage and robots.txt (`AI_PREFERENCE_CONFLICT`), and
+  conflicting robots.txt groups for the same AI crawler
+  (`AI_ROBOTS_GROUPS_MERGED`)
+- hidden instructions aimed at AI systems (`AI_HIDDEN_PROMPT_TEXT`)
 
 ### Agent readiness (on by default)
 
@@ -157,11 +181,14 @@ choices, not defects: they appear in the policy panel and cost nothing.
   links (missing llms.txt is info only; Google Search does not use it)
 - protocol inventory, not scored: markdown negotiation and alternates, API
   catalog (RFC 9727), OAuth discovery (RFC 8414 / RFC 9728), MCP server card,
-  AI Catalog, ARD, A2A agent card, agent skills index, UCP, ACP, WebMCP. A
+  AI Catalog, ARD (validated, `AGENT_ARD_INVALID`), A2A agent card (pre-1.0
+  flagged), agent skills index, UCP, ACP, WebMCP, RSL `License:` lines and
+  HTTP 402 pay-per-crawl responses. A
   missing emerging protocol is neutral; a 2xx that is not a valid document
   (for example a catch-all HTML page) is reported as broken
 - opt-in with `--probe-ai-user-agents`: whether your CDN/WAF refuses requests
-  that identify as AI crawlers (`AGENT_EDGE_BLOCKS_AI_UA`)
+  that identify as AI crawlers (`AGENT_EDGE_BLOCKS_AI_UA`), and whether they
+  get different content (`AGENT_UA_CONTENT_DIFFERS`)
 
 ### Accessibility for agents
 
@@ -194,7 +221,10 @@ Netlify layers), fixes name the file, plugin or setting for that stack.
 ### Data sources and extras
 
 - Google Search Console (`--gsc`) and GA4 (`--ga4`) enrichment rank fixes by
-  traffic; `--gsc-max-rows` caps the GSC query and sets `gsc.truncated`
+  traffic; `--gsc-max-rows` caps the GSC query and sets `gsc.truncated`.
+  Pages that get search traffic but are noindex, broken, redirecting or
+  orphaned are flagged (`SEARCH_TRAFFIC_*`); GA4 and log files count AI
+  assistant referrals
 - Google's own index status for the most important pages from Search
   Console URL Inspection (`--gsc-inspect`)
 - crawl persistence and `seo-audit diff`; `--fail-on <severity>` gates CI on
@@ -292,6 +322,11 @@ machine-readable for agents and scripts.
 | `--no-persist` | Skip persisting the crawl to `~/.config/seo-audit/crawls/`. Default: every successful audit is persisted. Set `SEO_AUDIT_NO_PERSIST=1` to default the same. |
 | `--fail-on <severity>` | Exit 1 if **new** issue instances at `<severity>` or above appeared (pre-existing issues never fail). Audit mode: compares to the previous persisted crawl of the same start URL and crawl scope. Diff mode: compares the two report files. One of: `high`, `medium`, `low`. All reports are written before exiting. |
 | `--html-report <path>` | HTML report. Multi-URL runs produce one document with a section per site. |
+| `--device <mobile\|desktop>` | Crawl as a phone (default, matching Google's mobile-first indexing) or a desktop browser. |
+| `--render auto\|on`, `--no-render` | `auto` (default) renders with Chromium only when pages look JavaScript-dependent and Playwright is installed; `--no-render` never renders. |
+| `--header "Name: value"`, `--basic-auth user:pass` | Audit a protected staging or preview deploy. Sent only to the start host and its www twin, never to other hosts; values are never printed or saved. Env: `SEO_AUDIT_HEADERS`, `SEO_AUDIT_BASIC_AUTH`. Not compatible with `--lighthouse`. |
+| `--urls-file <path\|->` | Audit exactly the same-origin URLs in this file (one per line; `-` reads stdin). |
+| `--ignore <CODE\|CODE@url-regex\|PREFIX*>` | Leave matching findings out of findings, scores and `--fail-on`; each ignored instance is counted on an `IGNORED` line. Also read from `.seo-audit.json` (`{"ignore": [...]}`, or `--config <path>`); `--no-ignore` turns it off. |
 | `-v`, `--version` | Print the version. |
 | `-h`, `--help` | Show all flags, the credential lookup order and exit codes. |
 
@@ -596,6 +631,8 @@ seo-audit https://example.com --max-pages 25 --html-report report.html --pdf-rep
 | `agent` | Compact text for AI agents. Each line starts with a stable tag (`SCORE`, `GATE`, `PLAN`, `ROOT_CAUSE`, `FINDING`, `URLS`, `SITE_WIDE`, `PAGES`, `POLICY`, `PROTOCOL`, `EDGE_PROBE`, `NEEDS_RENDER`, `END`...). URLs are relative to the site origin. Complete: every finding and every affected URL. |
 | `markdown` | Client-ready deliverable: summary, scorecards, action plan, root causes, policy panel, appendices with every finding and page. |
 | `ndjson` | One JSON line per issue instance, then a `summary` line. |
+| `sarif` | SARIF 2.1.0, one result per issue instance, for GitHub code scanning and other SARIF tools. |
+| `csv` | One row per issue instance (code, severity, pillar, URL, message) for spreadsheets. |
 
 `--json` is an alias for `--format json`. A code that fires with the same
 message on at least 80% of crawled HTML pages is shown once as a site-wide root
@@ -752,6 +789,8 @@ Two gates are available:
 | `gsc-inspect` | `false` | Check Google's own index status of important pages (URL Inspection API); uses `gsc-service-account-key` |
 | `gsc-inspect-pages` | `20` | Pages to inspect with `gsc-inspect` (1-2000) |
 | `device` | `mobile` | Crawl as `mobile` (like Google) or `desktop` |
+| `headers` | (none) | Extra request headers for a protected staging/preview deploy, one `Name: value` per line (use secrets). Sent only to the audited host and its www twin; masked |
+| `basic-auth` | (none) | HTTP basic auth as `user:password` for the audited site (use a secret); same scoping as `headers` |
 | `gsc-service-account-key` | (none) | Service-account JSON for GSC (use a repo secret); the SA email needs Restricted access on the property |
 | `ga4` | `false` | Enrich crawled pages with Google Analytics 4 metrics (sessions, pageviews, users, engagement rate) |
 | `ga4-property` | (auto-detect) | Override property auto-detection (e.g. `properties/123456789`) |
@@ -763,6 +802,7 @@ Two gates are available:
 | `output-json` | `seo-report.json` | Where to write the JSON report |
 | `output-html` | (none) | Optional path for the HTML report |
 | `output-pdf` | (none) | Optional path for a PDF report (installs Chromium) |
+| `output-sarif` | (none) | Optional path for a SARIF 2.1.0 file, for `github/codeql-action/upload-sarif` |
 
 Service-account keys are written to a temporary file and passed with the
 explicit `--*-service-account-key-file` flags, so they win over any
@@ -778,6 +818,7 @@ validated before dependencies are installed.
 | `low-issues` | Count of low-severity issues |
 | `pages-crawled` | Number of pages successfully crawled |
 | `report-path` | Path to the JSON report (use with `actions/upload-artifact`) |
+| `sarif-path` | Path to the SARIF file when `output-sarif` is set |
 
 ## Keyword Search
 
@@ -889,8 +930,73 @@ ever want to reset.
 - **Changed:** `--lighthouse` runs on the start page plus one page per URL
   template, biggest templates first, and defaults to 3 pages (was the first
   crawled page only).
-- **Changed:** an issue catalog of 255 codes (32 new `LH_*` codes,
-  `MOBILE_DESKTOP_MISMATCH`, `CRAWL_RATE_LIMITED` and 7 `GSC_*` codes).
+- **Changed:** an issue catalog of 322 codes (was 214): 32 `LH_*` codes, 7
+  `GSC_*` codes, `MOBILE_DESKTOP_MISMATCH`, `CRAWL_RATE_LIMITED`, and the
+  indexability, site infrastructure, resource, search data and AI/agent codes
+  below.
+- **Added:** indexability and link checks. SEO tags Google ignores because an
+  invalid element ends `<head>` early or they sit in `<body>`; conflicting
+  canonicals and meta descriptions; canonicals that redirect, are noindex,
+  chain or loop, or are blocked by robots.txt; noindex on robots-blocked pages;
+  internal nofollow (including pages reached only through nofollow links);
+  click depth (new `page.depth` field); meta refresh and temporary internal
+  redirects; localhost and file links, `javascript:` navigation, missing
+  `#fragment` targets and http:// internal links. Up to 30 internal link
+  targets the crawl didn't fetch are status-checked for broken links. Plus
+  og:url vs canonical, missing doctype and late charset declarations.
+- **Added:** site infrastructure checks. Sitemap URLs that return errors,
+  redirect, are noindex or are blocked for Googlebot; sitemap files that
+  aren't valid XML, exceed 50,000 URLs or 50 MB, or list URLs on another host
+  or on http://. Small probes (skipped with `--no-probes`) check that http://
+  redirects to https:// and www/non-www are consolidated, that the TLS
+  certificate isn't expired, about to expire or on the wrong hostname, and
+  that the home page favicon exists, loads, isn't blocked and is square.
+  robots.txt is linted for invalid lines, rules before any User-agent,
+  `noindex:` lines and HTML served as robots.txt. The protocol inventory lists
+  RSL `License:` lines and HTTP 402 pay-per-crawl responses.
+- **Added:** resource and data checks. Internal CSS, JS and images are checked
+  against robots.txt for Googlebot, and a sample of 40 is status-checked
+  (HEAD, then GET), flagging broken resources and JS/CSS over Googlebot's 2 MB
+  limit. Hreflang targets are checked for errors, noindex and non-canonical
+  pages; hreflang declared only in the XML sitemap now counts; invalid
+  `html lang` values are flagged. Per-page TTFB and HTML size, a site median
+  on the agent `COVERAGE` line and `SITE_RESPONSE_SLOW`. With `--gsc`/`--ga4`,
+  pages that still get traffic but are noindex, broken, redirecting or
+  orphaned (`SEARCH_TRAFFIC_*`). GA4 and log-based AI assistant referral
+  counts. Low-severity checks for crawl traps, over-escaped JSON-LD and
+  placeholder contact details.
+- **Changed:** AI and agent checks match current vendor docs: crawler user
+  agents, IP lists and doc links updated (Google-GeminiNotebook and
+  Meta-ExternalAds added). Applebot follows your Googlebot rules when it has
+  no group of its own; Bing's ai-training/ai-grounding directives are read
+  only from bingbot-scoped tags; a markdown Content-Signal that contradicts
+  robots.txt is reported. Homepage checks follow a `/` → `/en` redirect, and
+  blog index, tag and pagination pages no longer count as articles.
+- **Added:** `SPAM_BACK_BUTTON_HIJACK`, `AI_HIDDEN_PROMPT_TEXT`,
+  `AGENT_UA_CONTENT_DIFFERS` (with `--probe-ai-user-agents`, no extra
+  requests), `AGENT_ARD_INVALID` and `AI_ROBOTS_GROUPS_MERGED`. Discovery
+  accepts either `ai-catalog.json` or ARD's `ard.json`, and pre-1.0 A2A cards
+  are flagged.
+- **Added:** audit protected staging and preview deploys with `--header` /
+  `--basic-auth` (or `SEO_AUDIT_HEADERS` / `SEO_AUDIT_BASIC_AUTH`; Action
+  `headers` / `basic-auth`; MCP `headers`). They are sent only to the site's
+  own origins, redirect by redirect, and never printed or saved.
+- **Added:** `--ignore` and `.seo-audit.json` suppress findings by code, code
+  plus URL regex, or prefix, across audit, issues, report, diff and recheck.
+  Ignored instances leave findings, scores and `--fail-on` and are counted on
+  an `IGNORED` line.
+- **Added:** `--urls-file <path|->` (MCP `pageUrls`) audits a fixed list of
+  URLs; `--format sarif|csv` exports issues, and the Action's `output-sarif`
+  input feeds GitHub code scanning. New MCP tool `get_page` returns one saved
+  page in full.
+- **Fixed:** false positives found by comparing against other tools on real
+  sites: lazy LCP image below the fold or a video-host thumbnail facade,
+  Lighthouse findings with no savings costing points, Lighthouse's robots-txt
+  audit failing on `Content-Signal`, `sameAs` reported twice, lab CLS from one
+  page deducting a full high, the crawl spending its budget in one section
+  (queued URLs are now picked across templates). Messages now include the
+  observed values (redirect hops, canonical and URL, description length, form
+  field name, image src).
 - **Added:** `seo-audit recheck <url>` (MCP `recheck_pages`): after fixing
   issues, re-audit only the affected pages of the newest saved crawl and get,
   per page, which codes are fixed, still present or new. Pick pages with

@@ -49,6 +49,18 @@ npx -y @davo20019/seo-audit https://example.com --format agent
   (`GSC_NOT_INDEXED`, `GSC_FETCH_FAILED`, `GSC_CANONICAL_MISMATCH`...); the
   `GSC_INSPECTION` block lists every page. Without credentials the audit
   still runs and the block shows `error=`.
+- Protected staging or preview deploy: `--header "Name: value"` (repeatable)
+  or `--basic-auth user:pass`, or the `SEO_AUDIT_HEADERS` /
+  `SEO_AUDIT_BASIC_AUTH` env vars (prefer env so the secret stays out of the
+  command line). Sent only to the start host and its www twin; values are
+  never printed or saved. Not compatible with `--lighthouse`.
+- `--urls-file <path|->` audits exactly the listed same-origin URLs (no link
+  following), e.g. the pages a change touched.
+- `--ignore CODE`, `--ignore CODE@url-regex` or `--ignore PREFIX*`, or
+  `{"ignore": [...]}` in `.seo-audit.json`, for findings the user accepted.
+  Ignored instances leave findings, scores and `--fail-on`; the `IGNORED` line
+  counts them, so say so when you report results. `--no-ignore` shows
+  everything.
 
 Time and cost: a static crawl runs about 6 pages in parallel; 25 pages usually
 take well under a minute. `--render` is several times slower. The tool makes
@@ -57,7 +69,8 @@ credentials.
 
 ## Output formats
 
-`--format text|json|agent|markdown|ndjson` (`--json` = `--format json`).
+`--format text|json|agent|markdown|ndjson|sarif|csv` (`--json` = `--format json`).
+`sarif` feeds GitHub code scanning; `csv` is one row per issue instance.
 
 - `agent`: use this by default. Compact and complete. Every line starts with a
   stable tag; indented lines belong to the block above. Paths are relative to
@@ -165,8 +178,10 @@ cannot check.
 ## MCP
 
 `seo-audit mcp` runs an MCP server on stdio (protocol 2025-11-25). Tools:
-`audit_site`, `list_issues`, `recheck_pages`, `explain_issue`, `diff_crawls`,
-`analyze_logs`, `render_report`.
+`audit_site`, `list_issues`, `get_page`, `recheck_pages`, `explain_issue`,
+`diff_crawls`, `analyze_logs`, `render_report`. `get_page` returns one saved
+page in full (status, head tags, schema, links, issues with fixes, GSC/GA4 and
+Lighthouse data) without re-crawling.
 
 ```bash
 claude mcp add seo-audit -- npx -y @davo20019/seo-audit mcp

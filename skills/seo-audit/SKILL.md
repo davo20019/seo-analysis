@@ -33,6 +33,11 @@ the file or setting to change for the detected stack.
    status for the most important pages (`GSC_*` findings, `GSC_INSPECTION`
    block; about 2,000 inspections per property per day).
 
+   For a password-protected staging or preview deploy, set
+   `SEO_AUDIT_BASIC_AUTH=user:pass` or `SEO_AUDIT_HEADERS` (sent only to that
+   site). Findings the user has accepted go in `.seo-audit.json`
+   (`{"ignore": ["CODE", "CODE@url-regex"]}`); the `IGNORED` line counts them.
+
 2. Read the output top-down: `SCORE` and `GATE` lines, then `PLAN` /
    `ACTION` (already ranked), then `ROOT_CAUSE`. Fix in that order. A
    `SITE_WIDE` finding is one change at the server, CDN or framework config,
