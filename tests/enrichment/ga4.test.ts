@@ -403,6 +403,70 @@ describe("Ga4EnrichmentSource Admin-API auto-resolve", () => {
   });
 });
 
+describe("Ga4EnrichmentSource aiReferrals", () => {
+  const tokenOr = (handler: (body: Record<string, unknown>) => Response): typeof fetch => async (input, init) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.startsWith("https://oauth2.googleapis.com/token")) return jsonResponse({ access_token: "fake-token", expires_in: 3600 });
+    if (url.includes(":runReport")) return handler(JSON.parse((init?.body as string) ?? "{}"));
+    throw new Error(`unexpected fetch: ${url}`);
+  };
+  const mainRows = {
+    rows: [
+      { dimensionValues: [{ value: "https://example.com/guide" }], metricValues: [{ value: "50" }, { value: "60" }, { value: "40" }, { value: "0.5" }] },
+      { dimensionValues: [{ value: "https://example.com/" }], metricValues: [{ value: "10" }, { value: "12" }, { value: "9" }, { value: "0.4" }] },
+    ],
+    rowCount: 2,
+  };
+
+  it("runs one extra query filtered to AI session sources and attaches sessions per page", async () => {
+    let aiBody: Record<string, unknown> | null = null;
+    const mockFetch = tokenOr((body) => {
+      if ((body.dimensions as unknown[]).length === 2) {
+        aiBody = body;
+        return jsonResponse({
+          rows: [
+            { dimensionValues: [{ value: "https://example.com/guide" }, { value: "chatgpt.com" }], metricValues: [{ value: "7" }] },
+            { dimensionValues: [{ value: "https://example.com/guide" }, { value: "perplexity" }], metricValues: [{ value: "2" }] },
+            { dimensionValues: [{ value: "https://example.com/" }, { value: "google" }], metricValues: [{ value: "99" }] },
+          ],
+        });
+      }
+      return jsonResponse(mainRows);
+    });
+    const source = new Ga4EnrichmentSource({
+      property: "properties/999",
+      auth: new GoogleServiceAccountAuth({ json: testServiceAccountJson() }, mockFetch),
+      fetcher: mockFetch,
+      aiReferrals: true,
+    });
+    const map = await source.fetch("https://example.com", "https://example.com/");
+    expect(JSON.stringify(aiBody)).toContain("sessionSource");
+    expect(JSON.stringify(aiBody)).toContain("FULL_REGEXP");
+    expect(map.get("https://example.com/guide")).toMatchObject({ sessions: 50, aiSessions: 9, aiSources: { chatgpt: 7, perplexity: 2 } });
+    expect(map.get("https://example.com/")?.aiSessions).toBeUndefined();
+    expect(source.lastResult?.aiReferrals).toEqual({
+      sessions: 9,
+      bySource: { chatgpt: 7, perplexity: 2 },
+      topPages: [{ url: "https://example.com/guide", sessions: 9 }],
+      error: null,
+    });
+  });
+
+  it("keeps the main data when the AI query fails", async () => {
+    const mockFetch = tokenOr((body) =>
+      (body.dimensions as unknown[]).length === 2 ? new Response("bad filter", { status: 400 }) : jsonResponse(mainRows));
+    const source = new Ga4EnrichmentSource({
+      property: "properties/999",
+      auth: new GoogleServiceAccountAuth({ json: testServiceAccountJson() }, mockFetch),
+      fetcher: mockFetch,
+      aiReferrals: true,
+    });
+    const map = await source.fetch("https://example.com", "https://example.com/");
+    expect(map.get("https://example.com/guide")?.sessions).toBe(50);
+    expect(source.lastResult?.aiReferrals?.error).toMatch(/400/);
+  });
+});
+
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status: 200,

@@ -7,7 +7,6 @@
     "/blog/choosing-warm-white-bulbs/",
     "/blog/dimmer-switches/",
     "/blog/reading-nook-lighting/",
-    "/contact/",
     "/docs/",
     "/docs/assembly/floor-lamp/",
     "/es/",
@@ -84,6 +83,18 @@
       "url": "*",
       "severity": "low",
       "planted": "no Strict-Transport-Security anywhere: fires on every HTML page, clean ones included"
+    },
+    {
+      "code": "CONTENT_PLACEHOLDER_TEXT",
+      "url": "/contact/",
+      "severity": "low",
+      "planted": "reserved fictional 555-0142 phone in the tel: link and JSON-LD"
+    },
+    {
+      "code": "CONTENT_PLACEHOLDER_TEXT",
+      "url": "/stores/",
+      "severity": "low",
+      "planted": "reserved fictional 555-0142 phone in JSON-LD"
     },
     {
       "code": "CONTENT_BYLINE_MISSING",

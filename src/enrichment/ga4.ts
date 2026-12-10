@@ -1,7 +1,8 @@
-import type { Ga4PageMetrics } from "../types.js";
+import type { AiReferralSummary, Ga4PageMetrics } from "../types.js";
 import type { EnrichmentSource } from "./index.js";
 import type { GoogleAccessTokenProvider } from "./google-auth.js";
-import { canonicalizeForMatch, indexByCanonicalUrl } from "./url-match.js";
+import { canonicalizeForMatch, indexByCanonicalUrl, toggleTrailingSlash } from "./url-match.js";
+import { aiSessionSource, ga4AiSourcePattern } from "../checks/ai-referrers.js";
 
 export const GA4_SCOPE = "https://www.googleapis.com/auth/analytics.readonly";
 const ADMIN_API_BASE = "https://analyticsadmin.googleapis.com/v1beta";
@@ -24,6 +25,8 @@ export interface Ga4FetchResult {
   endDate: string;
   totalRows: number;
   metrics: Map<string, Ga4PageMetrics>;
+  /** Present when `aiReferrals` was requested. */
+  aiReferrals?: AiReferralSummary;
 }
 
 export interface Ga4Options {
@@ -33,6 +36,78 @@ export interface Ga4Options {
   fetcher?: typeof fetch;
   /** Injectable delay for testing the 429 retry without real wait. Default: setTimeout-backed 2s. */
   delayMs?: (ms: number) => Promise<void>;
+  /**
+   * Also query sessions by AI-assistant sessionSource (one extra runReport,
+   * at most AI_REFERRAL_ROW_LIMIT rows). Default false.
+   */
+  aiReferrals?: boolean;
+}
+
+export const AI_REFERRAL_ROW_LIMIT = 10_000;
+
+async function queryAiReferralRows(
+  property: string,
+  startDate: string,
+  endDate: string,
+  accessToken: string,
+  fetcher: typeof fetch,
+): Promise<Ga4Row[]> {
+  const response = await fetcher(`${DATA_API_BASE}/${property}:runReport`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      dateRanges: [{ startDate, endDate }],
+      dimensions: [{ name: "pageLocation" }, { name: "sessionSource" }],
+      metrics: [{ name: "sessions" }],
+      dimensionFilter: {
+        filter: {
+          fieldName: "sessionSource",
+          stringFilter: { matchType: "FULL_REGEXP", value: ga4AiSourcePattern(), caseSensitive: false },
+        },
+      },
+      limit: AI_REFERRAL_ROW_LIMIT,
+      keepEmptyRows: false,
+    }),
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw mapDataApiError(response.status, text, property);
+  }
+  const body = (await response.json()) as { rows?: Ga4Row[] };
+  return body.rows ?? [];
+}
+
+/** Adds aiSessions/aiSources to matching page metrics and returns the site summary. */
+export function applyAiReferralRows(metrics: Map<string, Ga4PageMetrics>, rows: Ga4Row[]): AiReferralSummary {
+  const bySource: Record<string, number> = {};
+  const byPage = new Map<string, { sessions: number; sources: Record<string, number> }>();
+  let total = 0;
+  for (const row of rows) {
+    const url = row.dimensionValues?.[0]?.value;
+    const source = aiSessionSource(row.dimensionValues?.[1]?.value ?? "");
+    const sessions = parseNum(row.metricValues?.[0]?.value);
+    if (!url || !source || sessions <= 0) continue;
+    total += sessions;
+    bySource[source] = (bySource[source] ?? 0) + sessions;
+    const key = canonicalizeForMatch(url);
+    const entry = byPage.get(key) ?? { sessions: 0, sources: {} };
+    entry.sessions += sessions;
+    entry.sources[source] = (entry.sources[source] ?? 0) + sessions;
+    byPage.set(key, entry);
+  }
+  for (const [key, entry] of byPage) {
+    for (const k of [key, toggleTrailingSlash(key)]) {
+      const m = k ? metrics.get(k) : undefined;
+      if (!m) continue;
+      m.aiSessions = entry.sessions;
+      m.aiSources = entry.sources;
+    }
+  }
+  const topPages = [...byPage.entries()]
+    .map(([url, e]) => ({ url, sessions: e.sessions }))
+    .sort((a, b) => b.sessions - a.sessions || (a.url < b.url ? -1 : 1))
+    .slice(0, 10);
+  return { sessions: total, bySource, topPages, error: null };
 }
 
 export class Ga4EnrichmentSource implements EnrichmentSource<Ga4PageMetrics> {
@@ -57,6 +132,15 @@ export class Ga4EnrichmentSource implements EnrichmentSource<Ga4PageMetrics> {
     const rows = await queryAllRows(property, startDate, endDate, accessToken, fetcher, delay);
     const metrics = buildMetricsMap(rows);
     this.lastResult = { property, startDate, endDate, totalRows: rows.length, metrics };
+    if (this.opts.aiReferrals) {
+      // A separate, single-page query; failure leaves the main data intact.
+      try {
+        const aiRows = await queryAiReferralRows(property, startDate, endDate, accessToken, fetcher);
+        this.lastResult.aiReferrals = applyAiReferralRows(metrics, aiRows);
+      } catch (err) {
+        this.lastResult.aiReferrals = { sessions: 0, bySource: {}, topPages: [], error: (err as Error).message };
+      }
+    }
     return metrics;
   }
 }

@@ -3,6 +3,8 @@ import type { Issue } from "../types.js";
 export interface SitemapEntry {
   url: string;
   lastmod: string | null;
+  /** hreflang alternates declared with <xhtml:link rel="alternate" hreflang href> in this <url>. */
+  alternates?: Array<{ lang: string; url: string }>;
 }
 
 export interface ParsedSitemap {
@@ -59,6 +61,28 @@ const SITEMAP_BLOCK_RE = new RegExp(`<${PREFIX}sitemap\\b[^>]*>([\\s\\S]*?)<\\/$
 // Extension namespaces whose <x:loc> must not be mistaken for the page loc.
 const EXTENSION_PREFIXES = new Set(["image", "video", "news", "xhtml", "mobile"]);
 const LOC_RE = new RegExp(`<(${PREFIX})loc\\b[^>]*>([\\s\\S]*?)<\\/${PREFIX}loc\\s*>`, "gi");
+const XHTML_LINK_RE = new RegExp(`<${PREFIX}link\\b([^>]*)\\/?>`, "gi");
+
+function attribute(attrs: string, name: string): string | null {
+  const match = attrs.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i"));
+  if (!match) return null;
+  return decodeXmlEntities((match[1] ?? match[2] ?? match[3] ?? "").trim());
+}
+
+/** hreflang alternates (`<xhtml:link rel="alternate" hreflang=".." href="..">`) in one <url> block. */
+function findAlternates(block: string): Array<{ lang: string; url: string }> {
+  const out: Array<{ lang: string; url: string }> = [];
+  for (const match of block.matchAll(XHTML_LINK_RE)) {
+    const attrs = match[1] ?? "";
+    const rel = (attribute(attrs, "rel") ?? "").toLowerCase().split(/\s+/);
+    const lang = attribute(attrs, "hreflang");
+    const href = attribute(attrs, "href");
+    if (!rel.includes("alternate") || !lang || !href) continue;
+    out.push({ lang: lang.toLowerCase(), url: href });
+  }
+  return out;
+}
+
 const LASTMOD_RE = new RegExp(`<${PREFIX}lastmod\\b[^>]*>([\\s\\S]*?)<\\/${PREFIX}lastmod\\s*>`, "i");
 
 function findLoc(block: string): string | null {
@@ -94,7 +118,8 @@ export function parseSitemap(xml: string): ParsedSitemap {
     if (!loc) continue;
     const lastmodRaw = block.match(LASTMOD_RE)?.[1];
     const lastmod = lastmodRaw !== undefined ? elementText(lastmodRaw) || null : null;
-    result.entries.push({ url: loc, lastmod });
+    const alternates = findAlternates(block);
+    result.entries.push(alternates.length > 0 ? { url: loc, lastmod, alternates } : { url: loc, lastmod });
   }
 
   for (const match of text.matchAll(SITEMAP_BLOCK_RE)) {

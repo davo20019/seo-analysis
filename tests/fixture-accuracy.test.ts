@@ -137,6 +137,9 @@ describe("fixture site accuracy", () => {
     const second = await crawl("agent");
     expect(unexpectedStderr(first.stderr)).toBe("");
     expect(first.stdout.length).toBeGreaterThan(1000);
-    expect(second.stdout).toBe(first.stdout);
+    // Response times are the one documented non-deterministic field.
+    const untimed = (s: string) => s.replace(/\b(ttfb_median_ms|ttfb_p90_ms)=\d+/g, "$1=0");
+    expect(first.stdout).toMatch(/ttfb_median_ms=\d+/);
+    expect(untimed(second.stdout)).toBe(untimed(first.stdout));
   }, TIMEOUT);
 });

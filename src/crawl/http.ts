@@ -34,6 +34,12 @@ export interface FetchResult {
   bodyBytes?: number;
   /** --render only: the raw server HTML for the same navigation (before JavaScript ran). */
   rawHtml?: string;
+  /**
+   * Static fetches only. ttfbMs: request start to response headers for the
+   * final URL (redirect hops excluded). totalMs: first request to body read,
+   * redirects included. One measurement from the crawler's network.
+   */
+  timing?: { ttfbMs: number; totalMs: number };
 }
 
 export interface FetchOptions {
@@ -282,6 +288,7 @@ export async function fetchText(
   const redirectChain: RedirectHop[] = [];
   const visitedRedirects = new Set<string>();
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const startedAt = performance.now();
 
   while (true) {
     if (visitedRedirects.has(currentUrl)) {
@@ -298,7 +305,9 @@ export async function fetchText(
 
     try {
       const sink: HeaderSink = {};
+      const hopStartedAt = performance.now();
       const response = await fetchOnce(currentUrl, options, controller, sink);
+      const ttfbMs = Math.round(performance.now() - hopStartedAt);
       const location = response.headers.get("location");
 
       if (response.status >= 300 && response.status < 400 && location) {
@@ -332,7 +341,7 @@ export async function fetchText(
 
       if (behavior.htmlOnly && contentType && !isHtmlContentType(contentType)) {
         await cancelBody(response);
-        return { ...base, text: "", bodySkipped: true };
+        return { ...base, text: "", bodySkipped: true, timing: { ttfbMs, totalMs: Math.round(performance.now() - startedAt) } };
       }
 
       let { bytes, truncated } = await readBodyCapped(response, maxBodyBytes);
@@ -345,7 +354,8 @@ export async function fetchText(
         ...base,
         text: decodeBody(bytes, contentType),
         bodyBytes: bytes.byteLength,
-        ...(truncated ? { truncated: true } : {})
+        ...(truncated ? { truncated: true } : {}),
+        timing: { ttfbMs, totalMs: Math.round(performance.now() - startedAt) }
       };
     } finally {
       clearTimeout(timeout);

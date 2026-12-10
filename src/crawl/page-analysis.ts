@@ -51,6 +51,8 @@ import {
 } from "../checks/perf-checks.js";
 import { checkMixedContent, missingSecurityHeaders } from "../checks/security-checks.js";
 import { checkWebMcp } from "../checks/webmcp-checks.js";
+import { checkJsonLdEscaping, checkPlaceholderContent } from "../checks/hygiene-checks.js";
+import { extractPageResources } from "../checks/resource-checks.js";
 import { TITLE_MAX_WIDTH_PX, estimateTitleWidthPx } from "../checks/title-width.js";
 import { runExtractions } from "../extract.js";
 import type { ExtractionRule, HreflangAlternate, Issue, PageReport, RobotsDirectiveGroup } from "../types.js";
@@ -924,6 +926,8 @@ export function analyzeHtml(
   for (const issue of checkVaryAcceptEncoding(response.headers)) pushIssue(issues, issue);
   for (const issue of checkUrlAgainstRobots(response.finalUrl, robotsEvaluationAgent(userAgent), robotsRules)) pushIssue(issues, issue);
   for (const issue of checkJsonLdValidation(ldScripts, { parsed: parsedJsonLd })) pushIssue(issues, issue);
+  for (const issue of checkJsonLdEscaping(ldScripts)) pushIssue(issues, issue);
+  for (const issue of checkPlaceholderContent($, parsedJsonLd.nodes, title, h1s)) pushIssue(issues, issue);
 
   if (extracted) {
     for (const name of extracted.missingRequired) {
@@ -980,7 +984,9 @@ export function analyzeHtml(
     ...schemaFacts(parsedJsonLd.nodes, parsedJsonLd.resolve),
     missingSecurityHeaders: missingSecurityHeaders(response.headers),
     platformSample: { url: finalUrl, headers: response.headers, html: html.slice(0, 200_000) },
+    resources: extractPageResources($, documentBaseUrl, effectiveHosts),
   });
+  if (response.timing) report.timing = response.timing;
   return report;
 }
 
