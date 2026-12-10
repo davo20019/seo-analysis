@@ -94,6 +94,12 @@ export interface PageReport {
   checks: PageChecks;
   issues: Issue[];
   discoveredLinks: string[];
+  /**
+   * Clicks from the start page: shortest path through internal links between
+   * crawled pages (0 = start page). Absent when no crawled page links here.
+   * An upper bound when the crawl was capped, sampled or path-filtered.
+   */
+  depth?: number;
   keywordMatches?: KeywordMatch[];
   metrics?: PageMetrics;
   linkGraph?: LinkGraphPage;

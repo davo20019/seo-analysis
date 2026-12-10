@@ -26,6 +26,16 @@ import { analyzePage, type AnalyzeHtmlOptions } from "./crawl/page-analysis.js";
 import { getPageFacts } from "./crawl/page-facts.js";
 import { budgetedFetcher, collectSiteFindings, ORIGIN_PROBE_BUDGET, runOriginProbes } from "./crawl/site-v09.js";
 import { sortIssues, sortPages } from "./crawl/ordering.js";
+import {
+  applyCanonicalTargetQualityIssues,
+  applyClickDepthIssues,
+  applyInternalNofollowIssues,
+  applyRobotsNoindexConflicts,
+  applyTemporaryRedirectIssues,
+  computeClickDepths,
+  describeCanonicalTarget,
+  type CanonicalTargetInfo,
+} from "./crawl/site-indexability.js";
 import { checkLlmsTxtLinks, extractLlmsTxtLinks, type KnownPage } from "./checks/agent-llms.js";
 import { parseLinkHeader, probeEdgeBlocks, probeSoft404, safeFetch } from "./checks/agent-probes.js";
 import {
@@ -780,25 +790,53 @@ export async function analyzeSite(
   );
   // Same-site canonical targets the crawl didn't reach (bounded, a few at a time).
   const canonicalStatuses = new Map<string, number>();
+  const canonicalFetches = new Map<string, CanonicalTargetInfo>();
   const canonicalTargets = uncrawledCanonicalTargets(pages, isInScope).slice(0, MAX_CANONICAL_TARGET_FETCHES);
   for (let index = 0; index < canonicalTargets.length; index += 4) {
     const wave = canonicalTargets.slice(index, index + 4);
     const results = await Promise.allSettled(wave.map((url) => fetchTextWithRetry(url, fetchOptions)));
     results.forEach((result, offset) => {
       canonicalStatuses.set(wave[offset], result.status === "fulfilled" ? result.value.status : 0);
+      if (result.status === "fulfilled") canonicalFetches.set(wave[offset], describeCanonicalTarget(result.value));
     });
   }
   applyCanonicalTargetIssues(pages, canonicalStatuses);
   redirectSources.sort((left, right) => left.url.localeCompare(right.url));
+  const robotsAgent = robotsEvaluationAgent(rawOptions.userAgent);
+  const robotsOrigin = new URL(startPage.finalUrl).origin;
+  applyCanonicalTargetQualityIssues(pages, {
+    fetched: canonicalFetches,
+    redirectSources,
+    robotsGroups: robotsRules,
+    robotsAgent,
+    robotsOrigin,
+  });
   applyInternalLinkIssues(pages, redirectSources);
   applyHreflangCrossChecks(pages);
+  const linkGraphCoverageLimited = sampleSitemap || crawlStoppedEarly;
   applySitemapAndLinkArchitectureIssues(
     pages,
     startPageUrl,
     infrastructureResult.sitemapPageUrls,
     infrastructureResult.report.sitemap.coverageLimited,
-    sampleSitemap || crawlStoppedEarly
+    linkGraphCoverageLimited
   );
+  applyRobotsNoindexConflicts(pages);
+  applyInternalNofollowIssues(pages, {
+    redirectSources,
+    robotsGroups: robotsRules,
+    robotsAgent,
+    robotsOrigin,
+    startUrl: startPageUrl,
+    linkGraphCoverageLimited: linkGraphCoverageLimited || Boolean(onlyUrls),
+  });
+  applyTemporaryRedirectIssues(pages, redirectSources);
+  computeClickDepths(pages, startPage, redirectSources);
+  // Depth is exact only when every linked page was crawled through links from the start page.
+  const depthIsExact =
+    !sampleSitemap && !onlyUrls && !droppedByQueueLimit && queue.length === 0 &&
+    filters.include.length === 0 && filters.exclude.length === 0;
+  if (depthIsExact) applyClickDepthIssues(pages);
 
   let lighthouse: LighthouseReport[] = [];
   if (rawOptions.lighthouse) {
