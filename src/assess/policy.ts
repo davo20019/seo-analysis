@@ -150,6 +150,8 @@ const PROTOCOLS: ProtocolSpec[] = [
   { id: "webmcp", name: "WebMCP (declarative forms)", evidence: "emerging", consumers: "Chrome's WebMCP origin trial.", brokenCodes: ["AGENT_WEBMCP_INCOMPLETE"] },
   { id: "ucp", name: "UCP (Universal Commerce Protocol)", evidence: "emerging", consumers: "Shopping agents.", probes: (n) => n === "ucp", brokenCodes: [], match: ["/ucp"] },
   { id: "acp", name: "ACP (Agentic Commerce Protocol)", evidence: "emerging", consumers: "Checkout agents.", probes: (n) => n === "acp", brokenCodes: [], match: ["acp.json"] },
+  { id: "rsl", name: "RSL license (robots.txt License:)", evidence: "emerging", consumers: "AI crawlers and licensing platforms that read RSL terms.", brokenCodes: [] },
+  { id: "pay-per-crawl", name: "Pay per crawl (HTTP 402)", evidence: "emerging", consumers: "AI crawlers that support paid access (e.g. Cloudflare pay per crawl).", brokenCodes: [] },
 ];
 
 const GENERIC_BROKEN = ["AGENT_WELLKNOWN_INVALID", "AGENT_DISCOVERY_NONCONFORMANT"];
@@ -212,6 +214,28 @@ export function buildProtocolInventory(report: SiteReport, findings: Finding[]):
         const okAlt = mn?.alternates.find((a) => a.ok);
         state = okAlt ? "adopted" : "not-present";
         detail = okAlt ? `Markdown alternate: ${okAlt.url}` : "No markdown response or alternate advertised.";
+      }
+    } else if (spec.id === "rsl") {
+      const robots = report.infrastructure?.robotsTxt;
+      const licenses = robots?.licenses ?? [];
+      if (!robots || !robots.present) {
+        state = "not-checked";
+        detail = "robots.txt was not available.";
+      } else {
+        state = licenses.length > 0 ? "adopted" : "not-present";
+        detail = licenses.length > 0 ? `License: ${licenses.join(", ")}` : "No License: line in robots.txt.";
+      }
+    } else if (spec.id === "pay-per-crawl") {
+      const paid = report.infrastructure?.paymentRequired ?? [];
+      if (paid.length > 0) {
+        state = "adopted";
+        detail = `HTTP 402 from ${paid.slice(0, 3).join(", ")}${paid.length > 3 ? `, +${paid.length - 3} more` : ""}.`;
+      } else if (report.agentReadiness?.aiUserAgentProbe) {
+        state = "not-present";
+        detail = "No 402 response to the crawl or to the AI user-agent probe.";
+      } else {
+        state = "not-checked";
+        detail = "No 402 response to the crawl. Pay per crawl answers only AI crawlers; checked with --probe-ai-user-agents.";
       }
     } else if (spec.probes) {
       if (!checked) {

@@ -476,7 +476,13 @@ function challengeMarker(res: ProbeResponse): string | null {
  * allows, GET up to 2 URLs with the vendor's published UA and compare with a
  * baseline request. Reported as probable: our request is spoofed.
  */
-export async function probeEdgeBlocks(urls: string[], fetcher: ProbeFetcher, allowedTokens: string[]): Promise<Issue[]> {
+export async function probeEdgeBlocks(
+  urls: string[],
+  fetcher: ProbeFetcher,
+  allowedTokens: string[],
+  /** Collects URLs that answered 402 Payment Required (pay-per-crawl); not a block. */
+  paymentRequired?: string[],
+): Promise<Issue[]> {
   const allowed = new Set(allowedTokens.map((t) => t.toLowerCase()));
   const tokens = EDGE_PROBE_TOKENS.filter((t) => allowed.has(t.toLowerCase()))
     .map((t) => aiUserAgent(t))
@@ -490,6 +496,7 @@ export async function probeEdgeBlocks(urls: string[], fetcher: ProbeFetcher, all
     for (const bot of tokens) {
       const res = await safeFetch(fetcher, url, { method: "GET", headers: { "user-agent": bot.uaString! } });
       if (!res) continue;
+      if (res.status === 402 && paymentRequired && !paymentRequired.includes(url)) paymentRequired.push(url);
       const challenge = challengeMarker(res);
       if ([403, 429, 503].includes(res.status) || challenge) {
         findings.push({ token: bot.token, url, what: challenge ? `${res.status} with ${challenge}` : String(res.status), baseline: baseline.status });

@@ -11,6 +11,7 @@ import { V09_DEFINITIONS } from "./definitions/v09.js";
 import { LIGHTHOUSE_DEFINITIONS } from "./definitions/lighthouse.js";
 import { GSC_INSPECTION_DEFINITIONS } from "./definitions/gsc-inspection.js";
 import { INDEXABILITY_DEFINITIONS } from "./definitions/indexability.js";
+import { SITE_INFRASTRUCTURE_DEFINITIONS } from "./definitions/site-infrastructure.js";
 
 /** Which scorecard an issue counts toward. */
 export type IssuePillar =
@@ -85,6 +86,7 @@ const definitions: IssueDefinition[] = [
   ...LIGHTHOUSE_DEFINITIONS,
   ...GSC_INSPECTION_DEFINITIONS,
   ...INDEXABILITY_DEFINITIONS,
+  ...SITE_INFRASTRUCTURE_DEFINITIONS,
 ];
 
 export const ISSUE_CATALOG: ReadonlyMap<string, IssueDefinition> = new Map(
