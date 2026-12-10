@@ -25,7 +25,7 @@ export const AI_UA_PROBE_DISCLOSURE =
   "Sends a few requests identifying as AI crawlers to check whether your CDN/WAF blocks them. Use only on sites you own or are authorized to test.";
 
 function signal(b: AgentBotPolicy): string {
-  const where = b.source === "specific" ? `${b.userAgent} group` : b.source === "wildcard" ? "* fallback" : "no matching group";
+  const where = b.source === "specific" ? `${b.userAgent} group` : b.source === "fallback" ? "fallback group" : b.source === "wildcard" ? "* fallback" : "no matching group";
   const rule = b.matchedRule ? ` (${b.matchedRule})` : "";
   const paths = b.blockedPaths && b.blockedPaths.length > 0 ? `; ${b.blockedPaths.length} crawled path(s) disallowed` : "";
   return `${b.userAgent}: ${where}${rule}${paths}`;

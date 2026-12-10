@@ -295,7 +295,7 @@ function formatAgentReadiness(readiness: AgentReadinessReport): string[] {
 
   const cov = readiness.capabilities.schemaCoverage;
   lines.push(
-    `  homepage Org/WebSite schema: ${cov.homepageHasOrgOrWebsite ? "yes" : "no"}; article schema: ${cov.articleLikePagesWithSchema}/${cov.articleLikePages}`
+    `  homepage Org/WebSite schema: ${cov.homepageCrawled === false ? "homepage not crawled" : cov.homepageHasOrgOrWebsite ? "yes" : "no"}; article schema: ${cov.articleLikePagesWithSchema}/${cov.articleLikePages}`
   );
 
   if (readiness.issues.length > 0) {
