@@ -1,5 +1,5 @@
 import { buildKeywordSummary, extractTermFrequencies } from "./keywords.js";
-import { runLighthouseAudits } from "./lighthouse.js";
+import { buildErrorReport as buildLighthouseErrorReport, runLighthouseAudits } from "./lighthouse.js";
 import { applyLighthouseIssues } from "./lighthouse-findings.js";
 import { applyDeviceParityIssues, checkDeviceParity } from "./crawl/device-parity.js";
 import { checkUrlAgainstRobots, isAllowed, type RobotsGroup } from "./checks/robots-checks.js";
@@ -20,7 +20,7 @@ import { DEFAULT_GSC_INSPECT_PAGES, MAX_GSC_INSPECT_PAGES, runGscInspection } fr
 import { Ga4EnrichmentSource } from "./enrichment/ga4.js";
 import { GoogleServiceAccountAuth, type ServiceAccountSource } from "./enrichment/google-auth.js";
 import { queryCrux, checkCruxMetrics } from "./crux.js";
-import { fetchTextWithRetry, probeFetch, type FetchOptions } from "./crawl/http.js";
+import { buildSiteHeaders, fetchTextWithRetry, probeFetch, type FetchOptions } from "./crawl/http.js";
 import { inspectInfrastructure, sampleSitemapSeeds } from "./crawl/infrastructure.js";
 import { analyzePage, type AnalyzeHtmlOptions } from "./crawl/page-analysis.js";
 import { getPageFacts } from "./crawl/page-facts.js";
@@ -363,6 +363,8 @@ export async function analyzeSite(
     userAgent: rawOptions.userAgent ?? userAgentForDevice(rawOptions.device ?? "mobile"),
     ...(rawOptions.maxBodyBytes !== undefined ? { maxBodyBytes: rawOptions.maxBodyBytes } : {})
   };
+  const siteHeaders = buildSiteHeaders(stripHash(startUrl), rawOptions.requestHeaders);
+  if (siteHeaders) fetchOptions.siteHeaders = siteHeaders;
 
   const keywords = rawOptions.keywords ?? [];
   const extractTermsEnabled = rawOptions.extractTerms ?? false;
@@ -803,9 +805,11 @@ export async function analyzeSite(
   let lighthouse: LighthouseReport[] = [];
   if (rawOptions.lighthouse) {
     emitProgress({ phase: "analysis-start", stage: "lighthouse" });
-    lighthouse = await runLighthouseAudits(
-      pickLighthouseUrls(pages, rawOptions.lighthousePageCount ?? DEFAULT_LIGHTHOUSE_PAGE_COUNT)
-    );
+    const lighthouseUrls = pickLighthouseUrls(pages, rawOptions.lighthousePageCount ?? DEFAULT_LIGHTHOUSE_PAGE_COUNT);
+    // Lighthouse would send request headers to every host the page loads, so it does not run with them.
+    lighthouse = siteHeaders
+      ? lighthouseUrls.map((url) => buildLighthouseErrorReport(url, "Lighthouse did not run: request headers (--header / --basic-auth) are set, and Lighthouse would send them to every host the page loads."))
+      : await runLighthouseAudits(lighthouseUrls);
     applyLighthouseIssues(pages, lighthouse);
     emitProgress({ phase: "analysis-complete", stage: "lighthouse" });
   }

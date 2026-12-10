@@ -1,6 +1,6 @@
-import type { BrowserContext, Browser, Response as PlaywrightResponse } from "playwright";
+import type { BrowserContext, Browser, Response as PlaywrightResponse, Route } from "playwright";
 import { launchChromium } from "./playwright-loader.js";
-import { RAW_HEADER_NAMES, type FetchResult } from "./crawl/http.js";
+import { RAW_HEADER_NAMES, siteHeadersFor, type FetchResult, type SiteHeaders } from "./crawl/http.js";
 import type { RedirectHop } from "./types.js";
 
 /** Minimal shape of a Playwright Request needed to rebuild a redirect chain. */
@@ -40,9 +40,61 @@ export async function buildRedirectChain(request: RedirectableRequest): Promise<
   return hops;
 }
 
+const MAX_ROUTED_REDIRECTS = 10;
+
+function redirectTarget(status: number, location: string | undefined, from: string): string | null {
+  if (status < 300 || status >= 400 || !location) return null;
+  try {
+    return new URL(location, from).toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Send the site headers on one request to the site's own origin, and never
+ * to another host. Chromium does not route redirect hops, and headers set
+ * with route.continue() stay on every hop. So a response is fetched first
+ * without following redirects: no redirect, it is served as is; a redirect
+ * chain that stays on the site's origins is replayed with continue() so the
+ * browser records the real chain; a chain that leaves them is served as the
+ * first 3xx, and the browser follows it without the headers.
+ */
+async function routeWithSiteHeaders(route: Route, site: SiteHeaders, timeoutMs: number): Promise<void> {
+  const request = route.request();
+  try {
+    const headers = { ...(await request.allHeaders()), ...siteHeadersFor(request.url(), site) };
+    const first = await route.fetch({ headers, maxRedirects: 0, timeout: timeoutMs });
+    let next = redirectTarget(first.status(), first.headers()["location"], request.url());
+    if (next === null) {
+      await route.fulfill({ response: first });
+      return;
+    }
+    const api = request.frame().page().context().request;
+    let staysOnSite = false;
+    for (let hop = 0; hop < MAX_ROUTED_REDIRECTS; hop += 1) {
+      if (!site.origins.includes(new URL(next).origin)) break;
+      const r = await api.get(next, { headers: { ...headers, ...siteHeadersFor(next, site) }, maxRedirects: 0, timeout: timeoutMs });
+      const after = redirectTarget(r.status(), r.headers()["location"], next);
+      await r.dispose().catch(() => undefined);
+      if (after === null) {
+        staysOnSite = true;
+        break;
+      }
+      next = after;
+    }
+    if (staysOnSite) await route.continue({ headers });
+    else await route.fulfill({ response: first });
+  } catch {
+    await route.abort("failed").catch(() => undefined);
+  }
+}
+
 export interface RenderOptions {
   timeoutMs: number;
   userAgent: string;
+  /** Request headers for the audited site's own origins only (see siteHeadersFor). */
+  siteHeaders?: SiteHeaders;
 }
 
 export async function renderPage(
@@ -53,6 +105,10 @@ export async function renderPage(
   const page = await context.newPage();
   try {
     await page.setExtraHTTPHeaders({ "user-agent": options.userAgent });
+    const site = options.siteHeaders;
+    if (site) {
+      await page.route((u) => site.origins.includes(u.origin), (route) => routeWithSiteHeaders(route, site, options.timeoutMs));
+    }
 
     const response: PlaywrightResponse | null = await page.goto(url, {
       waitUntil: "networkidle",

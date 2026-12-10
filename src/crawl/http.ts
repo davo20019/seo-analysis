@@ -43,6 +43,52 @@ export interface FetchOptions {
   userAgent: string;
   /** Maximum body bytes to read; defaults to 10 MB. */
   maxBodyBytes?: number;
+  /**
+   * Extra request headers (--header, --basic-auth) for the audited site only.
+   * Sent to a URL only when its origin is in `origins`; never to other hosts.
+   */
+  siteHeaders?: SiteHeaders;
+}
+
+export interface SiteHeaders {
+  /** Lower-case header names and their values. */
+  headers: Record<string, string>;
+  /** Origins (scheme://host[:port]) that receive the headers. */
+  origins: string[];
+}
+
+/**
+ * Origins that count as the audited site for request headers: the start
+ * host and its www twin, on the start URL's port. An https start URL never
+ * sends the headers over plain http.
+ */
+export function siteOriginsFor(startUrl: string): string[] {
+  const u = new URL(startUrl);
+  const host = u.hostname.toLowerCase();
+  const hosts = host.startsWith("www.") ? [host, host.slice(4)] : [host, `www.${host}`];
+  const schemes = u.protocol === "https:" ? ["https:"] : ["http:", "https:"];
+  const port = u.port ? `:${u.port}` : "";
+  return hosts.flatMap((h) => schemes.map((scheme) => `${scheme}//${h}${port}`));
+}
+
+/** The per-site header set, or undefined when there are no headers. */
+export function buildSiteHeaders(startUrl: string, headers: Record<string, string> | undefined): SiteHeaders | undefined {
+  if (!headers || Object.keys(headers).length === 0) return undefined;
+  const lower: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) lower[k.toLowerCase()] = v;
+  return { headers: lower, origins: siteOriginsFor(startUrl) };
+}
+
+/** The site headers that apply to `url` (empty for any other origin). */
+export function siteHeadersFor(url: string, site: SiteHeaders | undefined): Record<string, string> {
+  if (!site) return {};
+  let origin: string;
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    return {};
+  }
+  return site.origins.includes(origin) ? site.headers : {};
 }
 
 export interface FetchTextBehavior {
@@ -247,7 +293,8 @@ async function fetchOnce(
     redirect: "manual",
     headers: {
       "user-agent": options.userAgent,
-      ...REQUEST_HEADERS
+      ...REQUEST_HEADERS,
+      ...siteHeadersFor(url, options.siteHeaders)
     },
     signal: controller.signal,
     dispatcher
@@ -448,15 +495,33 @@ export async function probeFetch(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs);
   try {
-    const response = await fetch(url, {
-      method: init.method ?? "GET",
-      redirect: "follow",
-      headers: {
-        "user-agent": options.userAgent,
-        ...(init.headers ?? {})
-      },
-      signal: controller.signal
-    });
+    const request = (target: string, redirect: "follow" | "manual") =>
+      fetch(target, {
+        method: init.method ?? "GET",
+        redirect,
+        headers: {
+          "user-agent": options.userAgent,
+          ...siteHeadersFor(target, options.siteHeaders),
+          ...(init.headers ?? {})
+        },
+        signal: controller.signal
+      });
+    let response: Response;
+    let finalUrl: string;
+    if (!options.siteHeaders) {
+      response = await request(url, "follow");
+      finalUrl = response.url || url;
+    } else {
+      // Follow redirects by hand so the site headers never reach another origin.
+      finalUrl = url;
+      response = await request(url, "manual");
+      for (let hops = 0; response.status >= 300 && response.status < 400 && response.headers.get("location"); hops += 1) {
+        if (hops >= MAX_REDIRECT_HOPS) throw new Error(`Exceeded ${MAX_REDIRECT_HOPS} redirect hops.`);
+        await cancelBody(response);
+        finalUrl = new URL(response.headers.get("location") as string, finalUrl).toString();
+        response = await request(finalUrl, "manual");
+      }
+    }
     let text = "";
     if (init.method !== "HEAD") {
       const { bytes } = await readBodyCapped(response, options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES);
@@ -466,7 +531,7 @@ export async function probeFetch(
       status: response.status,
       headers: extractHeaderMap(response.headers),
       text,
-      finalUrl: response.url || url
+      finalUrl
     };
   } finally {
     clearTimeout(timeout);
