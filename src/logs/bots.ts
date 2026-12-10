@@ -20,8 +20,8 @@ export const GOOGLEBOT_RANGES = "https://developers.google.com/static/search/api
 export const OPENAI_GPTBOT_RANGES = "https://openai.com/gptbot.json";
 export const OPENAI_SEARCHBOT_RANGES = "https://openai.com/searchbot.json";
 export const OPENAI_CHATGPT_USER_RANGES = "https://openai.com/chatgpt-user.json";
-export const PERPLEXITYBOT_RANGES = "https://www.perplexity.com/perplexitybot.json";
-export const PERPLEXITY_USER_RANGES = "https://www.perplexity.com/perplexity-user.json";
+export const PERPLEXITYBOT_RANGES = "https://www.perplexity.ai/perplexitybot.json";
+export const PERPLEXITY_USER_RANGES = "https://www.perplexity.ai/perplexity-user.json";
 export const ANTHROPIC_RANGES = "https://claude.com/crawling/bots.json";
 
 export interface BotDefinition {

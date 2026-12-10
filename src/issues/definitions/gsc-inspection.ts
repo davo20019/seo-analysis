@@ -41,8 +41,8 @@ export const GSC_INSPECTION_DEFINITIONS: IssueDefinition[] = [
     fix: "Check the CDN/WAF/bot-manager rules and server logs for Googlebot requests to this URL (verify Googlebot by reverse DNS, do not block by IP lists that miss Google's ranges). For a soft 404, make sure the page returns real content, or a 404/410 if it is gone. Then use Live Test in Search Console's URL Inspection to confirm.",
     evidence: "official",
     sources: [
-      "https://developers.google.com/search/docs/crawling-indexing/http-network-errors",
-      "https://developers.google.com/search/docs/crawling-indexing/verifying-googlebot",
+      "https://developers.google.com/crawling/docs/troubleshooting/http-status-codes",
+      "https://developers.google.com/crawling/docs/crawlers-fetchers/verify-google-requests",
       INSPECT_API,
     ],
     scope: "page",
